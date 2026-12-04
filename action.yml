@@ -1,0 +1,35 @@
+name: linkmender
+description: Fix broken documentation links with provable replacements, in one pull request.
+inputs:
+  path:
+    description: Directory to scan, relative to the workspace.
+    default: "."
+  allow:
+    description: URL prefixes to leave alone, one per line.
+    default: ""
+  dry-run:
+    description: Set to "true" to only write the diff to the job summary.
+    default: "false"
+  token:
+    description: Token used for the GitHub API, the branch push and the pull request.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    # Built from this action's own directory: cargo must never see the
+    # configuration files of the repository being scanned. No token here.
+    - name: Build linkmender
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        CARGO_TARGET_DIR: ${{ runner.temp }}/linkmender-target
+      run: cargo build --release --locked
+    - name: Fix links
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        LINKMENDER: ${{ runner.temp }}/linkmender-target/release/linkmender
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_ALLOW: ${{ inputs.allow }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/open-pr.sh"
