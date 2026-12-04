@@ -1,0 +1,240 @@
+//! Property tests for the parsers and the pure security predicates.
+
+use linkmender::anchors::Anchors;
+use linkmender::extract::{Link, markdown, rst};
+use linkmender::fix::apply;
+use linkmender::net::is_public;
+use linkmender::prove::is_safe_url;
+use proptest::prelude::*;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// Documents assembled from syntax fragments, plus raw noise.
+fn document() -> impl Strategy<Value = String> {
+    let token = prop_oneof![
+        Just("[".to_owned()),
+        Just("]".to_owned()),
+        Just("(".to_owned()),
+        Just(")".to_owned()),
+        Just("<".to_owned()),
+        Just(">".to_owned()),
+        Just("`".to_owned()),
+        Just("``".to_owned()),
+        Just("```\n".to_owned()),
+        Just("]: ".to_owned()),
+        Just("](".to_owned()),
+        Just("# ".to_owned()),
+        Just("::\n\n   ".to_owned()),
+        Just("<!--".to_owned()),
+        Just("-->".to_owned()),
+        Just("<a href=\"".to_owned()),
+        Just("\"".to_owned()),
+        Just("'".to_owned()),
+        Just("http://".to_owned()),
+        Just("https://a.test/p_q(1)".to_owned()),
+        Just("\u{feff}".to_owned()),
+        Just("é".to_owned()),
+        Just("&amp;".to_owned()),
+        Just("\\".to_owned()),
+        Just("\r\n".to_owned()),
+        Just("\n".to_owned()),
+        Just("> ".to_owned()),
+        Just("|".to_owned()),
+        Just(" ".to_owned()),
+        "\\PC{0,6}",
+    ];
+    prop::collection::vec(token, 0..60).prop_map(|t| t.concat())
+}
+
+fn assert_positions(source: &str, links: &[Link]) -> Result<(), TestCaseError> {
+    let mut end = 0;
+    for link in links {
+        prop_assert!(link.range.start >= end, "overlap in {source:?}");
+        let found = source.get(link.range.clone());
+        prop_assert!(found.is_some(), "bad range in {source:?}");
+        if link.editable {
+            prop_assert_eq!(found, Some(link.url.as_str()));
+        }
+        end = link.range.end;
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 4000,
+        max_global_rejects: 100_000,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn markdown_positions_are_exact(source in document()) {
+        assert_positions(&source, &markdown(&source))?;
+        Anchors::of(&source);
+    }
+
+    #[test]
+    fn rst_positions_are_exact(source in document()) {
+        assert_positions(&source, &rst(&source))?;
+    }
+
+    #[test]
+    fn arbitrary_text_does_not_panic(source in any::<String>()) {
+        assert_positions(&source, &markdown(&source))?;
+        assert_positions(&source, &rst(&source))?;
+        Anchors::of(&source).candidate(&source);
+    }
+
+    /// Whatever passes the filter reads back as the same single link, so a
+    /// hostile redirect target cannot add structure to a document.
+    #[test]
+    fn safe_urls_survive_a_round_trip(
+        tail in "[a-zA-Z0-9._~:/?#@!$&()*+,;=%-]{0,30}"
+    ) {
+        let url = format!("https://a.test/{tail}");
+        prop_assume!(is_safe_url(&url));
+        for source in [format!("[a]({url})"), format!("[a]: {url}\n"), format!("<{url}>")] {
+            let links = markdown(&source);
+            prop_assert_eq!(links.len(), 1, "{:?} {:?}", &source, &links);
+            prop_assert!(links[0].editable, "{:?} {:?}", &source, &links);
+            prop_assert_eq!(&links[0].url, &url);
+        }
+    }
+
+    #[test]
+    fn unsafe_characters_are_refused(
+        head in "[a-z]{0,5}",
+        bad in "[ \"'<>`\\\\\\[\\]{}|^\r\n\t]",
+    ) {
+        let url = format!("https://a.test/{head}{bad}x");
+        prop_assert!(!is_safe_url(&url));
+    }
+
+    #[test]
+    fn rewriting_changes_only_the_link(
+        before in "[^h]{0,40}",
+        after in "[^h]{0,40}",
+    ) {
+        let source = format!("{before}\r\n\r\nhttp://a.test/x\r\n\r\n{after}");
+        let links = markdown(&source);
+        if let Some(link) = links.iter().find(|l| l.editable && l.url == "http://a.test/x") {
+            let out = apply(&source, &[(link.range.clone(), "https://b.test/y")]);
+            prop_assert_eq!(&out[..link.range.start], &source[..link.range.start]);
+            prop_assert!(out.ends_with(&source[link.range.end..]));
+        }
+    }
+
+    #[test]
+    fn private_ipv4_is_never_public(a in any::<u8>(), b in any::<u8>(), c in any::<u8>()) {
+        for ip in [
+            Ipv4Addr::new(10, a, b, c),
+            Ipv4Addr::new(127, a, b, c),
+            Ipv4Addr::new(192, 168, a, b),
+            Ipv4Addr::new(169, 254, a, b),
+            Ipv4Addr::new(172, 16 + a % 16, b, c),
+            Ipv4Addr::new(100, 64 + a % 64, b, c),
+        ] {
+            prop_assert!(!is_public(IpAddr::V4(ip)), "{ip}");
+            prop_assert!(!is_public(IpAddr::V6(ip.to_ipv6_mapped())), "mapped {ip}");
+        }
+    }
+
+    #[test]
+    fn local_ipv6_is_never_public(x in any::<u16>(), y in any::<u16>()) {
+        for ip in [
+            Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, x, y),
+            Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, x, y),
+            Ipv6Addr::new(0x2002, 0x0a00, x, 0, 0, 0, 0, y),
+            Ipv6Addr::new(0x2001, 0, x, 0, 0, 0, 0, y),
+            Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, x, y),
+        ] {
+            prop_assert!(!is_public(IpAddr::V6(ip)), "{ip}");
+        }
+    }
+}
+
+#[test]
+fn addresses() {
+    for ip in [
+        "0.0.0.0",
+        "168.63.129.16",
+        "100.100.100.200",
+        "224.0.0.1",
+        "::",
+        "::1",
+    ] {
+        assert!(!is_public(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in ["1.1.1.1", "140.82.112.3", "2606:4700:4700::1111"] {
+        assert!(is_public(ip.parse().unwrap()), "{ip}");
+    }
+}
+
+fn editable(links: Vec<Link>) -> Vec<String> {
+    links
+        .into_iter()
+        .filter(|l| l.editable)
+        .map(|l| l.url)
+        .collect()
+}
+
+#[test]
+fn markdown_forms() {
+    let source = "\u{feff}---\nurl: https://meta.test/\n---\n\
+        [a](https://a.test/ \"t\") ![i](img.png) <https://b.test/>\n\
+        [c][r] https://c.test/x_(y)_z. (see https://d.test/).\n\
+        `https://code.test/` <a href=\"https://e.test/\">e</a>\n\n\
+        ```\n[no](https://no.test/)\n```\n\n\
+        <!-- <a href=\"https://comment.test/\"> -->\n\n\
+        https://f.test/<id> https://g.test/{id}\n\n\
+        [r]: <https://r.test/>\n";
+    assert_eq!(
+        editable(markdown(source)),
+        [
+            "https://a.test/",
+            "img.png",
+            "https://b.test/",
+            "https://c.test/x_(y)_z",
+            "https://d.test/",
+            "https://e.test/",
+            "https://r.test/",
+        ]
+    );
+    // Escaped destinations are found but never rewritten.
+    let escaped = markdown("[a](https://a.test/x\\_y)");
+    assert_eq!(escaped.len(), 1);
+    assert!(!escaped[0].editable);
+}
+
+#[test]
+fn rst_forms() {
+    let source = "`a <https://a.test/>`_ and https://b.test/.\n\n\
+        .. _n: https://c.test/\n\n\
+        .. note::\n\n   https://d.test/\n\n\
+        Example::\n\n   https://no.test/\n\n\
+        .. code-block:: sh\n\n   curl https://no2.test/\n\n\
+        ``https://no3.test/``\n";
+    assert_eq!(
+        editable(rst(source)),
+        [
+            "https://a.test/",
+            "https://b.test/",
+            "https://c.test/",
+            "https://d.test/",
+        ]
+    );
+}
+
+#[test]
+fn anchors() {
+    let a = Anchors::of("# C++ API\n## Getting Started!\n## Setup\n## Setup\n<a id=\"x\"></a>\n");
+    assert!(a.contains("c-api") && a.contains("setup-1") && a.contains("x"));
+    assert_eq!(a.candidate("GettingStarted"), Some("getting-started"));
+    assert_eq!(a.candidate("setup_"), Some("setup"));
+    assert_eq!(a.candidate("getting"), None);
+    // Two headings with the same letters: ambiguous.
+    assert_eq!(
+        Anchors::of("# Re sign\n# Resign\n").candidate("ReSign"),
+        None
+    );
+}

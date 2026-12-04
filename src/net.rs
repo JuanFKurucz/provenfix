@@ -1,0 +1,459 @@
+//! The only code that talks to the network.
+//!
+//! Every request, including every redirect hop, passes the address guard:
+//! literal IP hosts are checked here and host names are checked by the DNS
+//! resolver that supplies the addresses actually connected to.
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
+use reqwest::{Method, Response, StatusCode, redirect};
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::sync::{OnceCell, Semaphore};
+use tokio::time::Instant;
+use url::{Host, Url};
+
+const MAX_REDIRECTS: usize = 10;
+const MAX_BODY: usize = 2 * 1024 * 1024;
+const RETRIES: u32 = 2;
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
+/// Pause for a host whose quota is spent: longer than any run should take.
+const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
+const GLOBAL_CONCURRENCY: usize = 32;
+const HOST_CONCURRENCY: usize = 8;
+
+/// Settings of a run. The defaults are what the command line uses.
+#[derive(Clone)]
+pub struct Options {
+    /// Links starting with one of these prefixes are neither checked nor changed.
+    pub allow: Vec<String>,
+    /// Token sent to the origin of `github_api` and nowhere else.
+    pub github_token: Option<String>,
+    /// Origin of GitHub web links.
+    pub github_web: Url,
+    /// Origin of the GitHub REST API.
+    pub github_api: Url,
+    /// Total time allowed for one request.
+    pub timeout: Duration,
+    /// First retry delay; doubles on each further retry.
+    pub backoff: Duration,
+    /// Minimum spacing between two requests to the same host.
+    pub host_interval: Duration,
+    /// Lets tests reach a mock server. The command line cannot set it.
+    pub allow_loopback_for_tests: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        #[allow(clippy::expect_used)]
+        let constant = |s: &str| Url::parse(s).expect("constant URL");
+        Self {
+            allow: Vec::new(),
+            github_token: None,
+            github_web: constant("https://github.com"),
+            github_api: constant("https://api.github.com"),
+            timeout: Duration::from_secs(20),
+            backoff: Duration::from_millis(500),
+            host_interval: Duration::from_millis(50),
+            allow_loopback_for_tests: false,
+        }
+    }
+}
+
+/// Whether an address is on the public internet. Cloud metadata, private,
+/// loopback, link-local, carrier-grade NAT and reserved ranges are not.
+pub fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => public_v4(v4),
+        IpAddr::V6(v6) => public_v6(v6),
+    }
+}
+
+fn public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_multicast()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 198 && (b == 18 || b == 19))
+        // Azure's platform endpoint sits in public address space.
+        || ip == Ipv4Addr::new(168, 63, 129, 16))
+}
+
+fn public_v6(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    // Only global unicast, minus the blocks that tunnel to or document others.
+    (s[0] & 0xe000) == 0x2000
+        && !(s[0] == 0x2001 && s[1] < 0x0200)
+        && !(s[0] == 0x2001 && s[1] == 0x0db8)
+        && s[0] != 0x2002
+        && !(s[0] == 0x3fff && s[1] < 0x1000)
+}
+
+fn permitted(ip: IpAddr, allow_loopback: bool) -> bool {
+    is_public(ip) || (allow_loopback && ip.is_loopback())
+}
+
+/// Host names the resolver refused. The HTTP client hides resolver errors, so
+/// this is how a refusal is told apart from an ordinary lookup failure.
+type Refused = Arc<Mutex<HashSet<String>>>;
+
+struct GuardedResolver {
+    allow_loopback: bool,
+    refused: Refused,
+}
+
+impl Resolve for GuardedResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let allow = self.allow_loopback;
+        let refused = self.refused.clone();
+        Box::pin(async move {
+            let found: Vec<SocketAddr> =
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            // One private answer taints the name.
+            if found.iter().any(|a| !permitted(a.ip(), allow)) {
+                lock(&refused).insert(name.as_str().to_owned());
+                return Err("address is not public".into());
+            }
+            Ok(Box::new(found.into_iter()) as Addrs)
+        })
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Why a request produced no response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The security policy refused the URL or the address behind it.
+    Blocked(&'static str),
+    /// Name resolution, connection or TLS failed.
+    Unreachable,
+    /// No answer in time, or the exchange broke off.
+    Timeout,
+    /// More redirects than allowed, or a redirect without a usable target.
+    BadRedirect,
+    /// The host asked to be left alone for longer than a run waits.
+    RateLimited,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Blocked(why) => why,
+            Self::Unreachable => "cannot connect (DNS, TCP or TLS failure)",
+            Self::Timeout => "timed out or connection broke off",
+            Self::BadRedirect => "redirect loop or invalid redirect",
+            Self::RateLimited => "not requested: the host is rate limiting",
+        })
+    }
+}
+
+/// One redirect: the status that caused it and where it pointed.
+#[derive(Debug, Clone)]
+pub struct Hop {
+    /// Redirect status code.
+    pub status: u16,
+    /// Resolved `Location`.
+    pub to: Url,
+}
+
+/// A request followed to its final response.
+#[derive(Debug)]
+pub struct Chain {
+    /// Redirects taken, in order.
+    pub hops: Vec<Hop>,
+    /// URL that gave the final response.
+    pub url: Url,
+    /// Final response; its body has not been read.
+    pub response: Response,
+}
+
+impl Chain {
+    /// Final status code.
+    pub fn status(&self) -> u16 {
+        self.response.status().as_u16()
+    }
+
+    /// Whether every step is a permanent redirect, so the chain may justify a
+    /// rewrite and has to be confirmed with `GET`.
+    fn could_prove(&self) -> bool {
+        !self.hops.is_empty() && self.hops.iter().all(|h| matches!(h.status, 301 | 308))
+    }
+
+    /// Human-readable trace, for evidence.
+    pub fn trace(&self, start: &str) -> String {
+        let mut out = start.to_owned();
+        for hop in &self.hops {
+            out.push_str(&format!(" -> {} {}", hop.status, hop.to));
+        }
+        format!("{out} -> {}", self.status())
+    }
+
+    /// Reads the body, or `None` if it is larger than the limit or breaks off.
+    pub async fn body(mut self) -> Option<Vec<u8>> {
+        let mut body = Vec::new();
+        loop {
+            match self.response.chunk().await {
+                Ok(Some(chunk)) if body.len() + chunk.len() <= MAX_BODY => {
+                    body.extend_from_slice(&chunk);
+                }
+                Ok(None) => return Some(body),
+                _ => return None,
+            }
+        }
+    }
+}
+
+struct HostGate {
+    slots: Semaphore,
+    next: Mutex<Instant>,
+    paused_until: Mutex<Option<Instant>>,
+}
+
+/// Guarded HTTP client with retries and per-host rate limits.
+pub struct Net {
+    client: reqwest::Client,
+    options: Options,
+    global: Semaphore,
+    hosts: Mutex<HashMap<String, Arc<HostGate>>>,
+    refused: Refused,
+    /// One answer per GitHub API path, so each repository is asked about once.
+    pub(crate) api_cache: Mutex<HashMap<String, Arc<OnceCell<ApiAnswer>>>>,
+}
+
+/// A parsed GitHub API answer: whether it redirected, and the JSON. `None`
+/// means not found.
+pub(crate) type ApiAnswer = Result<Option<(bool, serde_json::Value)>, String>;
+
+impl Net {
+    /// Builds the client. Proxies from the environment are ignored on purpose:
+    /// a proxy would resolve names itself and bypass the address guard.
+    pub fn new(options: Options) -> Result<Self, crate::Error> {
+        let refused = Refused::default();
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("linkmender/", env!("CARGO_PKG_VERSION")))
+            .redirect(redirect::Policy::none())
+            .referer(false)
+            .no_proxy()
+            .connect_timeout(options.timeout.min(Duration::from_secs(10)))
+            .timeout(options.timeout)
+            .dns_resolver(Arc::new(GuardedResolver {
+                allow_loopback: options.allow_loopback_for_tests,
+                refused: refused.clone(),
+            }))
+            .build()?;
+        Ok(Self {
+            client,
+            options,
+            global: Semaphore::new(GLOBAL_CONCURRENCY),
+            hosts: Mutex::new(HashMap::new()),
+            refused,
+            api_cache: Mutex::default(),
+        })
+    }
+
+    /// The settings this client was built with.
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// Checks that need no network: scheme, credentials, literal addresses.
+    fn guard(&self, url: &Url) -> Result<(), Failure> {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(Failure::Blocked("scheme is not http or https"));
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(Failure::Blocked("URL carries credentials"));
+        }
+        let literal = match url.host() {
+            Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
+            Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
+            Some(Host::Domain(_)) => return Ok(()),
+            None => return Err(Failure::Blocked("URL has no host")),
+        };
+        if permitted(literal, self.options.allow_loopback_for_tests) {
+            Ok(())
+        } else {
+            Err(Failure::Blocked("address is not public"))
+        }
+    }
+
+    fn gate(&self, url: &Url) -> Arc<HostGate> {
+        lock(&self.hosts)
+            .entry(url.host_str().unwrap_or_default().to_owned())
+            .or_insert_with(|| {
+                Arc::new(HostGate {
+                    slots: Semaphore::new(HOST_CONCURRENCY),
+                    next: Mutex::new(Instant::now()),
+                    paused_until: Mutex::new(None),
+                })
+            })
+            .clone()
+    }
+
+    /// One request without following redirects, retried with backoff on
+    /// rate limiting, gateway errors, timeouts and connection failures.
+    async fn once(&self, method: &Method, url: &Url) -> Result<Response, Failure> {
+        self.guard(url)?;
+        let gate = self.gate(url);
+        let mut attempt = 0;
+        loop {
+            let outcome = {
+                // Host first, so a slow host does not hold global slots.
+                let _host = gate.slots.acquire().await;
+                let start = {
+                    let mut next = lock(&gate.next);
+                    let start = (*next).max(Instant::now());
+                    *next = start + self.options.host_interval;
+                    start
+                };
+                tokio::time::sleep_until(start).await;
+                if lock(&gate.paused_until).is_some_and(|until| Instant::now() < until) {
+                    return Err(Failure::RateLimited);
+                }
+                let _global = self.global.acquire().await;
+                // crates.io, among others, answers 404 unless HTML is accepted.
+                let mut request = self
+                    .client
+                    .request(method.clone(), url.clone())
+                    .header(ACCEPT, "text/html,application/json;q=0.9,*/*;q=0.8");
+                if let Some(value) = self.authorization(url) {
+                    request = request.header(AUTHORIZATION, value);
+                }
+                request.send().await.map_err(|e| classify(&e))
+            };
+            if outcome.is_err()
+                && url
+                    .host_str()
+                    .is_some_and(|h| lock(&self.refused).contains(h))
+            {
+                return Err(Failure::Blocked("host resolves to a non-public address"));
+            }
+            if let Ok(response) = &outcome
+                && let Some(pause) = pause_asked(response)
+            {
+                *lock(&gate.paused_until) = Some(Instant::now() + pause);
+                return outcome;
+            }
+            let wait = match &outcome {
+                Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
+                    Some(retry_after(r).unwrap_or_default())
+                }
+                Err(Failure::Timeout | Failure::Unreachable) => Some(Duration::ZERO),
+                _ => None,
+            };
+            match wait {
+                Some(asked) if attempt < RETRIES => {
+                    tokio::time::sleep(asked.max(self.options.backoff * (1 << attempt))).await;
+                    attempt += 1;
+                }
+                _ => return outcome,
+            }
+        }
+    }
+
+    /// The token header, only for requests to the API origin.
+    fn authorization(&self, url: &Url) -> Option<HeaderValue> {
+        let token = self.options.github_token.as_deref()?;
+        if url.origin() != self.options.github_api.origin() {
+            return None;
+        }
+        let mut value = HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
+        value.set_sensitive(true);
+        Some(value)
+    }
+
+    /// Sends `method` to `url` and follows redirects by hand, guarding each hop.
+    pub async fn follow(&self, method: Method, url: &Url) -> Result<Chain, Failure> {
+        let mut url = url.clone();
+        url.set_fragment(None);
+        let mut hops = Vec::new();
+        loop {
+            let response = self.once(&method, &url).await?;
+            let status = response.status();
+            if !matches!(
+                status,
+                StatusCode::MOVED_PERMANENTLY
+                    | StatusCode::FOUND
+                    | StatusCode::SEE_OTHER
+                    | StatusCode::TEMPORARY_REDIRECT
+                    | StatusCode::PERMANENT_REDIRECT
+            ) {
+                return Ok(Chain {
+                    hops,
+                    url,
+                    response,
+                });
+            }
+            if hops.len() == MAX_REDIRECTS {
+                return Err(Failure::BadRedirect);
+            }
+            let to = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+                .and_then(|v| url.join(v).ok())
+                .ok_or(Failure::BadRedirect)?;
+            hops.push(Hop {
+                status: status.as_u16(),
+                to: to.clone(),
+            });
+            url = to;
+            url.set_fragment(None);
+        }
+    }
+
+    /// `HEAD` first. Errors and permanent redirects are confirmed with `GET`.
+    /// A host that did not answer, or is rate limiting, is not asked a second
+    /// way.
+    pub async fn probe(&self, url: &Url) -> Result<Chain, Failure> {
+        match self.follow(Method::HEAD, url).await {
+            Ok(chain)
+                if chain.status() == 429
+                    || (chain.response.status().is_success() && !chain.could_prove()) =>
+            {
+                Ok(chain)
+            }
+            Err(failure) if failure != Failure::BadRedirect => Err(failure),
+            _ => self.follow(Method::GET, url).await,
+        }
+    }
+}
+
+/// How long to leave a host alone, when it asks for more than a retry can wait.
+fn pause_asked(response: &Response) -> Option<Duration> {
+    let status = response.status().as_u16();
+    let spent = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .is_some_and(|v| v == "0");
+    match retry_after(response) {
+        Some(asked) if matches!(status, 403 | 429 | 503) && asked > MAX_RETRY_AFTER => Some(asked),
+        _ => (spent && matches!(status, 403 | 429)).then_some(QUOTA_PAUSE),
+    }
+}
+
+fn retry_after(response: &Response) -> Option<Duration> {
+    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    value.trim().parse().ok().map(Duration::from_secs)
+}
+
+fn classify(error: &reqwest::Error) -> Failure {
+    if error.is_connect() && !error.is_timeout() {
+        Failure::Unreachable
+    } else {
+        Failure::Timeout
+    }
+}

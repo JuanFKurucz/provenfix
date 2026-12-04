@@ -1,0 +1,277 @@
+//! Walks a tree, checks every link and collects the findings.
+
+use crate::anchors::Anchors;
+use crate::extract::{self, Link};
+use crate::net::{Net, Options};
+use crate::{Error, Finding, Report, Verdict, prove};
+use percent_encoding::percent_decode_str;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use tokio::task::JoinSet;
+
+const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
+
+/// Checks every document below `root`. Nothing outside `root` is read, apart
+/// from ignore files of an enclosing repository, and nothing is written.
+pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err("the root must be a directory".into());
+    }
+    let mut report = Report::default();
+    let mut anchors = HashMap::new();
+    let mut remote: Vec<(PathBuf, usize, Link)> = Vec::new();
+
+    for path in documents(&root)? {
+        let relative = path.strip_prefix(&root)?.to_path_buf();
+        let source = match read(&path) {
+            Ok(source) => source,
+            Err(why) => {
+                report.skipped.push((relative, why));
+                continue;
+            }
+        };
+        report.files += 1;
+        let is_rst = has_extension(&path, &["rst"]);
+        let links = if is_rst {
+            extract::rst(&source)
+        } else {
+            extract::markdown(&source)
+        };
+        report.links += links.len();
+        let mut line = 1;
+        let mut counted = 0;
+        for link in links {
+            line += source[counted..link.range.start].matches('\n').count();
+            counted = link.range.start;
+            if options.allow.iter().any(|p| link.url.starts_with(p)) {
+                continue;
+            }
+            if is_web(&link.url) {
+                remote.push((relative.clone(), line, link));
+            } else if is_local(&link.url) {
+                let verdict = local(&root, &path, &link.url, &mut anchors);
+                if verdict != Verdict::Ok {
+                    push(&mut report, &relative, line, link, verdict);
+                }
+            }
+        }
+        report.originals.insert(relative, source);
+    }
+
+    let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
+    report.external = urls.len();
+    let net = Arc::new(Net::new(options)?);
+    let mut tasks = JoinSet::new();
+    for url in urls {
+        let (net, url) = (net.clone(), url.to_owned());
+        tasks.spawn(async move {
+            let verdict = prove::external(&net, &url).await;
+            (url, verdict)
+        });
+    }
+    let mut verdicts = BTreeMap::new();
+    while let Some(done) = tasks.join_next().await {
+        let (url, verdict) = done?;
+        verdicts.insert(url, verdict);
+    }
+    for (file, line, link) in remote {
+        match verdicts.get(&link.url) {
+            Some(Verdict::Ok) | None => {}
+            Some(verdict) => push(&mut report, &file, line, link, verdict.clone()),
+        }
+    }
+
+    report
+        .findings
+        .sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
+    let fixed: BTreeSet<&PathBuf> = report
+        .findings
+        .iter()
+        .filter(|f| matches!(f.verdict, Verdict::Fix { .. }))
+        .map(|f| &f.file)
+        .collect();
+    report.originals.retain(|file, _| fixed.contains(file));
+    Ok(report)
+}
+
+fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
+    let verdict = match verdict {
+        Verdict::Fix { new, evidence } if !link.editable => Verdict::Notice(format!(
+            "should be {new} ({evidence}), but is written with escapes; edit by hand"
+        )),
+        other => other,
+    };
+    report.findings.push(Finding {
+        file: file.to_path_buf(),
+        line,
+        range: link.range,
+        url: link.url,
+        verdict,
+    });
+}
+
+fn has_extension(path: &Path, wanted: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| wanted.iter().any(|w| e.eq_ignore_ascii_case(w)))
+}
+
+const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
+
+/// Regular documents below `root`, sorted. Symlinks are never followed, and
+/// `.git` directories and nested repositories are not entered.
+fn documents(root: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut found = Vec::new();
+    let walk = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .follow_links(false)
+        .git_global(false)
+        .git_exclude(false)
+        .filter_entry(|e| {
+            e.depth() == 0
+                || !e.file_type().is_some_and(|t| t.is_dir())
+                || (e.file_name() != ".git" && !e.path().join(".git").exists())
+        })
+        .build();
+    for entry in walk {
+        let entry = entry?;
+        if entry.file_type().is_some_and(|t| t.is_file())
+            && (has_extension(entry.path(), &MARKDOWN) || has_extension(entry.path(), &["rst"]))
+        {
+            found.push(entry.into_path());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(MAX_DOCUMENT + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read: {e}"))?;
+    if bytes.len() as u64 > MAX_DOCUMENT {
+        return Err("larger than 2 MiB".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
+}
+
+fn is_web(url: &str) -> bool {
+    let starts = |p: &str| {
+        url.get(..p.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(p))
+    };
+    starts("http://") || starts("https://")
+}
+
+/// A relative reference: no scheme and not protocol-relative.
+fn is_local(url: &str) -> bool {
+    let head = url.split(['/', '?', '#']).next().unwrap_or_default();
+    !url.starts_with("//") && !head.contains(':') && !url.contains(['{', '}', '<', '>'])
+}
+
+/// Joins without touching the file system; `None` when it climbs above `root`.
+fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
+    let mut out = base.to_path_buf();
+    for part in Path::new(relative).components() {
+        match part {
+            Component::Normal(name) => out.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if out != root => {
+                out.pop();
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Checks a link to a file in the tree, including its heading anchor.
+fn local(
+    root: &Path,
+    file: &Path,
+    url: &str,
+    cache: &mut HashMap<PathBuf, Option<Anchors>>,
+) -> Verdict {
+    let (before, fragment) = match url.split_once('#') {
+        Some((before, fragment)) => (before, Some(fragment)),
+        None => (url, None),
+    };
+    let path = before.split('?').next().unwrap_or_default();
+    let path = percent_decode_str(path).decode_utf8_lossy();
+    let rooted = path.starts_with('/');
+    let target = if path.is_empty() {
+        file.to_path_buf()
+    } else {
+        let base = if rooted {
+            root
+        } else {
+            file.parent().unwrap_or(root)
+        };
+        match join_inside(root, base, path.trim_start_matches('/')) {
+            Some(target) => target,
+            // Outside the root nothing is looked at.
+            None => return Verdict::Ok,
+        }
+    };
+
+    // Documentation generators let links omit the extension or name the output.
+    let mut candidates = vec![target.clone()];
+    for extension in ["md", "mdx"] {
+        let mut appended = target.clone().into_os_string();
+        appended.push(format!(".{extension}"));
+        candidates.push(appended.into());
+        if has_extension(&target, &["html"]) {
+            candidates.push(target.with_extension(extension));
+        }
+    }
+    let Some(real) = candidates.iter().find_map(|c| c.canonicalize().ok()) else {
+        return if rooted {
+            // Usually a route of the published site, which cannot be known.
+            Verdict::Ok
+        } else if has_extension(&target, &["html"]) {
+            Verdict::Unverified(
+                "not in the tree; it may be generated when the site is built".into(),
+            )
+        } else {
+            Verdict::Broken("file not found".into())
+        };
+    };
+    let Some(fragment) = fragment else {
+        return Verdict::Ok;
+    };
+    if !real.starts_with(root) || !real.is_file() || !has_extension(&real, &MARKDOWN) {
+        return Verdict::Ok;
+    }
+    let anchors = cache
+        .entry(real.clone())
+        .or_insert_with(|| read(&real).ok().map(|s| Anchors::of(&s)));
+    let Some(anchors) = anchors else {
+        return Verdict::Unverified("the target file cannot be read".into());
+    };
+    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
+    if anchors.contains(&wanted) {
+        return Verdict::Ok;
+    }
+    let name = real.strip_prefix(root).unwrap_or(&real).to_string_lossy();
+    match anchors.candidate(&wanted) {
+        Some(anchor)
+            if anchor
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_.".contains(c)) =>
+        {
+            Verdict::Fix {
+                new: format!("{before}#{anchor}"),
+                evidence: format!(
+                    "{name} has no anchor #{wanted}; #{anchor} is the only anchor with the same \
+                     letters and digits"
+                ),
+            }
+        }
+        _ => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+    }
+}

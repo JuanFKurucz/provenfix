@@ -1,0 +1,31 @@
+//! linkmender finds broken links in Markdown, MDX and reStructuredText files
+//! and rewrites only those for which a deterministic proof of the right
+//! replacement exists. Everything else is reported and left untouched.
+//!
+//! The entry point is [`run`]. It never executes anything from the scanned
+//! tree and never reads settings from it.
+//!
+//! ```no_run
+//! # async fn demo() -> Result<(), linkmender::Error> {
+//! let report = linkmender::run(".".as_ref(), linkmender::Options::default()).await?;
+//! print!("{}", report.render());
+//! # Ok(())
+//! # }
+//! ```
+
+#![forbid(unsafe_code)]
+
+pub mod anchors;
+mod check;
+pub mod extract;
+pub mod fix;
+pub mod net;
+pub mod prove;
+mod report;
+
+pub use check::run;
+pub use net::Options;
+pub use report::{Finding, Report, Verdict};
+
+/// Anything that stops a run: unusable root, unreadable tree, failed write.
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
