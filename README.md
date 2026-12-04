@@ -23,11 +23,10 @@ tree with the same server answers gives the same result.
 
 ## Install
 
-linkmender needs a Rust toolchain with edition 2024 support. Replace `OWNER`
-with the account that hosts this repository.
+linkmender needs a Rust toolchain with edition 2024 support.
 
 ```sh
-cargo install --locked --git https://github.com/OWNER/linkmender
+cargo install --locked --git https://github.com/JuanFKurucz/linkmender
 ```
 
 Or, from a checkout:
@@ -135,7 +134,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: OWNER/linkmender@COMMIT_SHA # pin the commit of a release
+      - uses: JuanFKurucz/linkmender@8e3a47dbc3afe66626e89fa9fc9c5432fae9a5bc # pin the commit you reviewed
 ```
 
 Also enable **Settings → Actions → General → Allow GitHub Actions to create and
@@ -226,7 +225,7 @@ Pushing a `v*` tag builds the Linux x86_64 binary and publishes it with
 with:
 
 ```sh
-gh attestation verify linkmender-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo OWNER/linkmender
+gh attestation verify linkmender-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo JuanFKurucz/linkmender
 ```
 
 ## Roadmap
@@ -277,18 +276,10 @@ For documentation that links to internal services, for instance over a VPN.
 checker; use it if you want broad checking. Its habit of sending an `Accept`
 header so that crates.io answers correctly is borrowed here.
 
-linkmender was meant to build on `lychee-lib`, and does not. Evaluating version
-0.24.2:
-
-- its private-address filters inspect the host written in the URL, so a name
-  that resolves to a private address passes, and redirects are followed inside
-  the HTTP client without applying the filter again; linkmender needs the guard
-  at DNS resolution and on every hop;
-- its extractor reports line and column, not the byte range needed to replace
-  exactly one URL.
-
-linkmender therefore uses `reqwest` with redirects followed by hand, and
-`pulldown-cmark` for Markdown positions.
+linkmender does not build on `lychee-lib`: it needs the private-address guard
+applied at DNS resolution and on every redirect hop, and the byte range of each
+link so that exactly one URL can be replaced. It uses `reqwest`, following
+redirects itself, and `pulldown-cmark` for Markdown positions.
 
 ## License
 
