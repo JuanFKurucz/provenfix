@@ -64,7 +64,8 @@ pub(super) fn changed_files(include: fn(&Path) -> bool) -> Result<Vec<PathBuf>, 
 
 #[derive(Default)]
 pub(super) struct Index {
-    files: HashMap<PathBuf, String>,
+    // An executable-bit change counts as a staged change even with the same blob.
+    files: HashMap<PathBuf, (String, bool)>,
     directories: HashSet<PathBuf>,
     reader: RefCell<Option<Batch>>,
 }
@@ -124,7 +125,7 @@ impl Index {
                     break;
                 }
             }
-            files.insert(file, oid.to_owned());
+            files.insert(file, (oid.to_owned(), mode == Some("100755")));
         }
         Ok(Self {
             files,
@@ -136,18 +137,16 @@ impl Index {
     pub(super) fn documents(&self, old: &Self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         // Non-document edits cannot remove headings. Deletions include moves
         // and regular files that became symlinks or submodules.
-        let incoming = old
-            .files
-            .iter()
-            .any(|(path, oid)| match self.files.get(path) {
-                None => true,
-                Some(new) => new != oid && has_extension(path, &MARKDOWN),
+        // An added guide.md can take precedence over guide.mdx for "guide".
+        let incoming = old.files.keys().any(|path| !self.files.contains_key(path))
+            || self.files.iter().any(|(path, blob)| {
+                has_extension(path, &MARKDOWN) && old.files.get(path) != Some(blob)
             });
         let mut changed = Vec::new();
         let mut unchanged = Vec::new();
-        for (path, oid) in &self.files {
+        for (path, blob) in &self.files {
             if is_document(path) {
-                if old.files.get(path) != Some(oid) {
+                if old.files.get(path) != Some(blob) {
                     changed.push(path.clone());
                 } else if incoming && has_extension(path, &MARKDOWN) {
                     unchanged.push(path.clone());
@@ -172,7 +171,7 @@ impl Index {
         if reader.is_none() {
             *reader = Some(Batch::new().map_err(|e| e.to_string())?);
         }
-        let result = reader.as_mut().unwrap().read(&self.files[path]);
+        let result = reader.as_mut().unwrap().read(&self.files[path].0);
         if result.is_err() {
             // An oversized or malformed response can leave unread bytes.
             *reader = None;

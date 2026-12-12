@@ -56,7 +56,7 @@ combine by union. Filters apply before counts and exit status.
 
 Run `provenfix check --staged --incoming` after moving a target or
 changing a heading. It checks staged documents normally. When a tracked
-file disappears or a Markdown document changes, it also scans unchanged
+file disappears or a Markdown document is added or changed, it also scans unchanged
 Markdown pages. For those pages it reports local links that worked at
 `HEAD` and now break or need repair. Pre-existing broken links in unchanged
 pages stay out of the way. A first commit has no previous snapshot.
@@ -91,7 +91,7 @@ checks. Incoming checks must run even on a deletion-only commit.
   block of at most 64 KiB. Mark examples with comments as `jsonc`.
 - Strict JSON checks skip common comment-friendly settings such as
   tsconfig and VS Code settings. JSON Lines reports up to 20 findings per
-  file. Each record must contain a value.
+  rule per file. Each record must contain a value.
 - Source checks use lexical patterns. Focused tests are checked in
   conventional JS and TS test paths. Rust aliases and complex conditional
   compilation can escape detection. Python checks skip ambiguous cases

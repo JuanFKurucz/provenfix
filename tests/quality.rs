@@ -96,6 +96,22 @@ mod tests {
     }
 
     #[test]
+    fn scanning_a_subdirectory_preserves_test_and_editor_context() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("tests")).unwrap();
+        fs::create_dir(root.join(".vscode")).unwrap();
+        fs::write(root.join("tests/cart.js"), "test.only('cart', run)\n").unwrap();
+        fs::write(root.join(".vscode/settings.json"), "// allowed\n{}\n").unwrap();
+        let text = quality(root, &["tests"], 1);
+        assert!(text.contains("TST001 cart.js:1"));
+        quality(root, &[".vscode"], 0);
+        let text = quality(root, &["."], 1);
+        assert!(text.contains("TST001 tests/cart.js:1"));
+        assert!(!text.contains("JSON001"));
+    }
+
+    #[test]
     fn each_advertised_rule_is_reachable_from_the_cli() {
         let dir = TempDir::new().unwrap();
         let root = dir.path();
@@ -134,6 +150,17 @@ mod tests {
             assert_eq!(codes[id], 1, "{id}");
         }
         assert_eq!(report["errors"], 4);
+    }
+
+    #[test]
+    fn jsonl_warnings_cannot_hide_a_late_error_from_the_hook_or_filters() {
+        let dir = TempDir::new().unwrap();
+        let input = "{\"x\":1,\"x\":2}\n".repeat(21) + "{\n";
+        fs::write(dir.path().join("events.jsonl"), input).unwrap();
+        for args in [&[][..], &["--only", "JSON001"][..]] {
+            let text = quality(dir.path(), args, 1);
+            assert!(text.contains("error JSON001 events.jsonl:22"));
+        }
     }
 
     #[test]

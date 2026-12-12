@@ -8,11 +8,18 @@ const DUPLICATE: &str = "duplicate JSON key";
 
 pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
     if file.extension().eq_ignore_ascii_case("jsonl") {
-        let start = out.len();
+        // A run of warnings must never hide a later syntax error or consume
+        // the entire budget for a different rule selected with --only.
+        let mut counts = std::collections::HashMap::new();
         for (offset, record) in file.text.lines().enumerate() {
+            let before = out.len();
             check_record(file, record, offset, out);
-            if out.len() - start == MAX_FINDINGS {
-                break;
+            if let Some(issue) = out.get(before) {
+                let count = counts.entry(issue.code).or_insert(0);
+                *count += 1;
+                if *count > MAX_FINDINGS {
+                    out.pop();
+                }
             }
         }
     } else if file.extension().eq_ignore_ascii_case("json") && !allows_comments(file) {
@@ -190,6 +197,16 @@ mod tests {
         assert_eq!((found[1].code, found[1].line), ("JSON001", 4));
         assert_eq!((found[2].code, found[2].line), ("JSON002", 5));
         assert_eq!(issues("a.jsonl", &"!\n".repeat(50)).len(), MAX_FINDINGS);
+    }
+
+    #[test]
+    fn repeated_warnings_never_mask_errors_in_later_records() {
+        let mut records = "{\"x\":1,\"x\":2}\n".repeat(MAX_FINDINGS + 1);
+        records.push_str("{\n");
+        let found = issues("data.jsonl", &records);
+        assert_eq!(found.len(), MAX_FINDINGS + 1);
+        assert_eq!(found[MAX_FINDINGS].code, "JSON001");
+        assert_eq!(found[MAX_FINDINGS].line, MAX_FINDINGS + 2);
     }
 
     #[test]

@@ -303,6 +303,13 @@ impl Quality {
             if !root.is_dir() {
                 return Err("the root must be a directory".into());
             }
+            // Keep directory-sensitive rules consistent for e.g. "quality tests"
+            // and "quality .", while reporting paths relative to the scan root.
+            let context = root
+                .ancestors()
+                .find(|dir| dir.join(".git").exists())
+                .or_else(|| root.parent())
+                .unwrap_or(&root);
             let walk = ignore::WalkBuilder::new(&root)
                 .hidden(false)
                 .follow_links(false)
@@ -325,7 +332,14 @@ impl Quality {
                     let input = std::fs::File::open(entry.path())
                         .map_err(|e| e.to_string())
                         .and_then(crate::check::read);
-                    report.visit(path.to_owned(), input, &filters);
+                    let relative = entry.path().strip_prefix(context)?;
+                    let before = report.issues.len();
+                    report.visit(relative.to_owned(), input, &filters);
+                    if relative != path {
+                        for issue in &mut report.issues[before..] {
+                            issue.path = path.to_owned();
+                        }
+                    }
                 }
             }
         }

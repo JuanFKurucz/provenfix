@@ -121,6 +121,26 @@ fn incoming_has_no_baseline_on_first_commit_and_ignores_unrelated_changes() {
 }
 
 #[test]
+fn added_markdown_can_shadow_a_previously_valid_target() {
+    let repo = Repo::new();
+    repo.write("index.md", "[guide](guide#before)\n");
+    repo.write("guide.mdx", "# Before\n");
+    repo.commit();
+    repo.write("guide.md", "# After\n");
+    repo.git(&["add", "guide.md"]);
+    assert!(repo.check(1, &[]).contains("BROKEN index.md:1"));
+}
+
+#[test]
+fn mode_only_changes_still_check_the_staged_document() {
+    let repo = Repo::new();
+    repo.write("index.md", "[missing](absent.md)\n");
+    repo.commit();
+    repo.git(&["update-index", "--chmod=+x", "index.md"]);
+    assert!(repo.check(1, &[]).contains("BROKEN index.md:1"));
+}
+
+#[test]
 fn oversized_blob_does_not_desynchronise_following_reads() {
     let repo = Repo::new();
     repo.write("a.md", &"x".repeat(2 * 1024 * 1024 + 1));
