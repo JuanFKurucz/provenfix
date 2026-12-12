@@ -148,12 +148,17 @@ GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status
 diff_status=0
 safe_git diff --quiet || diff_status=$?
 if [ "$diff_status" -eq 0 ]; then
-  echo "provenfix: nothing to fix"
   if [ -n "$number" ]; then
+    # An empty diff alone is not evidence that earlier repairs are obsolete.
+    # Require the CLI's final totals, even if the rendered summary was truncated.
+    complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, 0 unverified, 0 blocked, [0-9]+ notes, 0 files skipped$'
+    [[ $(tail -n 1 "$report") =~ $complete ]] ||
+      die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"
     gh pr close "$number" --repo "$GITHUB_REPOSITORY"
   fi
+  echo "provenfix: nothing to fix"
   exit 0
 fi
 [ "$diff_status" -eq 1 ] || die "cannot compare the checkout"

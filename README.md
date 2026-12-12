@@ -280,8 +280,12 @@ Behaviour:
   body lists each changed link with the evidence, followed by the other
   findings. The Action rebuilds the branch from the base. Avoid committing
   to it by hand. If the open PR targets another base, the run stops before
-  changing files or the remote. If no fixes remain, it closes the PR for
-  the current base and leaves the branch in place.
+  changing files or the remote. When a complete scan finds no fixes left,
+  it closes the PR for the current base and leaves the branch in place.
+  If the diff is empty but documents were skipped, links were unverified,
+  requests were blocked or totals are missing, the Action fails and keeps
+  the existing PR open. Review the job summary and retry after resolving
+  the incomplete checks. Preview runs never close a PR.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,

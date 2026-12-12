@@ -202,6 +202,43 @@ only_lookup || fail "attempted to change a pull request targeting a different ba
 [ "$(cat "$GH_STATE")" = "$mismatched_pr" ] || fail "closed a PR targeting a different base"
 
 printf '1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE"
+matching_pr=$(cat "$GH_STATE")
+# A clean diff is inconclusive when the scanner could not check everything.
+for kind in skipped unverified blocked; do
+  case "$kind" in
+    skipped) printf '\377\n' >docs/incomplete.md ;;
+    unverified) printf '[output](generated.html)\n' >docs/incomplete.md ;;
+    blocked) printf '[local](http://127.0.0.1/)\n' >docs/incomplete.md ;;
+  esac
+  git add docs/incomplete.md
+  git -c user.email= commit --quiet --message "incomplete scan: $kind"
+  : >"$GH_LOG"
+  : >"$GITHUB_STEP_SUMMARY"
+  GIT_TRACE=1 run && fail "treated $kind scan as proof that no repairs remain"
+  grep -Fq 'keeping the pull request open' "$work/out.log" || fail "missing $kind explanation"
+  grep -q "^    ${kind^^} " "$GITHUB_STEP_SUMMARY" || fail "missing $kind evidence"
+  only_lookup || fail "$kind scan attempted to change a PR"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "$kind scan changed the PR"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+    fail "$kind scan changed the remote branch"
+  grep -q 'built-in: git push' "$work/out.log" && fail "$kind scan attempted a push"
+  [[ -z $(git status --porcelain) ]] || fail "$kind scan changed the checkout"
+done
+git rm --quiet docs/incomplete.md
+git -c user.email= commit --quiet --message "restore complete scan"
+# Even a successful command can leave incomplete output. The last line must
+# prove that the report is complete before the Action can close the PR.
+cat >"$work/bin/incomplete-report" <<'EOF'
+#!/usr/bin/env bash
+printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+printf 'report truncated\n'
+EOF
+chmod +x "$work/bin/incomplete-report"
+: >"$GH_LOG"
+PROVENFIX="$work/bin/incomplete-report" run && fail "accepted missing final totals"
+only_lookup || fail "changed a PR with missing final totals"
+[ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
+echo "ok - incomplete scans and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
 GIT_TRACE=1 run || fail "clean run failed: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "managed pull request is still open"
