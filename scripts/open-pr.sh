@@ -46,15 +46,38 @@ done <<<"$INPUT_ALLOW"
 # treats a bare CR as a newline, so replace it before indenting. Count bytes.
 quote() {
   LC_ALL=C awk -v limit="$2" -v mode="${3:-summary}" '
-    /^[^ ]/ { repair = ($1 == "FIX") }
-    { gsub(/\r/, " "); n += length($0) + 5 }
-    n > limit {
-      if (mode == "pr" && repair) exit 1
-      if (!truncated++) print "    (truncated)"
-      if (mode != "pr") exit
-      next
+    function emit() {
+      if (block == "") return
+      if (finding) total++
+      if (!truncated && length(block) <= limit - used) {
+        used += length(block)
+        output[++blocks] = block
+        if (finding) shown++
+      } else {
+        truncated = 1
+        if (mode == "pr" && repair) failed = 1
+      }
+      block = ""
     }
-    { print "    " $0 }' "$1"
+    { gsub(/\r/, " ") }
+    mode != "diff" && /^[0-9]+ files, [0-9]+ links, / { summary = $0; next }
+    mode == "diff" || /^[^ ]/ {
+      emit()
+      finding = mode != "diff" && /^(FIX|BROKEN|UNVERIFIED|BLOCKED|NOTE|SKIPPED) /
+      repair = finding && $1 == "FIX"
+    }
+    { block = block "    " $0 "\n" }
+    END {
+      emit()
+      if (failed) exit 1
+      if (summary != "") {
+        print "    " summary
+        printf "    Showing %d of %d findings.\n", shown, total
+      }
+      if (truncated)
+        print "    (truncated) Run linkmender fix --dry-run with the same inputs for full output."
+      for (i = 1; i <= blocks; i++) printf "%s", output[i]
+    }' "$1"
 }
 
 report="$RUNNER_TEMP/linkmender-report.txt"
@@ -66,7 +89,7 @@ if [ "$INPUT_DRY_RUN" = "true" ]; then
     printf '### linkmender dry run\n\n'
     quote "$report" 400000
     printf '\n'
-    quote "$diff" 400000
+    quote "$diff" 400000 diff
   } >>"$GITHUB_STEP_SUMMARY"
   [ "$status" -eq 0 ] || die "preview failed with exit code $status; see the job summary"
   echo "linkmender: dry run written to the job summary"
@@ -76,6 +99,26 @@ fi
 branch="linkmender/fixes"
 base=$(safe_git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
 [ "$base" != "$branch" ] || die "run on a branch other than $branch"
+
+# The credential travels in the environment, never on a command line or on disk.
+header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+echo "::add-mask::${header##* }"
+remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+authed_git() {
+  GIT_CONFIG_COUNT=2 \
+    GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="" \
+    GIT_CONFIG_KEY_1="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_1="$header" \
+    safe_git "$@"
+}
+
+# Snapshot the remote before inspecting its PR. An empty expectation on the
+# first push means the branch must still be absent.
+remote_head() {
+  local ref
+  ref=$(authed_git ls-remote --refs "$remote" "refs/heads/$branch") || return 1
+  printf '%s' "${ref%%[[:space:]]*}"
+}
+expected=$(remote_head) || die "cannot read the managed branch"
 
 # Look across all bases before fixing files or writing to the remote. The
 # owner filter can also match forks owned by the same owner, so check the repo.
@@ -104,6 +147,8 @@ safe_git diff --quiet || diff_status=$?
 if [ "$diff_status" -eq 0 ]; then
   echo "linkmender: nothing to fix"
   if [ -n "$number" ]; then
+    [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
+      die "managed branch changed during the run; retry"
     gh pr close "$number" --repo "$GITHUB_REPOSITORY"
   fi
   exit 0
@@ -118,7 +163,7 @@ body="$RUNNER_TEMP/linkmender-body.md"
   printf 'Links replaced by linkmender, each with the evidence for the replacement. '
   printf 'Other findings are listed for information; nothing was changed for them.\n\n'
 } >"$body"
-if ! quote "$report" 59800 pr >>"$body"; then
+if ! quote "$report" 59000 pr >>"$body"; then
   rm -f "$body"
   die "cannot fit every repair and its evidence in the 60000-byte PR body; narrow the path input"
 fi
@@ -128,23 +173,16 @@ safe_git add --update
 safe_git -c user.name=linkmender -c user.email= -c commit.gpgsign=false \
   commit --quiet --message "docs: fix broken links"
 
-# The credential travels in the environment, never on a command line or on disk.
-header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-echo "::add-mask::${header##* }"
-remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-authed_git() {
-  GIT_CONFIG_COUNT=2 \
-    GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="" \
-    GIT_CONFIG_KEY_1="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_1="$header" \
-    safe_git "$@"
-}
-
-# The branch belongs to linkmender and is rebuilt from the base every time.
-if authed_git fetch --quiet --depth=1 "$remote" "$branch" 2>/dev/null &&
-  safe_git diff --quiet FETCH_HEAD HEAD; then
+if [ -n "$expected" ]; then
+  authed_git fetch --quiet --depth=1 "$remote" "$branch"
+  [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
+    die "managed branch changed during the run; retry"
+fi
+if [ -n "$expected" ] && safe_git diff --quiet FETCH_HEAD HEAD; then
   echo "linkmender: $branch is already up to date"
 else
-  authed_git push --quiet --force "$remote" "HEAD:refs/heads/$branch"
+  authed_git push --quiet "--force-with-lease=refs/heads/$branch:$expected" \
+    "$remote" "HEAD:refs/heads/$branch" || die "managed branch push rejected; retry"
 fi
 
 if [ -n "$number" ]; then

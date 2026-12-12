@@ -63,3 +63,22 @@ async fn links_leaving_the_root_are_unverified_but_missing_files_inside_are_brok
     assert!(matches!(report.findings[1].verdict, Verdict::Broken(_)));
     assert!(fix::changes(&report).is_empty());
 }
+
+#[tokio::test]
+async fn mixed_findings_keep_file_order_and_exact_crlf_edits() {
+    let dir = tempdir().unwrap();
+    let page = "# One Two\r\n\r\n[x](#One_Two) [missing](x.md) [y](#One_Two)\r\n";
+    for name in ["z.md", "a.md"] {
+        fs::write(dir.path().join(name), page).unwrap();
+    }
+    fs::write(dir.path().join("b.md"), "[missing](x.md)").unwrap();
+    let report = run(dir.path(), Options::default()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 2);
+    let expected = page.replace("#One_Two", "#one-two");
+    for (change, name) in changes.iter().zip(["a.md", "z.md"]) {
+        assert_eq!(change.file, std::path::Path::new(name));
+        assert_eq!(change.before, page);
+        assert_eq!(change.after, expected);
+    }
+}
