@@ -251,7 +251,7 @@ approve pull requests**.
 | --- | --- | --- |
 | `path` | `.` | directory to scan, inside the workspace |
 | `allow` | empty | URL prefixes to leave alone, one per line |
-| `dry-run` | `false` | `true` writes the diff to the job summary and changes nothing; `contents: read` is then enough |
+| `dry-run` | `false` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
 | `token` | `github.token` | used for the API, the push and the pull request |
 
 Behaviour:

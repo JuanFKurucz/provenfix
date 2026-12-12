@@ -8,7 +8,7 @@ inputs:
     description: URL prefixes to leave alone, one per line.
     default: ""
   dry-run:
-    description: Set to "true" to only write the diff to the job summary.
+    description: 'Use true for preview or false to maintain a pull request. Case is ignored. Empty and invalid values fail.'
     default: "false"
   token:
     description: Token used for the GitHub API, the branch push and the pull request.
