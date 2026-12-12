@@ -114,7 +114,8 @@ pub(super) fn coverage() -> Result<Coverage, Error> {
                 scope.removed += 1;
                 scope.removed_documents += usize::from(is_document(&path(name)?));
             }
-            scope.non_regular += usize::from(new != "000000");
+            // Deleted symlinks and submodules were never regular targets.
+            scope.non_regular += usize::from(new != "000000" || !regular(old));
         }
     }
     Ok(scope)

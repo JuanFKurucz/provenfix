@@ -140,6 +140,12 @@ fn explain_recognizes_a_regular_file_replaced_by_a_symlink() {
     assert!(output.contains("Removed documents: 1"));
     assert!(output.contains("Symlinks or submodules excluded: 1"));
     assert!(output.contains("--incoming"));
+    repo.commit();
+    repo.git(&["rm", "old.md"]);
+    let deleted = repo.explain(0, &[]);
+    assert!(deleted.contains("Symlinks or submodules excluded: 1"));
+    assert!(deleted.contains("Removed regular files: 0"));
+    assert!(!deleted.contains("--incoming"));
 }
 
 #[test]
