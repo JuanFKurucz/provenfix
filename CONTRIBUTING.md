@@ -19,7 +19,8 @@ bash scripts/check.sh
 ```
 
 This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck
-and the Action test against a temporary local Git remote. With locked crates
+the offline demo, and the Action test against a temporary local Git remote.
+With locked crates
 already cached, set `CARGO_NET_OFFLINE=true` for this job. Give concurrent
 worktrees separate `CARGO_TARGET_DIR` directories or use the default `target`.
 

@@ -20,12 +20,12 @@ example() {
     $0 == "```" lang { copying = 1; next }
     copying && $0 == "```" { exit }
     copying { print }
-  ' docs/demo.md
+  ' "$2"
 }
 
-example markdown >"$work/original/guide.md"
-example text >"$work/expected.report"
-example diff >"$work/expected.diff"
+example markdown docs/demo.md >"$work/original/guide.md"
+example text README.md >"$work/expected.report"
+example diff README.md >"$work/expected.diff"
 cp "$work/original/guide.md" "$work/fixture/"
 sed 's/#Getting_Started/#getting-started/' "$work/original/guide.md" >"$work/expected/guide.md"
 
@@ -34,7 +34,7 @@ status=0
 "$binary" check "$work/fixture" >"$work/check.report" || status=$?
 [[ $status == 1 ]] || fail "expected check to exit 1, got $status"
 cat "$work/check.report"
-diff -u "$work/expected.report" "$work/check.report" || fail 'report differs from docs/demo.md'
+diff -u "$work/expected.report" "$work/check.report" || fail 'report differs from README.md'
 diff -r "$work/original" "$work/fixture" || fail 'check changed the fixture'
 
 printf '\nPreview (linkmender fix --dry-run)\n'
@@ -43,7 +43,7 @@ printf '\nPreview (linkmender fix --dry-run)\n'
   fail 'preview failed'
 }
 cat "$work/preview.diff"
-diff -u "$work/expected.diff" "$work/preview.diff" || fail 'patch differs from docs/demo.md'
+diff -u "$work/expected.diff" "$work/preview.diff" || fail 'patch differs from README.md'
 diff -u "$work/check.report" "$work/preview.report" || fail 'preview report differs from check'
 diff -r "$work/original" "$work/fixture" || fail 'preview changed the fixture'
 

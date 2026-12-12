@@ -37,41 +37,7 @@ It removes the temporary directory on exit.
 the example contains a literal documentation address. Linkmender blocks it
 before making a connection. The demo needs no network access.
 
-```text
-FIX guide.md:2
-  - #Getting_Started
-  + #getting-started
-  guide.md has no anchor #Getting_Started; #getting-started is the only anchor with the same letters and digits
-BROKEN guide.md:3
-  #ReSign
-  no anchor #ReSign in guide.md
-UNVERIFIED guide.md:4
-  api.html
-  not in the tree; it may be generated when the site is built
-BLOCKED guide.md:5
-  https://192.0.2.1/
-  address is not public
-NOTE guide.md:6
-  #Install_Steps
-  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but is written with escapes; edit by hand
-1 files, 5 links, 1 distinct external URLs: 1 fixable, 1 broken, 1 unverified, 1 blocked, 1 notes, 0 files skipped
-```
-
-## What changes
-
-`fix --dry-run` writes the report to stderr and this patch to stdout.
-
-```diff
---- a/guide.md
-+++ b/guide.md
-@@ -1,5 +1,5 @@
- # Guide
--- [Setup](#Getting_Started)
-+- [Setup](#getting-started)
- - [Signing](#ReSign)
- - [API](api.html)
- - [Example](https://192.0.2.1/)
-```
+See the [tested report and dry-run patch](../README.md#offline-example).
 
 Only one heading matches `#Getting_Started` after ignoring case and
 punctuation. Two headings match `#ReSign` (`#re-sign` and `#resign`), so the

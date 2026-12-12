@@ -38,14 +38,15 @@ cargo install --locked --path .
 ## Use
 
 ```sh
-linkmender check [ROOT]              # report; changes nothing
+linkmender check [ROOT]              # report only
+linkmender check --strict [ROOT]     # also flag incomplete scans
 linkmender fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
 linkmender fix [ROOT]                # apply the proven fixes, print the report
 ```
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
 `.mdx` and `.rst` are scanned; `.gitignore` and `.ignore` files are respected.
-Nothing outside `ROOT` is checked or changed.
+Local targets outside the tree are never opened as files or changed.
 
 `--allow PREFIX`, repeatable, leaves every link starting with `PREFIX` alone.
 The prefix is compared with the link as written:
@@ -62,6 +63,11 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 | `check` | nothing broken or fixable | broken or fixable links | usage or runtime error |
 | `fix`, `fix --dry-run` | finished | not used | usage or runtime error |
 
+For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
+unverified links, blocked requests and skipped documents when any occur.
+It exits 3 in that case unless broken or fixable links take priority (exit 1).
+After applying fixes, run `check` again to see what still needs attention.
+
 `git apply` accepts the dry-run diff when run from `ROOT`.
 
 ### Reading a report
@@ -70,9 +76,52 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no proof of a replacement. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Does not fail `check`. |
-| `BLOCKED` | The security policy refused to request it. Does not fail `check`. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
+
+### Offline example
+
+Run `bash scripts/demo-offline.sh` after `cargo build --locked`. The
+[example document](docs/demo.md#input) has one unambiguous repair and one
+ambiguous heading. The demo checks this report, the patch, and the bytes
+after applying the change. It leaves your checkout untouched.
+
+```text
+FIX guide.md:2
+  - #Getting_Started
+  + #getting-started
+  guide.md has no anchor #Getting_Started; #getting-started is the only anchor with the same letters and digits
+BROKEN guide.md:3
+  #ReSign
+  no anchor #ReSign in guide.md
+UNVERIFIED guide.md:4
+  api.html
+  not in the tree; it may be generated when the site is built
+BLOCKED guide.md:5
+  https://192.0.2.1/
+  address is not public
+NOTE guide.md:6
+  #Install_Steps
+  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but is written with escapes; edit by hand
+1 files, 5 links, 1 distinct external URLs: 1 fixable, 1 broken, 1 unverified, 1 blocked, 1 notes, 0 files skipped
+```
+
+#### Preview patch
+
+`fix --dry-run` writes the report to stderr and this patch to stdout.
+
+```diff
+--- a/guide.md
++++ b/guide.md
+@@ -1,5 +1,5 @@
+ # Guide
+-- [Setup](#Getting_Started)
++- [Setup](#getting-started)
+ - [Signing](#ReSign)
+ - [API](api.html)
+ - [Example](https://192.0.2.1/)
+```
 
 ## What counts as proof
 
@@ -84,11 +133,11 @@ entities is reported, never rewritten.
 
 Every hop is 301 or 308 and the last answer is 200. Refused when:
 
-- the link has a `#fragment` (the new page is not proven to keep it);
+- the original link or any redirect contains a `#fragment`;
 - the target is the site root, or a parent of the original path;
 - the target looks like a sign-in or error page;
 - any hop goes from `https` back to `http`;
-- the target adds or changes query parameters;
+- the target adds, removes or changes query parameters;
 - the target contains characters that could change the document's structure.
 
 ### `http` to `https`
@@ -117,6 +166,9 @@ digits, ignoring case and punctuation: `#Getting_Started` becomes
 
 ## GitHub Action
 
+Start with a read-only preview. Open the run summary to inspect the
+evidence and patch before granting write access.
+
 ```yaml
 name: linkmender
 on:
@@ -124,8 +176,10 @@ on:
     - cron: "23 5 * * 1"
   workflow_dispatch:
 permissions:
-  contents: write        # push the linkmender/fixes branch
-  pull-requests: write   # open or update the pull request
+  contents: read
+concurrency:
+  group: linkmender-fixes
+  cancel-in-progress: false
 jobs:
   links:
     runs-on: ubuntu-24.04
@@ -134,10 +188,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JuanFKurucz/linkmender@8e3a47dbc3afe66626e89fa9fc9c5432fae9a5bc # pin the commit you reviewed
+      - uses: JuanFKurucz/linkmender@67333e0e16d17d52ae1c1d88bbc9e7d325f777af # pin the commit you reviewed
+        with:
+          dry-run: "true"
 ```
 
-Also enable **Settings → Actions → General → Allow GitHub Actions to create and
+To maintain a repair PR, set `dry-run: "false"`, change `contents` to
+`write` and add `pull-requests: write` under `permissions`. Keep the same
+concurrency group across all workflows and branches using this Action.
+Enable **Settings → Actions → General → Allow GitHub Actions to create and
 approve pull requests**.
 
 | Input | Default | Meaning |
@@ -151,8 +210,14 @@ Behaviour:
 
 - There is at most one pull request, from the branch `linkmender/fixes`. Its
   body lists each changed link with the evidence, followed by the other
-  findings. The branch is rebuilt from the base on every run, so commits added
-  to it by hand are overwritten.
+  findings. The Action rebuilds the branch from the base. Avoid committing
+  to it by hand. If the open PR targets another base, the run stops before
+  changing files or the remote. If no fixes remain, it closes the PR for
+  the current base and leaves the branch in place.
+- The PR body is limited to 60,000 bytes. Totals and visible counts precede
+  complete findings. If the repairs and their evidence cannot all fit, the
+  run stops before pushing. Narrow `path` and rerun. For truncated job output,
+  run `linkmender fix --dry-run` locally with the same path and allow list.
 - GitHub does not start other workflows for pull requests opened with
   `github.token`. If required checks must run, close and reopen the pull request
   or pass a token of your own.
@@ -188,7 +253,7 @@ redirect. **Read the pull request before merging it.**
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
 - Relative links that only work in the published site, such as into a sibling
-  book that is not in the tree, are reported as broken. They are never changed.
+  book outside the scanned root, are listed as `UNVERIFIED` and left alone.
 - Plain-text URLs followed directly by `<`, `{` or a non-ASCII letter, or
   containing `*` or `$`, are treated as templates and skipped.
 - A server that answers 200 for missing pages is believed.
@@ -200,7 +265,6 @@ redirect. **Read the pull request before merging it.**
   DNS reports many.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
-- The action does not close its pull request when nothing is left to fix.
 - Developed and tested on Linux. Windows and macOS builds are untested.
 
 ## Performance
@@ -209,7 +273,11 @@ One measurement, on the `doc` folder of
 [rust-lang/cargo](https://github.com/rust-lang/cargo) at commit `188274c`
 (158 documents scanned, 5962 links, 4219 distinct external URLs, no token):
 a cold `check` took 711 s, about 6 URLs a second. Most of those URLs are on
-github.com.
+github.com. The original report with the breakdown by finding is unavailable.
+To measure a new run against a local checkout of that revision, use
+`env -u GITHUB_TOKEN linkmender check /path/to/cargo/doc > cargo-report.txt`.
+The final line counts broken links, proven fixes and notes, including
+refused rewrites. Use `tail -n 1 cargo-report.txt` to inspect the counts.
 
 Time is dominated by the network: requests to one host are spaced 50 ms apart
 and at most eight run at once. A host that asks for a long pause is not asked
@@ -219,6 +287,8 @@ in this way, and could verify far fewer links. Results therefore depend on what
 servers answer; rate limits never turn into changes.
 
 ## Releases
+
+Until a tagged release is available, use the source installation above.
 
 Pushing a `v*` tag builds the Linux x86_64 binary and publishes it with
 `SHA256SUMS` and a signed GitHub build provenance attestation. Verify a download
