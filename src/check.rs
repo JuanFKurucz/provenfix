@@ -29,6 +29,7 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         documents(&root)?,
         &options.allow,
         Some(&mut remote),
+        None,
     )?;
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();
@@ -59,13 +60,52 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
 /// Check local links in staged documents against the current Git index.
 /// Never read working-tree files, contact linked servers or apply edits.
 pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
-    let paths = index::changed_documents()?;
+    let paths = index::changed_files(is_document)?;
     if paths.is_empty() {
         return Ok(Report::default());
     }
     let tree = Tree::Index(index::Index::load()?);
     let paths = paths.into_iter().filter(|p| tree.is_file(p));
-    Ok(finish(scan(&tree, paths, allow, None)?))
+    Ok(finish(scan(&tree, paths, allow, None, None)?))
+}
+
+/// Check staged documents and newly broken local links from unchanged Markdown.
+/// Only links that resolved in HEAD qualify as incoming regressions. Neither
+/// snapshot consults the working copy, including for target anchors.
+pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
+    let current = index::Index::load()?;
+    let previous = index::Index::head()?;
+    let (changed, unchanged) = current.documents(&previous);
+    let tree = Tree::Index(current);
+    let mut report = scan(&tree, changed, allow, None, None)?;
+    if !unchanged.is_empty() {
+        let before = Tree::Index(previous);
+        let extra = scan(&tree, unchanged, allow, None, Some(&before))?;
+        report.files += extra.files;
+        report.links += extra.links;
+        report.skipped.extend(extra.skipped);
+        report.findings.extend(extra.findings);
+        report.originals.extend(extra.originals);
+    }
+    Ok(finish(report))
+}
+
+pub(crate) fn staged_texts(
+    mut visit: impl FnMut(PathBuf, Result<String, String>),
+) -> Result<(), Error> {
+    let paths = index::changed_files(crate::quality::supported)?;
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let index = index::Index::load()?;
+    for path in paths {
+        if !index.is_file(&path) {
+            continue;
+        }
+        let text = index.read(&path);
+        visit(path, text);
+    }
+    Ok(())
 }
 
 enum Tree<'a> {
@@ -108,9 +148,11 @@ fn scan(
     paths: impl IntoIterator<Item = PathBuf>,
     allow: &[String],
     mut remote: Option<&mut Vec<(PathBuf, usize, Link)>>,
+    baseline: Option<&Tree<'_>>,
 ) -> Result<Report, Error> {
     let mut report = Report::default();
     let mut anchors = HashMap::new();
+    let mut old_anchors = HashMap::new();
     let root = tree.root();
 
     for path in paths {
@@ -132,6 +174,7 @@ fn scan(
         report.links += links.len();
         let mut line = 1;
         let mut counted = 0;
+        let first_finding = report.findings.len();
         for link in links {
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
@@ -145,12 +188,24 @@ fn scan(
                 }
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);
+                if let Some(old) = baseline
+                    && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
+                        || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
+                {
+                    continue;
+                }
                 if verdict != Verdict::Ok {
                     push(&mut report, &relative, line, link, verdict);
                 }
             }
         }
-        report.originals.insert(relative, source);
+        if remote.is_some()
+            || report.findings[first_finding..]
+                .iter()
+                .any(|f| matches!(f.verdict, Verdict::Fix { .. }))
+        {
+            report.originals.insert(relative, source);
+        }
     }
 
     Ok(report)
@@ -194,6 +249,10 @@ fn has_extension(path: &Path, wanted: &[&str]) -> bool {
 
 const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
 
+fn is_document(path: &Path) -> bool {
+    has_extension(path, &MARKDOWN) || has_extension(path, &["rst"])
+}
+
 /// Regular documents below `root`, sorted. Symlinks are never followed, and
 /// `.git` directories and nested repositories are not entered.
 fn documents(root: &Path) -> Result<Vec<PathBuf>, Error> {
@@ -211,9 +270,7 @@ fn documents(root: &Path) -> Result<Vec<PathBuf>, Error> {
         .build();
     for entry in walk {
         let entry = entry?;
-        if entry.file_type().is_some_and(|t| t.is_file())
-            && (has_extension(entry.path(), &MARKDOWN) || has_extension(entry.path(), &["rst"]))
-        {
+        if entry.file_type().is_some_and(|t| t.is_file()) && is_document(entry.path()) {
             found.push(entry.into_path());
         }
     }
@@ -221,7 +278,7 @@ fn documents(root: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(found)
 }
 
-fn read(file: impl Read) -> Result<String, String> {
+pub(crate) fn read(file: impl Read) -> Result<String, String> {
     let mut bytes = Vec::new();
     file.take(MAX_DOCUMENT + 1)
         .read_to_end(&mut bytes)

@@ -47,6 +47,9 @@ cargo install --locked --path .
 provenfix check [ROOT]              # report only
 provenfix check --strict [ROOT]     # also flag incomplete scans
 provenfix check --staged            # staged documents, local links only
+provenfix check --staged --incoming # include regressions in unchanged pages
+provenfix quality [ROOT]            # offline source and documentation checks
+provenfix quality --staged          # inspect staged blobs only
 provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
 provenfix fix [ROOT]                # apply the proven fixes, print the report
 ```
@@ -146,9 +149,10 @@ correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
 
-- Only added, modified or renamed regular documents are checked. A deletion
-  alone does not trigger a scan of unchanged referring documents. Run
-  `provenfix check` for a complete working-tree scan and external URLs.
+- By default only added, modified or renamed regular documents are checked.
+  Add `--incoming` to catch a deleted file or changed heading that breaks a
+  link in an unchanged page. Run `provenfix check` for a complete
+  working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
   It treats symlinks and submodules as unavailable targets. With no staged
   documents it succeeds silently. Use `--allow` or `--strict` as needed.
@@ -175,6 +179,17 @@ repos:
         pass_filenames: false
         files: '(?i)\.(md|markdown|mdx|rst)$'
 ```
+
+### Optional code and documentation checks
+
+Try `provenfix quality --staged --fail-on never` before enforcing a rule.
+Use `provenfix quality --list-rules` to discover checks for Markdown,
+JSON, Python, Rust, focused tests, merge conflicts and whitespace.
+See [quality checks and incoming links](docs/quality.md) for filters,
+aggregate counts, SARIF output and instructions for existing hooks.
+
+For a new hook that runs both checks, use
+`provenfix install-hook --incoming --quality`. Existing hooks are left intact.
 
 ## What counts as proof
 

@@ -30,13 +30,25 @@ enum Command {
         /// Check local links in staged documents against the Git index, offline.
         #[arg(long, conflicts_with = "root")]
         staged: bool,
+        /// Also check newly broken links from unchanged Markdown to staged targets.
+        #[arg(long, requires = "staged")]
+        incoming: bool,
         /// Exit 3 for skipped documents or unverified or blocked links.
         /// Broken or fixable links still take precedence (exit 1).
         #[arg(long)]
         strict: bool,
     },
+    /// Run offline quality checks on source files and documentation.
+    Quality(provenfix::quality::Quality),
     /// Install a read-only Git pre-commit hook in this repository.
-    InstallHook,
+    InstallHook {
+        /// Also detect incoming links broken by staged changes.
+        #[arg(long)]
+        incoming: bool,
+        /// Also reject staged files with high-confidence quality errors.
+        #[arg(long)]
+        quality: bool,
+    },
     /// Rewrite links for which the replacement is proven.
     Fix {
         #[command(flatten)]
@@ -89,13 +101,21 @@ impl Scope {
 fn execute(command: Command) -> Result<ExitCode, Error> {
     let mut out = std::io::stdout().lock();
     match command {
-        Command::InstallHook => hook::install(),
+        Command::InstallHook { incoming, quality } => hook::install(incoming, quality),
+        Command::Quality(options) => {
+            let (text, failed) = options.run()?;
+            out.write_all(text.as_bytes())?;
+            Ok(ExitCode::from(u8::from(failed)))
+        }
         Command::Check {
             strict,
             scope,
             staged,
+            incoming,
         } => {
-            let report = if staged {
+            let report = if incoming {
+                provenfix::check_staged_incoming(&scope.allow)?
+            } else if staged {
                 provenfix::check_staged(&scope.allow)?
             } else {
                 scope.scan()?
@@ -104,7 +124,14 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
                 if report.files == 0 && report.skipped.is_empty() {
                     return Ok(ExitCode::SUCCESS);
                 }
-                writeln!(out, "Staged documents only. External URLs are not checked.")?;
+                if incoming {
+                    writeln!(
+                        out,
+                        "Staged documents and incoming links. External URLs are not checked."
+                    )?;
+                } else {
+                    writeln!(out, "Staged documents only. External URLs are not checked.")?;
+                }
             }
             out.write_all(report.render().as_bytes())?;
             let mut code = u8::from(report.has_problems());

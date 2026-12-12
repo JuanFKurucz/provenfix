@@ -110,3 +110,26 @@ expect 0 provenfix check --staged
 [[ ! -s "$work/output" ]]
 expect 0 git commit -qm other
 echo 'ok - strict status and silent no-op for non-document changes'
+
+mkdir "$work/combined"
+cd "$work/combined"
+git init -q -b main
+git config user.name test
+git config user.email test@example.invalid
+expect 0 provenfix install-hook --incoming --quality
+printf '[guide](guide.md#start)\n' >index.md
+printf '# Start\n' >guide.md
+git add index.md guide.md
+expect 0 git commit -qm baseline
+git rm -q --cached guide.md
+expect 1 git commit -qm deletion
+grep -Fq 'BROKEN index.md:1' "$work/output"
+git add guide.md
+printf '{\n' >config.json
+git add config.json
+printf '{}\n' >config.json
+expect 1 git commit -qm invalid
+grep -Fq 'JSON001' "$work/output"
+git add config.json
+expect 0 git commit -qm repaired
+echo 'ok - combined hook checks incoming links and staged quality before committing'

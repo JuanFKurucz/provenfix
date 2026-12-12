@@ -1,10 +1,12 @@
 //! Read raw Git blobs, including partially staged files, without a checkout.
 
-use super::{MARKDOWN, has_extension};
+use super::{MARKDOWN, MAX_DOCUMENT, has_extension, is_document};
 use crate::Error;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 fn git() -> Command {
     let mut cmd = Command::new("git");
@@ -35,7 +37,7 @@ fn path(bytes: &[u8]) -> Result<PathBuf, Error> {
     }
 }
 
-pub(super) fn changed_documents() -> Result<Vec<PathBuf>, Error> {
+pub(super) fn changed_files(include: fn(&Path) -> bool) -> Result<Vec<PathBuf>, Error> {
     // A rename is a deletion plus an addition. Only its new name matters.
     let names = output(&[
         "diff",
@@ -53,21 +55,42 @@ pub(super) fn changed_documents() -> Result<Vec<PathBuf>, Error> {
     let mut docs = Vec::new();
     for name in names.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let file = path(name)?;
-        if has_extension(&file, &MARKDOWN) || has_extension(&file, &["rst"]) {
+        if include(&file) {
             docs.push(file);
         }
     }
     Ok(docs)
 }
 
+#[derive(Default)]
 pub(super) struct Index {
     files: HashMap<PathBuf, String>,
     directories: HashSet<PathBuf>,
+    reader: RefCell<Option<Batch>>,
 }
 
 impl Index {
     pub(super) fn load() -> Result<Self, Error> {
         let entries = output(&["ls-files", "--stage", "--full-name", "-z", "--", ":/"])?;
+        Self::parse(&entries, false)
+    }
+
+    pub(super) fn head() -> Result<Self, Error> {
+        let rev = git()
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .output()?;
+        if rev.status.code() == Some(1) {
+            return Ok(Self::default()); // No commits yet.
+        }
+        if !rev.status.success() {
+            return Err("could not resolve HEAD".into());
+        }
+        let oid = std::str::from_utf8(&rev.stdout)?.trim();
+        let entries = output(&["ls-tree", "-r", "-z", "--full-tree", oid])?;
+        Self::parse(&entries, true)
+    }
+
+    fn parse(entries: &[u8], committed: bool) -> Result<Self, Error> {
         let mut files = HashMap::new();
         let mut directories = HashSet::new();
         for record in entries.split(|b| *b == 0).filter(|s| !s.is_empty()) {
@@ -77,9 +100,19 @@ impl Index {
                 .ok_or("invalid Git index entry")?;
             let mut fields = std::str::from_utf8(&record[..tab])?.split_whitespace();
             let mode = fields.next();
-            let oid = fields.next().ok_or("missing Git object ID")?;
-            if fields.next() != Some("0") {
-                return Err("resolve Git index conflicts before checking links".into());
+            let oid = if committed {
+                fields.next(); // Object type in ls-tree.
+                fields.next()
+            } else {
+                let id = fields.next();
+                if fields.next() != Some("0") {
+                    return Err("resolve Git index conflicts before checking links".into());
+                }
+                id
+            };
+            let oid = oid.ok_or("missing Git object ID")?;
+            if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("invalid Git object ID".into());
             }
             // Symlink blobs and submodules are not regular documents or targets.
             if !matches!(mode, Some("100644" | "100755")) {
@@ -93,7 +126,37 @@ impl Index {
             }
             files.insert(file, oid.to_owned());
         }
-        Ok(Self { files, directories })
+        Ok(Self {
+            files,
+            directories,
+            reader: RefCell::default(),
+        })
+    }
+
+    pub(super) fn documents(&self, old: &Self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        // Non-document edits cannot remove headings. Deletions include moves
+        // and regular files that became symlinks or submodules.
+        let incoming = old
+            .files
+            .iter()
+            .any(|(path, oid)| match self.files.get(path) {
+                None => true,
+                Some(new) => new != oid && has_extension(path, &MARKDOWN),
+            });
+        let mut changed = Vec::new();
+        let mut unchanged = Vec::new();
+        for (path, oid) in &self.files {
+            if is_document(path) {
+                if old.files.get(path) != Some(oid) {
+                    changed.push(path.clone());
+                } else if incoming && has_extension(path, &MARKDOWN) {
+                    unchanged.push(path.clone());
+                }
+            }
+        }
+        changed.sort();
+        unchanged.sort();
+        (changed, unchanged)
     }
 
     pub(super) fn contains(&self, path: &Path) -> bool {
@@ -105,18 +168,70 @@ impl Index {
     }
 
     pub(super) fn read(&self, path: &Path) -> Result<String, String> {
-        // Address blobs by object ID, never by a user-supplied revision or path.
+        let mut reader = self.reader.borrow_mut();
+        if reader.is_none() {
+            *reader = Some(Batch::new().map_err(|e| e.to_string())?);
+        }
+        let result = reader.as_mut().unwrap().read(&self.files[path]);
+        if result.is_err() {
+            // An oversized or malformed response can leave unread bytes.
+            *reader = None;
+        }
+        result
+    }
+}
+
+// A single offline Git process per snapshot, even for thousands of referrers.
+struct Batch {
+    child: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl Batch {
+    fn new() -> std::io::Result<Self> {
         let mut child = git()
-            .args(["cat-file", "blob", &self.files[path]])
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
+            .spawn()?;
+        let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        Ok(Self { child, output })
+    }
+
+    fn read(&mut self, oid: &str) -> Result<String, String> {
+        let input = self.child.stdin.as_mut().expect("piped stdin");
+        writeln!(input, "{oid}").map_err(|e| e.to_string())?;
+        let mut header = String::new();
+        self.output
+            .read_line(&mut header)
             .map_err(|e| e.to_string())?;
-        let text = super::read(child.stdout.take().expect("piped stdout"));
-        let status = child.wait().map_err(|e| e.to_string())?;
-        if text.is_ok() && !status.success() {
+        let mut fields = header.split_whitespace();
+        if fields.next() != Some(oid) || fields.next() != Some("blob") {
             return Err("cannot read staged Git blob".into());
         }
-        text
+        let size: u64 = fields
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or("invalid Git blob size")?;
+        if size > MAX_DOCUMENT {
+            return Err("larger than 2 MiB".into());
+        }
+        let mut data = vec![0; size as usize + 1];
+        self.output
+            .read_exact(&mut data)
+            .map_err(|e| e.to_string())?;
+        if data.pop() != Some(b'\n') {
+            return Err("invalid Git blob framing".into());
+        }
+        String::from_utf8(data).map_err(|_| "not valid UTF-8".into())
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        // A producer of a rejected large blob may still be blocked on stdout.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }

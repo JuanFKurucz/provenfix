@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-pub(super) fn install() -> Result<ExitCode, Error> {
+pub(super) fn install(incoming: bool, quality: bool) -> Result<ExitCode, Error> {
     let inside = Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
         .output()?;
@@ -55,7 +55,16 @@ pub(super) fn install() -> Result<ExitCode, Error> {
         }
         Err(e) => return Err(e.into()),
     };
-    writeln!(hook, "#!/bin/sh\nexec '{quoted}' check --staged")?;
+    let extra = if incoming { " --incoming" } else { "" };
+    let check = format!("'{quoted}' check --staged{extra}");
+    if quality {
+        writeln!(
+            hook,
+            "#!/bin/sh\n{check} || exit $?\nexec '{quoted}' quality --staged"
+        )?;
+    } else {
+        writeln!(hook, "#!/bin/sh\nexec {check}")?;
+    }
     println!("Installed Provenfix in the repository's pre-commit hook.");
     Ok(ExitCode::SUCCESS)
 }

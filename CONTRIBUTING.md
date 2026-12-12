@@ -61,6 +61,7 @@ the public internet.
 | `src/prove.rs` | external fix rules |
 | `src/check.rs` | tree walk, local links, orchestration |
 | `src/check/index.rs`, `src/hook.rs` | Git index reads and hook installation |
+| `src/quality/` | offline checks, rule selection and report formats |
 | `src/fix.rs` | applying edits and diffs |
 | `src/report.rs` | findings and their text form |
 | `action.yml`, `scripts/` | the GitHub Action |
@@ -68,6 +69,10 @@ the public internet.
 ## Dependencies
 
 From crates.io only. Say in the pull request why a new one is worth it.
+
+The JSON checker uses Serde's visitor API to detect duplicate keys before
+they collapse into one map entry. The direct dependency uses the same
+version already locked for the rest of the build.
 
 ## Updating pinned actions
 
