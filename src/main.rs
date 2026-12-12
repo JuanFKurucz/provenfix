@@ -19,7 +19,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Report broken and fixable links. Exits 1 if there are any.
-    Check(Scope),
+    Check {
+        #[command(flatten)]
+        scope: Scope,
+        /// Exit 3 for skipped documents or unverified or blocked links.
+        /// Broken or fixable links still take precedence (exit 1).
+        #[arg(long)]
+        strict: bool,
+    },
     /// Rewrite links for which the replacement is proven.
     Fix {
         #[command(flatten)]
@@ -54,7 +61,7 @@ fn main() -> ExitCode {
 
 fn execute(command: Command) -> Result<ExitCode, Error> {
     let (scope, dry_run) = match &command {
-        Command::Check(scope) => (scope, true),
+        Command::Check { scope, .. } => (scope, true),
         Command::Fix { scope, dry_run } => (scope, *dry_run),
     };
     let options = Options {
@@ -66,9 +73,16 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
     let report = runtime.block_on(linkmender::run(&scope.root, options))?;
     let mut out = std::io::stdout().lock();
     match command {
-        Command::Check(_) => {
+        Command::Check { strict, .. } => {
             out.write_all(report.render().as_bytes())?;
-            Ok(ExitCode::from(u8::from(report.has_problems())))
+            let mut code = u8::from(report.has_problems());
+            if strict && let Some(why) = report.incomplete() {
+                writeln!(out, "INCOMPLETE (--strict): {why}")?;
+                if code == 0 {
+                    code = 3;
+                }
+            }
+            Ok(ExitCode::from(code))
         }
         Command::Fix { .. } => {
             let changes = fix::changes(&report);

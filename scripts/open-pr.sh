@@ -15,6 +15,10 @@ case "$GITHUB_EVENT_NAME" in
   schedule | workflow_dispatch | push) ;;
   *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
+case "$INPUT_DRY_RUN" in
+  true | false) ;;
+  *) die "dry-run must be true or false" ;;
+esac
 
 workspace=$(realpath -- "$GITHUB_WORKSPACE")
 root=$(realpath -- "$workspace/$INPUT_PATH")
@@ -38,40 +42,85 @@ while IFS= read -r prefix; do
 done <<<"$INPUT_ALLOW"
 
 # Everything printed from the repository goes into indented Markdown blocks, not
-# into the log, where a crafted line could act as a workflow command.
+# into the log, where a crafted line could act as a workflow command. Markdown
+# treats a bare CR as a newline, so replace it before indenting. Count bytes.
 quote() {
-  awk -v limit="$2" '{ n += length($0) + 5 }
-    n > limit { print "    (truncated)"; exit }
+  LC_ALL=C awk -v limit="$2" -v mode="${3:-summary}" '
+    /^[^ ]/ { repair = ($1 == "FIX") }
+    { gsub(/\r/, " "); n += length($0) + 5 }
+    n > limit {
+      if (mode == "pr" && repair) exit 1
+      if (!truncated++) print "    (truncated)"
+      if (mode != "pr") exit
+      next
+    }
     { print "    " $0 }' "$1"
 }
 
 report="$RUNNER_TEMP/linkmender-report.txt"
 if [ "$INPUT_DRY_RUN" = "true" ]; then
   diff="$RUNNER_TEMP/linkmender.diff"
-  GITHUB_TOKEN="$GH_TOKEN" "$LINKMENDER" fix --dry-run "${args[@]}" >"$diff" 2>"$report"
+  status=0
+  GITHUB_TOKEN="$GH_TOKEN" "$LINKMENDER" fix --dry-run "${args[@]}" >"$diff" 2>"$report" || status=$?
   {
     printf '### linkmender dry run\n\n'
     quote "$report" 400000
     printf '\n'
     quote "$diff" 400000
   } >>"$GITHUB_STEP_SUMMARY"
+  [ "$status" -eq 0 ] || die "preview failed with exit code $status; see the job summary"
   echo "linkmender: dry run written to the job summary"
   exit 0
 fi
 
 branch="linkmender/fixes"
-base=$(git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
+base=$(safe_git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
 [ "$base" != "$branch" ] || die "run on a branch other than $branch"
 
-GITHUB_TOKEN="$GH_TOKEN" "$LINKMENDER" fix "${args[@]}" >"$report"
+# Look across all bases before fixing files or writing to the remote. The
+# owner filter can also match forks owned by the same owner, so check the repo.
+pulls=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/pulls" \
+  -f state=open -f "head=${GITHUB_REPOSITORY%%/*}:$branch" \
+  --jq '.[] | [.number, .base.ref, .head.ref, .head.repo.full_name] | @tsv') ||
+  die "could not look up open pull requests for $branch"
+number=
+while IFS=$'\t' read -r pr_number pr_base pr_head pr_repo; do
+  [[ "$pr_head" == "$branch" && "${pr_repo,,}" == "${GITHUB_REPOSITORY,,}" ]] || continue
+  [ "$pr_base" = "$base" ] ||
+    die "$branch pull request #$pr_number targets '$pr_base', but this run targets '$base'"
+  number=$pr_number
+done <<<"$pulls"
+
+status=0
+GITHUB_TOKEN="$GH_TOKEN" "$LINKMENDER" fix "${args[@]}" >"$report" 2>&1 || status=$?
 {
   printf '### linkmender\n\n'
   quote "$report" 800000
 } >>"$GITHUB_STEP_SUMMARY"
+[ "$status" -eq 0 ] || die "repair failed with exit code $status; see the job summary"
 
-if safe_git diff --quiet; then
+diff_status=0
+safe_git diff --quiet || diff_status=$?
+if [ "$diff_status" -eq 0 ]; then
   echo "linkmender: nothing to fix"
+  if [ -n "$number" ]; then
+    gh pr close "$number" --repo "$GITHUB_REPOSITORY"
+  fi
   exit 0
+fi
+[ "$diff_status" -eq 1 ] || die "cannot compare the checkout"
+
+# Report::render groups each FIX with its indented evidence. Reserve room for
+# the introduction and truncation marker. Reject any loss of repair evidence
+# before changing the branch or writing to GitHub.
+body="$RUNNER_TEMP/linkmender-body.md"
+{
+  printf 'Links replaced by linkmender, each with the evidence for the replacement. '
+  printf 'Other findings are listed for information; nothing was changed for them.\n\n'
+} >"$body"
+if ! quote "$report" 59800 pr >>"$body"; then
+  rm -f "$body"
+  die "cannot fit every repair and its evidence in the 60000-byte PR body; narrow the path input"
 fi
 
 safe_git checkout --quiet -B "$branch"
@@ -87,7 +136,7 @@ authed_git() {
   GIT_CONFIG_COUNT=2 \
     GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="" \
     GIT_CONFIG_KEY_1="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_1="$header" \
-    git -c core.hooksPath=/dev/null "$@"
+    safe_git "$@"
 }
 
 # The branch belongs to linkmender and is rebuilt from the base every time.
@@ -98,16 +147,6 @@ else
   authed_git push --quiet --force "$remote" "HEAD:refs/heads/$branch"
 fi
 
-body="$RUNNER_TEMP/linkmender-body.md"
-{
-  printf 'Links replaced by linkmender, each with the evidence for the replacement. '
-  printf 'Other findings are listed for information; nothing was changed for them.\n\n'
-  quote "$report" 60000
-} >"$body"
-
-number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open \
-  --json number,isCrossRepository \
-  --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
 if [ -n "$number" ]; then
   gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
 else

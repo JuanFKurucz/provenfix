@@ -1,6 +1,6 @@
 //! Behaviour of whole runs against local mock servers and temporary trees.
 
-use linkmender::net::{Failure, Net, Options};
+use linkmender::net::{Chain, Failure, Net, Options};
 use linkmender::prove::{judge_target, same_page};
 use linkmender::{Report, Verdict, fix, run};
 use std::fs;
@@ -107,6 +107,42 @@ async fn permanent_redirects() {
     assert!(!matches!(inject, Verdict::Fix { .. }), "{inject:?}");
 }
 
+#[tokio::test]
+async fn permanent_redirect_fragment_yields_no_patch() {
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .and(path("/with-fragment"))
+        .respond_with(moved(301, "/new"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/with-fragment"))
+        .respond_with(moved(301, "/new#section"))
+        .mount(&server)
+        .await;
+    reply(&server, "/without-fragment", moved(301, "/new")).await;
+    reply(&server, "/via-fragment", moved(308, "/middle#section")).await;
+    reply(&server, "/middle", moved(301, "/new")).await;
+    reply(&server, "/new", ok()).await;
+    let base = server.uri();
+
+    for path in ["/with-fragment", "/via-fragment"] {
+        let dir = tree(&[("a.md", &format!("[x]({base}{path})\n"))]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let text = report.render();
+        assert!(
+            text.contains("not rewritten: the redirect introduces fragment #section"),
+            "{text}"
+        );
+        assert_eq!(fix::diff(&fix::changes(&report)), "");
+    }
+
+    let dir = tree(&[("a.md", &format!("[x]({base}/without-fragment)\n"))]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let patch = fix::diff(&fix::changes(&report));
+    assert!(patch.contains(&format!("+[x]({base}/new)")), "{patch}");
+}
+
 #[test]
 fn redirect_destinations() {
     let judge = |from: &str, to: &str| {
@@ -118,6 +154,69 @@ fn redirect_destinations() {
     assert!(judge("https://a.test/x", "https://a.test/errors/404.html").is_err());
     assert!(judge("https://a.test/auth/x", "https://a.test/auth/y").is_ok());
     assert!(judge("http://a.test/x", "https://b.test/y").is_ok());
+    assert!(judge("https://a.test/x", "https://a.test/y#section").is_err());
+    assert_eq!(
+        judge("https://a.test/x", "https://a.test/y?a=1"),
+        Err("the redirect adds query parameters")
+    );
+    assert_eq!(
+        judge("https://a.test/x?a=1", "https://a.test/y"),
+        Err("the redirect drops query parameters")
+    );
+    assert_eq!(
+        judge("https://a.test/x?a=1", "https://a.test/y?a=2"),
+        Err("the redirect changes query parameters")
+    );
+    assert!(judge("https://a.test/x?a=1", "https://a.test/y?a=1").is_ok());
+}
+
+#[tokio::test]
+async fn permanent_redirects_that_drop_query_are_refused() {
+    let s = MockServer::start().await;
+    reply(&s, "/drop-301", moved(301, "/new")).await;
+    reply(&s, "/drop-308", moved(308, "/new")).await;
+    reply(&s, "/changed", moved(301, "/new?a=2")).await;
+    reply(&s, "/keep", moved(301, "/new?a=1")).await;
+    reply(&s, "/new", ok()).await;
+    let base = s.uri();
+
+    for (from, expected) in [
+        ("/drop-301?a=1", "drops query"),
+        ("/drop-308?a=1", "drops query"),
+        ("/changed?a=1", "changes query"),
+    ] {
+        let dir = tree(&[("a.md", &format!("[x]({base}{from})\n"))]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{from}");
+        match &report.findings[0].verdict {
+            Verdict::Notice(why) => assert!(why.contains(expected), "{from}: {why}"),
+            other => panic!("{from}: {other:?}"),
+        }
+        let changes = fix::changes(&report);
+        assert!(changes.is_empty(), "{from}");
+        assert!(fix::diff(&changes).is_empty(), "{from}");
+        assert!(!report.has_problems(), "{from}");
+        let rendered = report.render();
+        assert!(rendered.contains("NOTE"), "{rendered}");
+        assert!(rendered.contains(expected), "{rendered}");
+        assert!(!rendered.contains("FIX"), "{rendered}");
+    }
+
+    let dir = tree(&[("a.md", &format!("[x]({base}/keep?a=1)\n"))]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 1);
+    match &report.findings[0].verdict {
+        Verdict::Fix { new, evidence } => {
+            assert_eq!(*new, format!("{base}/new?a=1"));
+            assert!(evidence.contains("301"), "{evidence}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    let diff = fix::diff(&changes);
+    let expected = format!("+[x]({base}/new?a=1)");
+    assert!(diff.contains(&expected), "{diff}");
 }
 
 #[tokio::test]
@@ -235,6 +334,25 @@ async fn github_rename_and_default_branch() {
         }
         other => panic!("{other:?}"),
     }
+    reply(&web, "/old/tool", moved(301, "/new/kit#section")).await;
+    let verdict = check_one(options.clone(), &format!("{}/old/tool", web.uri())).await;
+    assert!(
+        matches!(&verdict, Verdict::Notice(why) if why.contains("fragment #section")),
+        "{verdict:?}"
+    );
+    reply(
+        &web,
+        "/old/tool/blob/main/a.md",
+        moved(308, "/new/kit/blob/main/a.md"),
+    )
+    .await;
+    let old = format!("{}/old/tool/blob/main/a.md?raw=1", web.uri());
+    let verdict = check_one(options.clone(), &old).await;
+    assert!(
+        matches!(&verdict, Verdict::Notice(why) if why.contains("drops query")),
+        "{verdict:?}"
+    );
+
     // A branch that is merely missing, with no rename on record, proves nothing.
     let gone = format!("{}/new/kit/blob/feature/a.md", web.uri());
     let verdict = check_one(options, &gone).await;
@@ -312,6 +430,85 @@ async fn same_page_needs_identical_direct_answers() {
     assert!(same_page(get("/a").await, get("/a").await).await.is_none());
 }
 
+// Use a private trust root for this one request. The production client and
+// the host's trust store must never trust a test certificate.
+async fn tls_page(body: &'static str) -> Chain {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio_rustls::{TlsAcceptor, rustls};
+
+    let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let cert = key.cert.der().clone();
+    let private = rustls::pki_types::PrivatePkcs8KeyDer::from(key.signing_key.serialize_der());
+    let config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.clone()], private.into())
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("https://{}/doc", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let tls = TlsAcceptor::from(std::sync::Arc::new(config));
+        let mut stream = BufReader::new(tls.accept(socket).await.unwrap());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(stream.read_line(&mut line).await.unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(reply.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .tls_certs_only([reqwest::Certificate::from_der(&cert).unwrap()])
+        .build()
+        .unwrap();
+    let response = client.get(url.clone()).send().await.unwrap();
+    server.await.unwrap();
+    Chain {
+        url,
+        hops: Vec::new(),
+        response,
+    }
+}
+
+#[tokio::test]
+async fn http_to_https_needs_identical_nonempty_bodies() {
+    let plain = MockServer::start().await;
+    reply(&plain, "/doc", ok()).await;
+    reply(&plain, "/empty", ResponseTemplate::new(200)).await;
+    let net = Net::new(options()).unwrap();
+    let get = async |path: &str| {
+        let url = Url::parse(&format!("{}{path}", plain.uri())).unwrap();
+        net.follow(reqwest::Method::GET, &url).await.unwrap()
+    };
+    let evidence = same_page(get("/doc").await, tls_page("page").await)
+        .await
+        .expect("matching bodies prove the upgrade");
+    assert!(
+        evidence.contains("identical bodies (4 bytes)"),
+        "{evidence}"
+    );
+    assert!(
+        same_page(get("/doc").await, tls_page("diff").await)
+            .await
+            .is_none()
+    );
+    assert!(
+        same_page(get("/empty").await, tls_page("").await)
+            .await
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn local_links_and_minimal_edits() {
     let readme = "\u{feff}# Title\r\n\r\n[a](docs/guide.md#Getting_Started) [b](#nope)\r\n\
@@ -322,7 +519,7 @@ async fn local_links_and_minimal_edits() {
     let dir = tree(&[("README.md", readme), ("docs/guide.md", guide)]);
     let report = run(dir.path(), options()).await.unwrap();
     let text = report.render();
-    assert!(text.contains("2 fixable, 3 broken, 1 unverified"), "{text}");
+    assert!(text.contains("2 fixable, 3 broken, 2 unverified"), "{text}");
 
     let changes = fix::changes(&report);
     let diff = fix::diff(&changes);
