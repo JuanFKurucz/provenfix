@@ -4,12 +4,16 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+[[ -f $1 && -x $1 ]] || { echo "Missing executable: $1" >&2; exit 1; }
 binary=$(realpath -- "$1")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# git reaches the bare repository when the script pushes to github.com.
-export HOME="$work/home" GIT_CONFIG_NOSYSTEM=1
+# Keep a lane or hook's Git environment out of the temporary checkout.
+local_vars=$(git rev-parse --local-env-vars)
+while IFS= read -r key; do unset "$key"; done <<<"$local_vars"
+export HOME="$work/home" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
 mkdir -p "$HOME" "$work/bin" "$work/tmp" "$work/checkout/docs"
 git config --global url."file://$work/remote.git".insteadOf https://github.com/o/r.git
 git config --global user.name test
@@ -53,7 +57,9 @@ reset() {
 GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
 INPUT_PATH=.. run && fail "accepted a path outside the workspace"
-ln -s / "$work/checkout/docs/up"
+mkdir "$work/outside"
+ln -s "$work/outside" "$work/checkout/docs/up"
+[[ -L docs/up ]] || fail "this test requires symlink support"
 git add --all && git -c user.email= commit --quiet --message link
 INPUT_PATH=docs/up run && fail "followed a symlink out of the workspace"
 

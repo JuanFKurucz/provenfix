@@ -10,18 +10,29 @@
 
 ## Checks
 
-CI runs these; run them before opening a pull request.
+Run both CI jobs from the checkout root before merging. The first is the
+card verification command. Use Linux with stable Rust (edition 2024),
+rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
-shellcheck scripts/*.sh
-bash scripts/test-open-pr.sh target/debug/linkmender
-cargo deny --locked check
-cargo audit --deny warnings
+bash scripts/check.sh
 ```
+
+This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck
+and the Action test against a temporary local Git remote. With locked crates
+already cached, set `CARGO_NET_OFFLINE=true` for this job. Give concurrent
+worktrees separate `CARGO_TARGET_DIR` directories or use the default `target`.
+
+The second job requires cargo-deny and cargo-audit at the versions in
+[CI](.github/workflows/ci.yml) and access to current advisory data.
+
+```sh
+bash scripts/check.sh supply-chain
+```
+
+For a quick pre-commit check, run `bash scripts/check.sh staged` directly
+or call it from an existing hook. It checks staged whitespace and parses
+staged Bash scripts. It does not install hooks or replace either CI job.
 
 Tests use local mock servers. `Options::allow_loopback_for_tests` lets them
 reach loopback; the command line has no way to set it. Tests must not depend on
