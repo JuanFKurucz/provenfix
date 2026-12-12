@@ -288,6 +288,9 @@ Behaviour:
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
+  When the CLI fails during preview, the Action preserves its exit code
+  and includes a bounded diagnostic in the job summary. For example, a
+  file supplied as `path` instead of a directory returns 2.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,

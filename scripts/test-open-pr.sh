@@ -118,7 +118,9 @@ exit 2
 EOF
 chmod +x "$work/bin/broken"
 : >"$GITHUB_STEP_SUMMARY"
-INPUT_DRY_RUN=true PROVENFIX="$work/bin/broken" run && fail "failed preview passed"
+status=0
+INPUT_DRY_RUN=true PROVENFIX="$work/bin/broken" run || status=$?
+[[ $status == 2 ]] || fail "failed preview returned $status instead of 2"
 grep -q 'exit code 2' "$work/out.log" || fail "failed preview not reported"
 grep -Fxq '    error: cannot read docs/missing.md second part' "$GITHUB_STEP_SUMMARY" ||
   fail "missing or unquoted preview diagnostic"
@@ -126,6 +128,15 @@ grep -Fq 'docs/missing.md' "$work/out.log" && fail "preview diagnostic printed t
 git diff --quiet || fail "failed preview wrote files"
 [ ! -e "$GH_LOG" ] || fail "failed preview called gh"
 [ -z "$(git -C "$work/remote.git" branch --list)" ] || fail "failed preview pushed a branch"
+
+: >"$GITHUB_STEP_SUMMARY"
+status=0
+INPUT_PATH=docs/a.md INPUT_DRY_RUN=True run || status=$?
+[[ $status == 2 ]] || fail "non-directory preview returned $status instead of 2"
+grep -Fxq '    provenfix: the root must be a directory' "$GITHUB_STEP_SUMMARY" ||
+  fail "missing CLI diagnostic in the summary"
+[[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "invalid root caused writes"
+echo "ok - preview keeps exit 2 and shows the root error only in the summary"
 
 INPUT_DRY_RUN=false GIT_TRACE=1 run || fail "run failed: $(cat "$work/out.log")"
 grep -q 'built-in: git push' "$work/out.log" || fail "push attempts are missing from Git trace"

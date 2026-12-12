@@ -94,7 +94,10 @@ if [ "$dry_run" = "true" ]; then
     printf '\n'
     quote "$diff" 400000 diff
   } >>"$GITHUB_STEP_SUMMARY"
-  [ "$status" -eq 0 ] || die "preview failed with exit code $status; see the job summary"
+  if [ "$status" -ne 0 ]; then
+    echo "provenfix: preview failed with exit code $status. See the job summary." >&2
+    exit "$status"
+  fi
   echo "provenfix: dry run written to the job summary"
   exit 0
 fi
