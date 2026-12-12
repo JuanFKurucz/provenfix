@@ -15,8 +15,11 @@ case "$GITHUB_EVENT_NAME" in
   schedule | workflow_dispatch | push) ;;
   *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
-case "$INPUT_DRY_RUN" in
-  true | false) ;;
+# action.yml supplies false when omitted. An empty input must never imply write.
+dry_run=${INPUT_DRY_RUN-}
+case "${dry_run,,}" in
+  true) dry_run=true ;;
+  false) dry_run=false ;;
   *) die "dry-run must be true or false" ;;
 esac
 
@@ -81,7 +84,7 @@ quote() {
 }
 
 report="$RUNNER_TEMP/provenfix-report.txt"
-if [ "$INPUT_DRY_RUN" = "true" ]; then
+if [ "$dry_run" = "true" ]; then
   diff="$RUNNER_TEMP/provenfix.diff"
   status=0
   GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "${args[@]}" >"$diff" 2>"$report" || status=$?
