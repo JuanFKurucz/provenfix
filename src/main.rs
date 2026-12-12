@@ -33,6 +33,9 @@ enum Command {
         /// Also check newly broken links from unchanged Markdown to staged targets.
         #[arg(long, requires = "staged")]
         incoming: bool,
+        /// Explain staged coverage on stderr, even when there is no report.
+        #[arg(long, requires = "staged")]
+        explain: bool,
         /// Exit 3 for skipped documents or unverified or blocked links.
         /// Broken or fixable links still take precedence (exit 1).
         #[arg(long)]
@@ -112,6 +115,7 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             scope,
             staged,
             incoming,
+            explain,
         } => {
             let report = if incoming {
                 provenfix::check_staged_incoming(&scope.allow)?
@@ -121,6 +125,12 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
                 scope.scan()?
             };
             if staged {
+                if explain {
+                    // A diagnostic failure must not hide a failing check or block a hook.
+                    let explanation = provenfix::explain_staged(&report, incoming)
+                        .unwrap_or_else(|_| "Staged coverage unavailable.\n".to_owned());
+                    let _ = std::io::stderr().write_all(explanation.as_bytes());
+                }
                 if report.files == 0 && report.skipped.is_empty() {
                     return Ok(ExitCode::SUCCESS);
                 }

@@ -90,6 +90,69 @@ pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     Ok(finish(report))
 }
 
+/// Explain coverage for a staged report using one additional read-only Git query.
+/// Pass the same incoming mode used to prepare the report. Includes no file names.
+pub fn explain_staged(report: &Report, incoming: bool) -> Result<String, Error> {
+    use std::fmt::Write as _;
+
+    let scope = index::coverage()?;
+    let attempted = report.files + report.skipped.len();
+    if attempted < scope.documents || (!incoming && attempted != scope.documents) {
+        return Err("the staged selection changed during the check".into());
+    }
+    let mut out = String::from("Git index only, repository-wide. Unstaged edits are excluded.\n");
+    if scope.paths == 0 {
+        out.push_str("No staged changes.\n");
+        return Ok(out);
+    }
+    writeln!(
+        out,
+        "Staged paths: {}. Regular documents changed: {}. Removed regular files: {}.",
+        scope.paths, scope.documents, scope.removed
+    )?;
+    if scope.non_regular > 0 {
+        writeln!(
+            out,
+            "Symlinks or submodules excluded: {}.",
+            scope.non_regular
+        )?;
+    }
+    if scope.removed_documents > 0 {
+        writeln!(
+            out,
+            "Removed documents: {}. Moves count as a deletion and an addition.",
+            scope.removed_documents
+        )?;
+    }
+    if scope.unmerged > 0 {
+        out.push_str("Unmerged paths are excluded. Resolve conflicts before checking.\n");
+    }
+    if scope.documents == 0 {
+        out.push_str("No added or modified regular Markdown, MDX or reST documents.\n");
+    }
+    if incoming {
+        writeln!(
+            out,
+            "Unchanged Markdown pages selected for incoming links: {}.",
+            attempted - scope.documents
+        )?;
+    } else if scope.removed > 0 || scope.markdown {
+        out.push_str(
+            "To check links from unchanged pages, run provenfix check --staged --incoming.\n",
+        );
+    }
+    writeln!(
+        out,
+        "Documents read: {}. Skipped: {}.",
+        report.files,
+        report.skipped.len()
+    )?;
+    if !report.skipped.is_empty() {
+        out.push_str("Coverage is incomplete. See SKIPPED in the report.\n");
+    }
+    Ok(out)
+}
+
 pub(crate) fn staged_texts(
     mut visit: impl FnMut(PathBuf, Result<String, String>),
 ) -> Result<(), Error> {

@@ -47,6 +47,7 @@ cargo install --locked --path .
 provenfix check [ROOT]              # report only
 provenfix check --strict [ROOT]     # also flag incomplete scans
 provenfix check --staged            # staged documents, local links only
+provenfix check --staged --explain  # explain coverage even on a silent run
 provenfix check --staged --incoming # include regressions in unchanged pages
 provenfix quality [ROOT]            # offline source and documentation checks
 provenfix quality --staged          # inspect staged blobs only
@@ -155,7 +156,7 @@ an unstaged fix cannot hide a broken commit.
   working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
   It treats symlinks and submodules as unavailable targets. With no staged
-  documents it succeeds silently. Use `--allow` or `--strict` as needed.
+  documents it succeeds silently by default. Use `--allow` or `--strict` as needed.
   The root is always the repository, even from a subdirectory.
 - The installer records the executable's absolute path. Keep it in place.
   Git shares the hook across linked worktrees. To uninstall, remove only
@@ -179,6 +180,21 @@ repos:
         pass_filenames: false
         files: '(?i)\.(md|markdown|mdx|rst)$'
 ```
+
+### Why did the hook print nothing?
+
+Run `provenfix check --staged --explain` from anywhere in the repository.
+It distinguishes an unchanged index, changes without regular documents,
+removed targets, symlinks or submodules, and documents skipped on read.
+A move counts as a deletion and an addition. If a target disappeared, run
+`provenfix check --staged --incoming --explain` to include links from
+unchanged Markdown pages. Their selection count includes any skipped pages.
+
+The explanation uses one extra local Git query and writes counts and hints
+to stderr without file names. The normal report on stdout can still contain
+paths and links. Exit codes, including those from `--strict`, stay the same.
+The check uses the staged copy even if you have changed the file again.
+Avoid editing the index during a scan, since the diagnostic reads it again.
 
 ### Optional code and documentation checks
 

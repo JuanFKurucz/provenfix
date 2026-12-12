@@ -24,7 +24,7 @@ pub mod prove;
 pub mod quality;
 mod report;
 
-pub use check::{check_staged, check_staged_incoming, run};
+pub use check::{check_staged, check_staged_incoming, explain_staged, run};
 pub use net::Options;
 pub use report::{Finding, Report, Verdict};
 

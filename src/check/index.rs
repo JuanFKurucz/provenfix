@@ -63,6 +63,64 @@ pub(super) fn changed_files(include: fn(&Path) -> bool) -> Result<Vec<PathBuf>, 
 }
 
 #[derive(Default)]
+pub(super) struct Coverage {
+    pub paths: usize,
+    pub documents: usize,
+    pub removed: usize,
+    pub removed_documents: usize,
+    pub non_regular: usize,
+    pub unmerged: usize,
+    pub markdown: bool,
+}
+
+// Only --explain pays for the additional metadata. Git emits a header and
+// a NUL-delimited path per change when rename detection is disabled.
+pub(super) fn coverage() -> Result<Coverage, Error> {
+    let data = output(&[
+        "diff",
+        "--cached",
+        "--raw",
+        "-z",
+        "--no-relative",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "--",
+        ":/",
+    ])?;
+    let mut parts = data.split(|b| *b == 0).filter(|s| !s.is_empty());
+    let mut scope = Coverage::default();
+    while let Some(header) = parts.next() {
+        let name = parts.next().ok_or("missing staged path")?;
+        let mut fields = std::str::from_utf8(header)?.split_ascii_whitespace();
+        let old = fields
+            .next()
+            .and_then(|s| s.strip_prefix(':'))
+            .ok_or("invalid staged mode")?;
+        let new = fields.next().ok_or("missing staged mode")?;
+        let regular = |s: &str| matches!(s, "100644" | "100755");
+        scope.paths += 1;
+        if fields.next_back() == Some("U") {
+            scope.unmerged += 1;
+        } else if regular(new) {
+            let file = path(name)?;
+            if is_document(&file) {
+                scope.documents += 1;
+                scope.markdown |= has_extension(&file, &MARKDOWN);
+            }
+        } else {
+            if regular(old) {
+                scope.removed += 1;
+                scope.removed_documents += usize::from(is_document(&path(name)?));
+            }
+            scope.non_regular += usize::from(new != "000000");
+        }
+    }
+    Ok(scope)
+}
+
+#[derive(Default)]
 pub(super) struct Index {
     // An executable-bit change counts as a staged change even with the same blob.
     files: HashMap<PathBuf, (String, bool)>,

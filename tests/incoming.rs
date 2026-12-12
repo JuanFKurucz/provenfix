@@ -60,6 +60,86 @@ impl Repo {
         assert_eq!(out.status.code(), Some(code), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     }
+
+    fn explain(&self, expected: i32, flags: &[&str]) -> String {
+        let mut args = vec!["check", "--staged"];
+        args.extend_from_slice(flags);
+        let binary = env!("CARGO_BIN_EXE_provenfix");
+        let plain = self.run(binary, &args);
+        args.push("--explain");
+        let explained = self.run(binary, &args);
+        assert_eq!(plain.status.code(), Some(expected), "{plain:?}");
+        assert_eq!(explained.status.code(), Some(expected), "{explained:?}");
+        assert_eq!(plain.stdout, explained.stdout);
+        String::from_utf8(explained.stderr).unwrap()
+    }
+}
+
+#[test]
+fn explain_distinguishes_no_changes_code_and_removed_targets() {
+    let repo = Repo::new();
+    let invalid = repo.run(env!("CARGO_BIN_EXE_provenfix"), &["check", "--explain"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(repo.explain(0, &[]).contains("No staged changes."));
+    repo.write("src/lib.rs", "fn example() {}\n");
+    repo.git(&["add", "src/lib.rs"]);
+    let code = repo.explain(0, &[]);
+    assert!(code.contains("No added or modified regular"));
+    assert!(!code.contains("--incoming"));
+    repo.write("README.md", "[asset](logo.png)\n");
+    repo.write("logo.png", "fixture");
+    let initial = {
+        repo.git(&["add", "."]);
+        repo.explain(0, &["--incoming"])
+    };
+    assert!(initial.contains("incoming links: 0"));
+    repo.commit();
+    repo.git(&["rm", "--cached", "logo.png"]);
+    let deleted = repo.explain(0, &[]);
+    assert!(deleted.contains("Removed regular files: 1"));
+    assert!(deleted.contains("--incoming"));
+    let incoming = repo.explain(1, &["--incoming"]);
+    assert!(incoming.contains("incoming links: 1"));
+    assert!(!incoming.contains("--incoming"));
+}
+
+#[test]
+fn explain_counts_renames_skips_and_partial_documents_without_names() {
+    let repo = Repo::new();
+    repo.write("private-name.md", "# Start\n");
+    repo.commit();
+    repo.git(&["mv", "private-name.md", "renamed.txt"]);
+    let moved = repo.explain(0, &[]);
+    assert!(moved.contains("Staged paths: 2"));
+    assert!(moved.contains("Removed documents: 1"));
+    assert!(!moved.contains("private-name") && !moved.contains("renamed"));
+    repo.write("secret.MDX", "[go](missing.md)\n");
+    repo.git(&["add", "secret.MDX"]);
+    repo.write("secret.MDX", "# Fixed only on disk\n");
+    let partial = repo.explain(1, &[]);
+    assert!(partial.contains("Documents read: 1"));
+    assert!(!partial.contains("secret") && !partial.contains("missing.md"));
+    fs::write(repo.0.path().join("secret.MDX"), [0xff]).unwrap();
+    repo.git(&["add", "secret.MDX"]);
+    let skipped = repo.explain(3, &["--strict"]);
+    assert!(skipped.contains("Documents read: 0. Skipped: 1."));
+    assert!(skipped.contains("Coverage is incomplete"));
+    assert!(!skipped.contains("No added"));
+}
+
+#[cfg(unix)]
+#[test]
+fn explain_recognizes_a_regular_file_replaced_by_a_symlink() {
+    let repo = Repo::new();
+    repo.write("old.md", "original");
+    repo.commit();
+    repo.git(&["rm", "old.md"]);
+    std::os::unix::fs::symlink("example.md", repo.0.path().join("old.md")).unwrap();
+    repo.git(&["add", "old.md"]);
+    let output = repo.explain(0, &[]);
+    assert!(output.contains("Removed documents: 1"));
+    assert!(output.contains("Symlinks or submodules excluded: 1"));
+    assert!(output.contains("--incoming"));
 }
 
 #[test]
