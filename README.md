@@ -17,14 +17,15 @@ tree with the same server answers gives the same result.
 
 1. [Install](#install)
 2. [Use](#use)
-3. [What counts as proof](#what-counts-as-proof)
-4. [GitHub Action](#github-action)
-5. [Security model](#security-model)
-6. [Limits](#limits)
-7. [Performance](#performance)
-8. [Releases](#releases)
-9. [Roadmap](#roadmap)
-10. [Credits](#credits)
+3. [Git pre-commit hook](#git-pre-commit-hook)
+4. [What counts as proof](#what-counts-as-proof)
+5. [GitHub Action](#github-action)
+6. [Security model](#security-model)
+7. [Limits](#limits)
+8. [Performance](#performance)
+9. [Releases](#releases)
+10. [Roadmap](#roadmap)
+11. [Credits](#credits)
 
 ## Install
 
@@ -45,6 +46,7 @@ cargo install --locked --path .
 ```sh
 provenfix check [ROOT]              # report only
 provenfix check --strict [ROOT]     # also flag incomplete scans
+provenfix check --staged            # staged documents, local links only
 provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
 provenfix fix [ROOT]                # apply the proven fixes, print the report
 ```
@@ -126,6 +128,52 @@ NOTE guide.md:6
  - [Signing](#ReSign)
  - [API](api.html)
  - [Example](https://192.0.2.1/)
+```
+
+## Git pre-commit hook
+
+Install the CLI from a checkout containing this feature with
+`cargo install --locked --path .`. In the repository you want to check, run
+
+```sh
+provenfix check --staged
+provenfix install-hook
+```
+
+Each commit now runs the same read-only check. A broken link or a proven
+repair blocks the commit. Review the report, edit the link, stage your
+correction and commit again. Provenfix never edits or stages files in
+this mode. It reads both the source and the target from Git's index, so
+an unstaged fix cannot hide a broken commit.
+
+- Only added, modified or renamed regular documents are checked. A deletion
+  alone does not trigger a scan of unchanged referring documents. Run
+  `provenfix check` for a complete working-tree scan and external URLs.
+- The offline check skips web URLs, including all links supported in reST.
+  It treats symlinks and submodules as unavailable targets. With no staged
+  documents it succeeds silently. Use `--allow` or `--strict` as needed.
+  The root is always the repository, even from a subdirectory.
+- The installer records the executable's absolute path. Keep it in place.
+  Git shares the hook across linked worktrees. To uninstall, remove only
+  the generated hook after inspecting `git rev-parse --git-path hooks/pre-commit`.
+  An existing hook or custom `core.hooksPath` is left alone. To integrate
+  with an existing shell hook, add `provenfix check --staged || exit $?`.
+
+If your team already uses the **pre-commit** framework, keep the CLI on
+`PATH` and add this entry to `.pre-commit-config.yaml` instead of running
+`install-hook`. Run `pre-commit install`, then `pre-commit run provenfix`
+with changes staged.
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: provenfix
+        name: Check staged local documentation links
+        entry: provenfix check --staged
+        language: system
+        pass_filenames: false
+        files: '(?i)\.(md|markdown|mdx|rst)$'
 ```
 
 ## What counts as proof
@@ -270,7 +318,8 @@ redirect. **Read the pull request before merging it.**
   DNS reports many.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
-- Developed and tested on Linux. Windows and macOS builds are untested.
+- The full test suite runs on Linux. The Windows x86_64 CLI and native Git
+  hook have passed a local smoke test. macOS builds are untested.
 
 ## Performance
 

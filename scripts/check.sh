@@ -17,6 +17,7 @@ case "${1:-test}" in
     RUSTDOCFLAGS="-D warnings" run cargo doc --locked --no-deps
     run shellcheck scripts/*.sh
     run bash scripts/demo-offline.sh "$CARGO_TARGET_DIR/debug/provenfix"
+    run bash scripts/test-pre-commit.sh "$CARGO_TARGET_DIR/debug/provenfix"
     run bash scripts/test-open-pr.sh "$CARGO_TARGET_DIR/debug/provenfix"
     ;;
   supply-chain)

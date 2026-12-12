@@ -1,0 +1,6 @@
+- id: provenfix
+  name: Check staged local documentation links
+  entry: provenfix check --staged
+  language: system
+  pass_filenames: false
+  files: '(?i)\.(md|markdown|mdx|rst)$'

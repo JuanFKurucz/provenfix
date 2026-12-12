@@ -23,7 +23,7 @@ pub mod net;
 pub mod prove;
 mod report;
 
-pub use check::run;
+pub use check::{check_staged, run};
 pub use net::Options;
 pub use report::{Finding, Report, Verdict};
 
