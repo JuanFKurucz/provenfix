@@ -282,10 +282,12 @@ Behaviour:
   to it by hand. If the open PR targets another base, the run stops before
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
-  If the diff is empty but documents were skipped, links were unverified,
-  requests were blocked or totals are missing, the Action fails and keeps
-  the existing PR open. Review the job summary and retry after resolving
-  the incomplete checks. Preview runs never close a PR.
+  Before closing an existing PR, the Action checks for skipped documents,
+  unverified links, blocked requests and missing totals. Any of these
+  makes the run fail and leaves the PR open. Review the job summary and
+  retry after resolving the incomplete checks. With no open PR and no
+  changes, an incomplete scan still reports its findings and succeeds.
+  Preview runs never close a PR.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,

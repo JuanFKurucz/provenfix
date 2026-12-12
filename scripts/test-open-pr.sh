@@ -251,6 +251,18 @@ run || fail "repeat clean run failed: $(cat "$work/out.log")"
 only_lookup || fail "expected only a PR lookup after closing the managed pull request"
 echo "ok - no fixes closes the managed pull request once"
 
+printf '[output](generated.html)\n' >docs/incomplete.md
+git add docs/incomplete.md
+git -c user.email= commit --quiet --message "incomplete scan without an open PR"
+: >"$GH_LOG"
+: >"$GITHUB_STEP_SUMMARY"
+run || fail "failed an inconclusive no-op with no open PR"
+only_lookup || fail "incomplete no-op changed a PR"
+grep -q '^    UNVERIFIED ' "$GITHUB_STEP_SUMMARY" || fail "missing no-op diagnostic"
+git rm --quiet docs/incomplete.md
+git -c user.email= commit --quiet --message "restore clean checkout"
+echo "ok - no open PR keeps the report-only behavior for an empty diff"
+
 echo stray >stray.txt
 run && fail "ran on a dirty checkout"
 rm stray.txt
