@@ -138,6 +138,7 @@ grep -Fxq '    provenfix: the root must be a directory' "$GITHUB_STEP_SUMMARY" |
 [[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "invalid root caused writes"
 echo "ok - preview keeps exit 2 and shows the root error only in the summary"
 
+export INPUT_ALLOW=$'never-used/\nother-unused/'
 INPUT_DRY_RUN=false GIT_TRACE=1 run || fail "run failed: $(cat "$work/out.log")"
 grep -q 'built-in: git push' "$work/out.log" || fail "push attempts are missing from Git trace"
 grep -q 'pr create' "$GH_LOG" || fail "no pull request created"
@@ -149,7 +150,8 @@ grep -q 'only anchor' "$RUNNER_TEMP/provenfix-body.md" || fail "body lacks the e
 grep -q 'test-token' "$work/out.log" "$GITHUB_STEP_SUMMARY" "$GH_LOG" && fail "token printed"
 
 reset
-INPUT_DRY_RUN=False run || fail "second run failed: $(cat "$work/out.log")"
+INPUT_PATH=./docs/../ INPUT_ALLOW=$' other-unused/ \nnever-used/\nnever-used/' INPUT_DRY_RUN=False run ||
+  fail "equivalent scope rejected: $(cat "$work/out.log")"
 grep -q 'already up to date' "$work/out.log" || fail "pushed an identical branch again"
 [ "$(grep -c 'pr create' "$GH_LOG")" = 1 ] || fail "opened a second pull request"
 grep -q 'pr edit 1' "$GH_LOG" || fail "did not update the pull request"
@@ -162,6 +164,27 @@ run && fail "ran on a detached head"
 reset
 remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
 competitor=$(git -C "$work/remote.git" rev-parse "$remote_head^")
+initial_pr=$(cat "$GH_STATE")
+scope_refused() {
+  : >"$GH_LOG"
+  GIT_TRACE=1 run && fail "accepted a different or unknown repair scope"
+  grep -q 'repair scope' "$work/out.log" || fail "missing repair scope diagnostic"
+  only_lookup || fail "changed a PR outside the requested scope"
+  [[ $(cat "$GH_STATE") == "$initial_pr" ]] || fail "changed the original PR"
+  [[ -z $(git status --porcelain) && $(git symbolic-ref --short HEAD) == main ]] ||
+    fail "changed checkout before confirming scope"
+  if grep -q 'built-in: git push' "$work/out.log"; then fail "pushed on scope mismatch"; fi
+}
+mkdir other
+INPUT_PATH=other scope_refused
+INPUT_PATH=docs scope_refused
+INPUT_ALLOW='#One_Two' scope_refused
+[[ $(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes) == "$remote_head" ]] ||
+  fail "changed the repair branch for a different scope"
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$competitor"
+scope_refused
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
+echo "ok - changed directories, changed allow lists and legacy branches cannot replace or close the PR"
 : >"$GH_LOG"
 COMPETING_HEAD="$competitor" run && fail "overwrote a concurrent run"
 grep -q 'managed branch changed' "$work/out.log" || fail "missing race diagnostic"

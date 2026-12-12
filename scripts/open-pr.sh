@@ -140,6 +140,29 @@ while IFS=$'\t' read -r pr_number pr_base pr_head pr_repo; do
   number=$pr_number
 done <<<"$pulls"
 
+# Associate the repair commit with the inputs that determined its coverage.
+# Hash the resolved relative path and the effective set of allow prefixes.
+# Keep raw paths and prefixes out of commit metadata.
+scope=$(
+  {
+    printf 'v1\0%s\0' "${root#"$workspace"}"
+    if ((${#args[@]} > 1)); then
+      printf '%s\0' "${args[@]:1}" | LC_ALL=C sort -zu
+    fi
+  } | sha256sum
+)
+scope="v1-${scope%% *}"
+prior_scope=
+if [ -n "$expected" ]; then
+  authed_git fetch --quiet --depth=1 "$remote" "$branch"
+  [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
+    die "managed branch changed during the run; retry"
+  prior_scope=$(safe_git log -1 --format='%(trailers:key=Provenfix-Scope,valueonly)' "$expected")
+fi
+if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
+  die "repair scope differs or is unknown. Restore the original path and allow list or review and close the existing PR first."
+fi
+
 status=0
 GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status=$?
 {
@@ -182,14 +205,9 @@ fi
 safe_git checkout --quiet -B "$branch"
 safe_git add --update
 safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
-  commit --quiet --message "docs: fix broken links"
+  commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope"
 
-if [ -n "$expected" ]; then
-  authed_git fetch --quiet --depth=1 "$remote" "$branch"
-  [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
-    die "managed branch changed during the run; retry"
-fi
-if [ -n "$expected" ] && safe_git diff --quiet FETCH_HEAD HEAD; then
+if [[ "$scope" == "$prior_scope" ]] && safe_git diff --quiet "$expected" HEAD; then
   echo "provenfix: $branch is already up to date"
 else
   authed_git push --quiet "--force-with-lease=refs/heads/$branch:$expected" \

@@ -291,6 +291,14 @@ Behaviour:
   When the CLI fails during preview, the Action preserves its exit code
   and includes a bounded diagnostic in the job summary. For example, a
   file supplied as `path` instead of a directory returns 2.
+- The repair commit records a `Provenfix-Scope` digest of the resolved
+  workspace-relative directory and the set of trimmed `allow` prefixes.
+  Equivalent paths, reordered prefixes and duplicate entries match.
+  While a PR is open, a different scope or a missing digest stops the run
+  before repairs, pushes, edits or closure. Restore the original inputs
+  or review and close the previous PR before switching scope. For an older
+  PR without a digest, review it manually and merge or close it first.
+  Read-only previews can still compare different scopes.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,
