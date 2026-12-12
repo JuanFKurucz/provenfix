@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
+mod index;
+
 const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
@@ -21,48 +23,13 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     if !root.is_dir() {
         return Err("the root must be a directory".into());
     }
-    let mut report = Report::default();
-    let mut anchors = HashMap::new();
-    let mut remote: Vec<(PathBuf, usize, Link)> = Vec::new();
-
-    for path in documents(&root)? {
-        let relative = path.strip_prefix(&root)?.to_path_buf();
-        let source = match read(&path) {
-            Ok(source) => source,
-            Err(why) => {
-                report.skipped.push((relative, why));
-                continue;
-            }
-        };
-        report.files += 1;
-        let is_rst = has_extension(&path, &["rst"]);
-        let links = if is_rst {
-            extract::rst(&source)
-        } else {
-            extract::markdown(&source)
-        };
-        report.links += links.len();
-        let mut line = 1;
-        let mut counted = 0;
-        for link in links {
-            line += source[counted..link.range.start].matches('\n').count();
-            counted = link.range.start;
-            let written = &source[link.range.clone()];
-            if options.allow.iter().any(|p| written.starts_with(p)) {
-                continue;
-            }
-            if is_web(&link.url) {
-                remote.push((relative.clone(), line, link));
-            } else if is_local(&link.url) {
-                let verdict = local(&root, &path, &link.url, &mut anchors);
-                if verdict != Verdict::Ok {
-                    push(&mut report, &relative, line, link, verdict);
-                }
-            }
-        }
-        report.originals.insert(relative, source);
-    }
-
+    let mut remote = Vec::new();
+    let mut report = scan(
+        &Tree::Disk(&root),
+        documents(&root)?,
+        &options.allow,
+        Some(&mut remote),
+    )?;
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();
     let net = Arc::new(Net::new(options)?);
@@ -86,6 +53,110 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         }
     }
 
+    Ok(finish(report))
+}
+
+/// Check local links in staged documents against the current Git index.
+/// Never read working-tree files, contact linked servers or apply edits.
+pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
+    let paths = index::changed_documents()?;
+    if paths.is_empty() {
+        return Ok(Report::default());
+    }
+    let tree = Tree::Index(index::Index::load()?);
+    let paths = paths.into_iter().filter(|p| tree.is_file(p));
+    Ok(finish(scan(&tree, paths, allow, None)?))
+}
+
+enum Tree<'a> {
+    Disk(&'a Path),
+    Index(index::Index),
+}
+
+impl Tree<'_> {
+    fn root(&self) -> &Path {
+        match self {
+            Self::Disk(root) => root,
+            Self::Index(_) => Path::new(""),
+        }
+    }
+
+    fn resolve(&self, path: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Disk(_) => path.canonicalize().ok(),
+            Self::Index(index) => index.contains(path).then(|| path.to_owned()),
+        }
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match self {
+            Self::Disk(_) => path.is_file(),
+            Self::Index(index) => index.is_file(path),
+        }
+    }
+
+    fn read(&self, path: &Path) -> Result<String, String> {
+        match self {
+            Self::Disk(_) => read(File::open(path).map_err(|e| format!("cannot read: {e}"))?),
+            Self::Index(index) => index.read(path),
+        }
+    }
+}
+
+fn scan(
+    tree: &Tree<'_>,
+    paths: impl IntoIterator<Item = PathBuf>,
+    allow: &[String],
+    mut remote: Option<&mut Vec<(PathBuf, usize, Link)>>,
+) -> Result<Report, Error> {
+    let mut report = Report::default();
+    let mut anchors = HashMap::new();
+    let root = tree.root();
+
+    for path in paths {
+        let relative = path.strip_prefix(root)?.to_path_buf();
+        let source = match tree.read(&path) {
+            Ok(source) => source,
+            Err(why) => {
+                report.skipped.push((relative, why));
+                continue;
+            }
+        };
+        report.files += 1;
+        let is_rst = has_extension(&path, &["rst"]);
+        let links = if is_rst {
+            extract::rst(&source)
+        } else {
+            extract::markdown(&source)
+        };
+        report.links += links.len();
+        let mut line = 1;
+        let mut counted = 0;
+        for link in links {
+            line += source[counted..link.range.start].matches('\n').count();
+            counted = link.range.start;
+            let written = &source[link.range.clone()];
+            if allow.iter().any(|p| written.starts_with(p)) {
+                continue;
+            }
+            if is_web(&link.url) {
+                if let Some(queue) = &mut remote {
+                    queue.push((relative.clone(), line, link));
+                }
+            } else if is_local(&link.url) {
+                let verdict = local(tree, &path, &link.url, &mut anchors);
+                if verdict != Verdict::Ok {
+                    push(&mut report, &relative, line, link, verdict);
+                }
+            }
+        }
+        report.originals.insert(relative, source);
+    }
+
+    Ok(report)
+}
+
+fn finish(mut report: Report) -> Report {
     report
         .findings
         .sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
@@ -96,7 +167,7 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         .map(|f| &f.file)
         .collect();
     report.originals.retain(|file, _| fixed.contains(file));
-    Ok(report)
+    report
 }
 
 fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
@@ -150,10 +221,10 @@ fn documents(root: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(found)
 }
 
-fn read(path: &Path) -> Result<String, String> {
+fn read(file: impl Read) -> Result<String, String> {
     let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|f| f.take(MAX_DOCUMENT + 1).read_to_end(&mut bytes))
+    file.take(MAX_DOCUMENT + 1)
+        .read_to_end(&mut bytes)
         .map_err(|e| format!("cannot read: {e}"))?;
     if bytes.len() as u64 > MAX_DOCUMENT {
         return Err("larger than 2 MiB".into());
@@ -193,11 +264,12 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 
 /// Checks a link to a file in the tree, including its heading anchor.
 fn local(
-    root: &Path,
+    tree: &Tree<'_>,
     file: &Path,
     url: &str,
     cache: &mut HashMap<PathBuf, Option<Anchors>>,
 ) -> Verdict {
+    let root = tree.root();
     let (before, fragment) = match url.split_once('#') {
         Some((before, fragment)) => (before, Some(fragment)),
         None => (url, None),
@@ -235,7 +307,7 @@ fn local(
             candidates.push(target.with_extension(extension));
         }
     }
-    let Some(real) = candidates.iter().find_map(|c| c.canonicalize().ok()) else {
+    let Some(real) = candidates.iter().find_map(|c| tree.resolve(c)) else {
         return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
@@ -250,12 +322,12 @@ fn local(
     let Some(fragment) = fragment else {
         return Verdict::Ok;
     };
-    if !real.starts_with(root) || !real.is_file() || !has_extension(&real, &MARKDOWN) {
+    if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
     let anchors = cache
         .entry(real.clone())
-        .or_insert_with(|| read(&real).ok().map(|s| Anchors::of(&s)));
+        .or_insert_with(|| tree.read(&real).ok().map(|s| Anchors::of(&s)));
     let Some(anchors) = anchors else {
         return Verdict::Unverified("the target file cannot be read".into());
     };

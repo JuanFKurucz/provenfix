@@ -18,10 +18,10 @@ rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
 bash scripts/check.sh
 ```
 
-This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck
-the offline demo, and the Action test against a temporary local Git remote.
-With locked crates
-already cached, set `CARGO_NET_OFFLINE=true` for this job. Give concurrent
+This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
+the offline demo, real commits in a temporary repository and the Action test
+against a local Git remote. With locked crates already cached, set
+`CARGO_NET_OFFLINE=true` for this job. Give concurrent
 worktrees separate `CARGO_TARGET_DIR` directories or use the default `target`.
 
 The second job requires cargo-deny and cargo-audit at the versions in
@@ -34,6 +34,10 @@ bash scripts/check.sh supply-chain
 For a quick pre-commit check, run `bash scripts/check.sh staged` directly
 or call it from an existing hook. It checks staged whitespace and parses
 staged Bash scripts. It does not install hooks or replace either CI job.
+
+The [Linkmender hook](README.md#git-pre-commit-hook) checks document links.
+Test it independently with `bash scripts/test-pre-commit.sh target/debug/linkmender`
+after `cargo build --locked`. The fixture uses its own Git configuration.
 
 Tests use local mock servers. `Options::allow_loopback_for_tests` lets them
 reach loopback; the command line has no way to set it. Tests must not depend on
@@ -50,6 +54,7 @@ the public internet.
 | `src/net.rs` | the only network code: address guard, redirects, retries, limits |
 | `src/prove.rs` | external fix rules |
 | `src/check.rs` | tree walk, local links, orchestration |
+| `src/check/index.rs`, `src/hook.rs` | Git index reads and hook installation |
 | `src/fix.rs` | applying edits and diffs |
 | `src/report.rs` | findings and their text form |
 | `action.yml`, `scripts/` | the GitHub Action |
