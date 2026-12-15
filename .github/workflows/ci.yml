@@ -18,7 +18,14 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - run: bash scripts/check.sh
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: shellcheck scripts/*.sh
+      - run: bash scripts/test-open-pr.sh target/debug/linkmender
   supply-chain:
     runs-on: ubuntu-24.04
     steps:
@@ -28,4 +35,5 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION"
       - run: cargo install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
-      - run: bash scripts/check.sh supply-chain
+      - run: cargo deny --locked check
+      - run: cargo audit --deny warnings

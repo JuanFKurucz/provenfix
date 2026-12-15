@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the repository root. Keep the lane and CI commands identical.
+# Run from the repository root for local verification.
 set -euo pipefail
 
 run() {

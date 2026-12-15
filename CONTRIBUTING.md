@@ -10,8 +10,8 @@
 
 ## Checks
 
-Run both CI jobs from the checkout root before merging. The first is the
-card verification command. Use Linux with stable Rust (edition 2024),
+Run the card verification command from the checkout root before merging.
+Use Linux with stable Rust (edition 2024),
 rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
 
 ```sh
@@ -23,12 +23,18 @@ and the Action test against a temporary local Git remote. With locked crates
 already cached, set `CARGO_NET_OFFLINE=true` for this job. Give concurrent
 worktrees separate `CARGO_TARGET_DIR` directories or use the default `target`.
 
-The second job requires cargo-deny and cargo-audit at the versions in
-[CI](.github/workflows/ci.yml) and access to current advisory data.
+Run dependency verification separately from the same checkout before merging.
+It requires cargo-deny, cargo-audit and access to current advisory data.
 
 ```sh
 bash scripts/check.sh supply-chain
 ```
+
+The central local CI runner publishes `local/ci-pr` for eligible pull
+requests into `main` and `local/ci-main` for `main`. Before merging, verify
+the local CI result and the independent review against the current PR head.
+GitHub Actions is disabled for this repository. Keep development checks local
+and leave publication of CI statuses to the central runner.
 
 For a quick pre-commit check, run `bash scripts/check.sh staged` directly
 or call it from an existing hook. It checks staged whitespace and parses
