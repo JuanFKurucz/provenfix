@@ -10,18 +10,35 @@
 
 ## Checks
 
-CI runs these; run them before opening a pull request.
+Run the card verification command from the checkout root before merging.
+Use Linux with stable Rust (edition 2024),
+rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
-shellcheck scripts/*.sh
-bash scripts/test-open-pr.sh target/debug/linkmender
-cargo deny --locked check
-cargo audit --deny warnings
+bash scripts/check.sh
 ```
+
+This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck
+and the Action test against a temporary local Git remote. With locked crates
+already cached, set `CARGO_NET_OFFLINE=true` for this job. Give concurrent
+worktrees separate `CARGO_TARGET_DIR` directories or use the default `target`.
+
+Run dependency verification separately from the same checkout before merging.
+It requires cargo-deny, cargo-audit and access to current advisory data.
+
+```sh
+bash scripts/check.sh supply-chain
+```
+
+The central local CI runner publishes `local/ci-pr` for eligible pull
+requests into `main` and `local/ci-main` for `main`. Before merging, verify
+the local CI result and the independent review against the current PR head.
+GitHub Actions is disabled for this repository. Keep development checks local
+and leave publication of CI statuses to the central runner.
+
+For a quick pre-commit check, run `bash scripts/check.sh staged` directly
+or call it from an existing hook. It checks staged whitespace and parses
+staged Bash scripts. It does not install hooks or replace either CI job.
 
 Tests use local mock servers. `Options::allow_loopback_for_tests` lets them
 reach loopback; the command line has no way to set it. Tests must not depend on
