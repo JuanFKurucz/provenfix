@@ -1,0 +1,10 @@
+#!/bin/sh
+# harness-eng pre-commit: runs commands.hook_pre_commit from harness.config.json.
+set -eu
+cmd=$(node -e 'const c=JSON.parse(require("fs").readFileSync("harness.config.json","utf8"));process.stdout.write(String(c.commands?.hook_pre_commit??""))' 2>/dev/null || true)
+if [ -z "$cmd" ]; then
+  echo "harness-eng pre-commit: no commands.hook_pre_commit in harness.config.json" >&2
+  exit 0
+fi
+echo "harness-eng pre-commit: $cmd"
+exec sh -c "$cmd"

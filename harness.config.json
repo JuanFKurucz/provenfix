@@ -1,0 +1,71 @@
+{
+  "schema_version": "0.1",
+  "repo_id": "JuanFKurucz/linkmender",
+  "package_manager": "cargo",
+  "commands": {
+    "setup": "cargo fetch --locked",
+    "hook_pre_commit": "bash scripts/check.sh staged",
+    "ci_fast": "bash scripts/check.sh",
+    "ci_pr": "bash scripts/check.sh",
+    "ci_full": "bash scripts/check.sh && bash scripts/check.sh supply-chain",
+    "lint": "cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings",
+    "test": "cargo test --locked",
+    "build": "cargo build --locked --release"
+  },
+  "risk_paths": {
+    "critical": [
+      ".github/workflows/**",
+      "action.yml",
+      "deny.toml"
+    ],
+    "high": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "scripts/**"
+    ],
+    "medium": [
+      "src/**",
+      "tests/**"
+    ],
+    "low": [
+      "docs/**",
+      "*.md"
+    ]
+  },
+  "merge_policy": {
+    "default_strategy": "squash",
+    "requires_human_review_for": [
+      "high",
+      "critical"
+    ],
+    "automerge": {
+      "enabled": false,
+      "max_risk": "low"
+    },
+    "required_checks": [
+      "local pre-commit",
+      "ci:pr"
+    ]
+  },
+  "github": {
+    "default_branch": "main"
+  },
+  "providers": {
+    "claude": {
+      "agent_profile": "worker",
+      "allow_mcp": false
+    },
+    "codex": {
+      "agent_profile": "worker",
+      "allow_mcp": false
+    },
+    "cursor": {
+      "agent_profile": "worker",
+      "allow_mcp": false
+    },
+    "antigravity": {
+      "agent_profile": "worker",
+      "allow_mcp": false
+    }
+  }
+}

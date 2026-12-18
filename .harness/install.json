@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "harness_version": {
+    "version": "0.0.0",
+    "commit": "5a8e9a5d2e9ebbbff33d250fa1b7e7a12d491072"
+  },
+  "variant": "generic",
+  "hooks": {
+    "core_hooks_path": null,
+    "installed": [
+      "pre-commit"
+    ],
+    "status": "chained"
+  },
+  "telemetry": {
+    "project": "linkmender"
+  },
+  "installed_at": "2026-12-18T21:39:03.889Z",
+  "updated_at": "2026-12-18T21:39:29.603Z"
+}
