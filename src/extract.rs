@@ -5,7 +5,7 @@
 //! checked, never rewritten.
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// A link found in a document.
@@ -42,12 +42,20 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
 /// Extracts links from MDX: like [`markdown`], without comments in braces.
 pub fn mdx(source: &str) -> Vec<Link> {
     let scan = Scan::new(source, true);
-    let mut links = links(&scan.text, true);
-    for link in &mut links {
-        // A comment inside the destination is not part of the URL.
-        link.editable &= source[link.range.clone()] == link.url && !scan.in_doubt(link.range.start);
+    let mut found = links(&scan.text, true);
+    // What was taken for a comment or a component may be something else, and
+    // that can turn a code sample into a link. An editable link must be one in
+    // the original text too.
+    let original: Option<HashSet<_>> = (scan.text != source).then(|| {
+        let editable = links(source, true).into_iter().filter(|l| l.editable);
+        editable.map(|l| (l.range.start, l.range.end)).collect()
+    });
+    for link in &mut found {
+        let range = (link.range.start, link.range.end);
+        link.editable &=
+            !scan.in_doubt(range.0) && original.as_ref().is_none_or(|links| links.contains(&range));
     }
-    links
+    found
 }
 
 /// Extracts links from Markdown, ignoring code blocks and code spans.

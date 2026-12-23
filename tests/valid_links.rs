@@ -324,6 +324,29 @@ async fn a_false_comment_start_gives_no_edit() {
     }
 }
 
+#[tokio::test]
+async fn code_samples_in_mdx_are_not_edited() {
+    for name in ["Pre", "Script", "Style", "TextArea"] {
+        let source =
+            format!("{HEADING}<{name} lang=\"md\">{{`\nfirst line\n\n{LINK}`}}</{name}>\n");
+        let (_, diff) = outcome("a.mdx", &source).await;
+        assert_eq!(diff, "", "{source}");
+    }
+    // What looks like a comment here hides the start of the code block.
+    for open in [
+        "<Files title=\"the users' files\" glob='{/*.md,x}' />",
+        "<Files root=\"C:\\\" glob=\"{/*.md,x}\" />",
+        "<Files root={\"C:\\\\\"} glob=\"{/*.md,x}\" />",
+        "export const a = [\"users' files\", '{/*.md,x}']",
+        "export const r = /[{/*]/",
+        "<Code code=\"\n\n{/*.md,x}\n\" />",
+    ] {
+        let source = format!("{HEADING}{open}\n\n```mdx\n{{/* a comment */}}\n{LINK}```\n");
+        let (_, diff) = outcome("a.mdx", &source).await;
+        assert_eq!(diff, "", "{source}");
+    }
+}
+
 /// Even where a string is not recognised, no valid link is edited.
 #[tokio::test]
 async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {
@@ -429,13 +452,13 @@ async fn capitalised_mdx_tags_are_components() {
         let anchor = "<a href=\"gone.md\">gone</a>";
         let source = format!("<{name}>\n\n{anchor}\n\n</{name}>\n");
         assert_unedited("a.mdx", &source, &["BROKEN 3 gone.md"]).await;
-        for source in [
-            format!("{HEADING}<{name}>\n\n{LINK}\n</{name}>\n"),
-            format!("{HEADING}<{name} />\n\n{LINK}"),
-        ] {
-            let (found, _) = outcome("a.mdx", &source).await;
-            assert_eq!(found, ["FIX 5 #Getting_Started"], "{source}");
-        }
+        // Reported, but the element could hold a code sample.
+        let source = format!("{HEADING}<{name}>\n\n{LINK}\n</{name}>\n");
+        assert_unedited("a.mdx", &source, &["BROKEN 5 #Getting_Started"]).await;
+        let source = format!("{HEADING}<{name} />\n\n{LINK}");
+        let (found, _) = outcome("a.mdx", &source).await;
+        assert_eq!(found.len(), 1, "{source}");
+        assert!(found[0].ends_with(" 5 #Getting_Started"), "{found:?}");
         // Lower-case names are the HTML elements, and `/>` closes them in JSX.
         let html = name.to_lowercase();
         let source = format!("<{html}>\n\n[gone](gone.md)\n\n</{html}>\n");
