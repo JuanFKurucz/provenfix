@@ -1,0 +1,15 @@
+{
+  "about": "A permanent redirect to the home page of a language.",
+  "issues": [
+    35
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/guide/x",
+      "kind": "web",
+      "answer": "fine"
+    }
+  ]
+}

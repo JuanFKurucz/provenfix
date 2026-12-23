@@ -1,0 +1,15 @@
+{
+  "about": "GitHub drops the gear and keeps the invisible U+FE0F after it, so the link works.",
+  "issues": [
+    40
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#%EF%B8%8F-setup",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

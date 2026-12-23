@@ -1,0 +1,13 @@
+{
+  "about": "The page that includes this part has the id.",
+  "issues": [],
+  "links": [
+    {
+      "file": "_steps.mdx",
+      "line": 3,
+      "url": "#Install_Steps",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

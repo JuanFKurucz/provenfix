@@ -1,0 +1,13 @@
+---
+glob: "{/*.md,x}"
+---
+
+<a id="Getting_Started"></a>
+
+[gone](gone.md)
+
+Files: `docs/**/*.md`
+
+# Getting Started
+
+[go](#Getting_Started)

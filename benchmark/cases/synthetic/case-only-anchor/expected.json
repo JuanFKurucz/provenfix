@@ -1,0 +1,15 @@
+{
+  "about": "Only the case differs. Issue 35 reports that GitHub opens this link.",
+  "issues": [
+    35
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Install",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "about": "The id has no quotes. The link already points to it.",
+  "issues": [
+    45
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

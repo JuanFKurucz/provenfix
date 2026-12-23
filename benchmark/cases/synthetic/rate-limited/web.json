@@ -1,0 +1,5 @@
+{
+  "https://a.example/x": {
+    "status": 429
+  }
+}

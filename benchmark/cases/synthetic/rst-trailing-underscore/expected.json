@@ -1,0 +1,17 @@
+{
+  "about": "The address ends in an underscore. Without it, it is another page.",
+  "issues": [
+    26
+  ],
+  "links": [
+    {
+      "file": "a.rst",
+      "line": 3,
+      "url": "https://a.example/x_",
+      "kind": "address",
+      "answer": "repair",
+      "to": "https://a.example/x_.html",
+      "works": true
+    }
+  ]
+}

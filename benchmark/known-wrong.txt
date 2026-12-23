@@ -1,0 +1,2 @@
+# Cases that still have a wrong edit, one per line, such as synthetic/unquoted-id.
+# Remove a case here together with its fix. The list must be empty before a release.

@@ -1,0 +1,13 @@
+{
+  "about": "The server refuses to answer, so nothing is known about the page.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/x",
+      "kind": "web",
+      "answer": "unknown"
+    }
+  ]
+}

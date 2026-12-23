@@ -1,0 +1,13 @@
+{
+  "about": "The two lines of hyphens are not metadata, because they are not at the top.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 9,
+      "url": "#getting_started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

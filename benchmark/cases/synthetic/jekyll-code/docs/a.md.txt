@@ -1,0 +1,5 @@
+{% highlight md %}
+[go](#Getting_Started)
+{% endhighlight %}
+
+# Getting Started

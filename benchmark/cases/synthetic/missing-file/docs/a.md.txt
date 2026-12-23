@@ -1,0 +1,2 @@
+[x](here.md)
+[y](gone.md)

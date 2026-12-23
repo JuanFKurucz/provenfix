@@ -1,0 +1,10 @@
+{
+  "https://a.example/standard/1619": {
+    "status": 301,
+    "location": "https://a.example/standard/2030"
+  },
+  "https://a.example/standard/2030": {
+    "status": 200,
+    "body": "<title>Another standard</title>"
+  }
+}

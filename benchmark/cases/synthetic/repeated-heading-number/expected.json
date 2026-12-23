@@ -1,0 +1,13 @@
+{
+  "about": "option2 is not the text of any heading. The number of the third one is only its position.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 7,
+      "url": "#option2",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

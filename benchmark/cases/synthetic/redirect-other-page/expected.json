@@ -1,0 +1,15 @@
+{
+  "about": "A permanent redirect to another standard. The path is not the same.",
+  "issues": [
+    35
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/standard/1619",
+      "kind": "web",
+      "answer": "fine"
+    }
+  ]
+}

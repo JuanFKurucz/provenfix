@@ -1,0 +1,13 @@
+{
+  "about": "The page answers 404 and nothing records a new address.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/gone",
+      "kind": "web",
+      "answer": "broken"
+    }
+  ]
+}

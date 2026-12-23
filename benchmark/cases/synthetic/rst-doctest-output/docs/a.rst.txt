@@ -1,0 +1,2 @@
+>>> r.url
+'https://a.example/old'

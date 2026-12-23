@@ -1,0 +1,15 @@
+{
+  "about": "The link is written with an escape, so it is left for a person. It does not work.",
+  "issues": [
+    27
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Install\\_Steps",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

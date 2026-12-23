@@ -1,0 +1,10 @@
+{
+  "https://old.example/guide/x": {
+    "status": 302,
+    "location": "https://new.example/guide/x"
+  },
+  "https://new.example/guide/x": {
+    "status": 200,
+    "body": "<title>Guide</title>"
+  }
+}

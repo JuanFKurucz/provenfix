@@ -1,0 +1,15 @@
+{
+  "about": "The address is for git clone. The web page redirects to one without .git.",
+  "issues": [
+    35
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://github.com/o/r.git",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}

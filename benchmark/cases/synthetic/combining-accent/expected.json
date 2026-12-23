@@ -1,0 +1,15 @@
+{
+  "about": "The heading and the link hold the same letters, with the accent as its own character.",
+  "issues": [
+    40
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#café-menu",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# Getting Started
+
+<script>
+const x = '<a href="#Getting_Started">x</a>';
+</script>
+
+[go](#Getting_Started)
