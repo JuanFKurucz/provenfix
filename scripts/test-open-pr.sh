@@ -387,7 +387,31 @@ done <<'EOF'
 *.md text|for 1 repaired lines
 *.md filter=demo|Git filter or encoding
 *.md working-tree-encoding=UTF-8|Git filter or encoding
+*.md ident|Git filter or encoding
 EOF
+
+# The repaired line itself must not change in any other way either.
+for document in '# One Two\n\n[x](#One_Two)\r\n' '[x](b.md#One_Two)\r\n'; do
+  printf '# One Two\n' >docs/b.md
+  # shellcheck disable=SC2059 # The document holds escapes on purpose.
+  printf "$document" >docs/a.md
+  touch -d '1 hour ago' docs/a.md docs/b.md
+  git add docs
+  git -c user.email= commit --quiet --message "one line with CRLF"
+  printf '*.md text\n' >.gitattributes
+  git add .gitattributes
+  git -c user.email= commit --quiet --message "attributes: text"
+  [[ -z $(git status --porcelain) ]] || fail "one-line fixture is not clean"
+  : >"$GH_LOG"
+  run && fail "changed the line ending of a repaired line"
+  grep -Fq 'would change line endings' "$work/out.log" || fail "missing line ending reason"
+  only_lookup || fail "changed a PR with other line endings"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+    fail "pushed other line endings"
+  reset
+  git rm --quiet .gitattributes
+  git -c user.email= commit --quiet --message "restore attributes"
+done
 echo "ok - a commit that would hold more than the repairs is refused"
 
 # Git quotes a wrong attribute name in its warnings.

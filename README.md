@@ -318,7 +318,8 @@ Behaviour:
 - The commit holds the repairs and nothing else. If Git would store more
   changes, for example new line endings, the run stops before pushing. It
   also stops when a repaired document uses a Git filter or encoding, such
-  as Git LFS. Messages from Git go to the job summary when a run fails.
+  as Git LFS or `ident`. Messages from Git and `gh` go to the job summary when
+  a run fails.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,

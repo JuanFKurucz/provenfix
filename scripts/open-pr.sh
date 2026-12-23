@@ -31,7 +31,8 @@ case "$root/" in
 esac
 
 cd "$workspace"
-# Git messages can quote names from the repository, so they never go to the log.
+# Messages from Git and gh can quote names from the repository, so they never go
+# to the log.
 git_log="$RUNNER_TEMP/provenfix-git.txt"
 : >"$git_log"
 safe_git() {
@@ -94,14 +95,16 @@ finish() {
   local status=$?
   if [ "$status" -ne 0 ] && [ -s "$git_log" ]; then
     {
-      printf '\n### Git messages\n\n'
+      printf '\n### Messages from Git and gh\n\n'
       quote "$git_log" 20000 diff
     } >>"$GITHUB_STEP_SUMMARY" || true
-    echo "provenfix: Git messages are in the job summary" >&2
+    echo "provenfix: messages from Git and gh are in the job summary" >&2
   fi
   echo "::$resume::"
 }
 trap finish EXIT
+# One stream, so that nothing can get ahead of the next line.
+exec 2>&1
 echo "::stop-commands::$resume"
 
 changes=$(safe_git status --porcelain)
@@ -151,7 +154,7 @@ expected=$(remote_head) || die "cannot read the managed branch"
 # owner filter can also match forks owned by the same owner, so check the repo.
 pulls=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/pulls" \
   -f state=open -f "head=${GITHUB_REPOSITORY%%/*}:$branch" \
-  --jq '.[] | [.number, .base.ref, .head.ref, .head.repo.full_name] | @tsv') ||
+  --jq '.[] | [.number, .base.ref, .head.ref, .head.repo.full_name] | @tsv' 2>>"$git_log") ||
   die "could not look up open pull requests for $branch"
 number=
 while IFS=$'\t' read -r pr_number pr_base pr_head pr_repo; do
@@ -203,7 +206,7 @@ if [ "$diff_status" -eq 0 ]; then
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"
-    gh pr close "$number" --repo "$GITHUB_REPOSITORY"
+    gh pr close "$number" --repo "$GITHUB_REPOSITORY" >>"$git_log" 2>&1
   fi
   echo "provenfix: nothing to fix"
   exit 0
@@ -224,14 +227,15 @@ if ! quote "$report" 59000 pr >>"$body"; then
 fi
 
 # Git can convert a file when it is added. The commit must hold the repairs and
-# nothing else, so refuse filters and encodings, and then count the lines.
+# nothing else, so refuse filters, ident and encodings, and then compare the
+# lines and their endings.
 attributes="$RUNNER_TEMP/provenfix-attributes"
 safe_git diff --name-only -z |
-  safe_git check-attr -z --stdin filter working-tree-encoding >"$attributes"
+  safe_git check-attr -z --stdin filter ident working-tree-encoding >"$attributes"
 while IFS= read -r -d '' _ && IFS= read -r -d '' _ && IFS= read -r -d '' value; do
   case "$value" in
     unspecified | unset) ;;
-    *) die "a repaired document uses a Git filter or encoding, such as Git LFS; leave it out of the path input" ;;
+    *) die "a repaired document uses a Git filter or encoding, such as Git LFS or ident; choose a path without it or repair it by hand" ;;
   esac
 done <"$attributes"
 
@@ -242,12 +246,19 @@ repaired=$(awk '
   /^  - / { old = substr($0, 5) }
   /^  \+ / && substr($0, 5) != old { lines[place] }
   END { n = 0; for (line in lines) n++; print n }' "$report")
-changed=$(safe_git diff --cached --numstat --minimal --text --no-renames --no-ext-diff --no-textconv |
+staged() {
+  safe_git diff --cached --minimal --text --no-color --no-renames --no-ext-diff --no-textconv "$@"
+}
+changed=$(staged --numstat |
   awk '{ n += ($1 > $2 ? $1 : $2) } END { print n + 0 }')
 [ "$changed" -le "$repaired" ] ||
   die "the commit would change $changed lines for $repaired repaired lines. Commit the line ending changes first, for example with git add --renormalize."
+endings=$(staged --unified=0 |
+  LC_ALL=C awk '/^-.*\r$/ { n++ } /^\+.*\r$/ { n-- } END { print n + 0 }')
+[ "$endings" -eq 0 ] ||
+  die "the commit would change line endings. Commit that change first, for example with git add --renormalize."
 safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
-  commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope"
+  commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope" >>"$git_log"
 
 if [[ "$scope" == "$prior_scope" ]] && safe_git diff --quiet "$expected" HEAD; then
   echo "provenfix: $branch is already up to date"
@@ -257,8 +268,8 @@ else
 fi
 
 if [ -n "$number" ]; then
-  gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+  gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body" 2>>"$git_log"
 else
   gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch" \
-    --title "docs: fix broken links" --body-file "$body"
+    --title "docs: fix broken links" --body-file "$body" 2>>"$git_log"
 fi
