@@ -28,6 +28,10 @@ echo "$*" >>"$GH_LOG"
 case "$1 $2" in
   'api --method')
     [[ "$*" == 'api --method GET --paginate repos/o/r/pulls -f state=open -f head=o:provenfix/fixes --jq '* ]]
+    # Simulate a competing run after the remote snapshot, without sleeps.
+    if [ -n "${COMPETING_HEAD:-}" ]; then
+      git -C "$RUNNER_TEMP/../remote.git" update-ref refs/heads/provenfix/fixes "$COMPETING_HEAD"
+    fi
     # A same-owner fork with the same branch name must be ignored.
     printf '2\trelease\tprovenfix/fixes\to/fork\n'
     if [ -f "$GH_STATE" ]; then
@@ -128,6 +132,28 @@ run && fail "ran on a detached head"
 
 reset
 remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+competitor=$(git -C "$work/remote.git" rev-parse "$remote_head^")
+: >"$GH_LOG"
+COMPETING_HEAD="$competitor" run && fail "overwrote a concurrent run"
+grep -q 'managed branch changed' "$work/out.log" || fail "missing race diagnostic"
+only_lookup || fail "edited a PR after another run changed the branch"
+[ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$competitor" ] ||
+  fail "overwrote competing head"
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
+reset
+echo "ok - overlapping runs preserve the competing head"
+
+git checkout --quiet -b release
+: >"$GH_LOG"
+GIT_TRACE=1 run && fail "a release run changed the PR for main"
+grep -q "targets 'main', but this run targets 'release'" "$work/out.log" ||
+  fail "missing main-to-release diagnostic"
+only_lookup || fail "changed the main PR from release"
+git diff --quiet || fail "wrote repairs on release"
+[ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+  fail "changed the main repair branch from release"
+reset
+
 mismatched_pr=$'1\trelease\tprovenfix/fixes\to/r'
 printf '%s\n' "$mismatched_pr" >"$GH_STATE"
 # Make the next repair differ from the remote so an unguarded run would push.
@@ -190,24 +216,48 @@ body="$RUNNER_TEMP/provenfix-body.md"
 [ "$(wc -c <"$body")" -le 60000 ] || fail "PR body exceeded limit"
 [ "$(grep -c '^      + #one-two' "$body")" -eq 2 ] || fail "lost a repair"
 [ "$(grep -c 'only anchor' "$body")" -eq 2 ] || fail "lost repair evidence"
-grep -Fxq '    (truncated)' "$body" || fail "missing truncation notice"
+grep -Fq '    (truncated) Run provenfix fix --dry-run' "$body" || fail "missing truncation notice"
+
+grep -q '2 fixable, 1000 broken' "$body" || fail "missing PR totals"
+grep -q 'Showing .* of 1002 findings' "$body" || fail "missing PR counts"
+[ "$(grep -c '^    BROKEN ' "$body")" = "$(grep -c '^      missing-very' "$body")" ] ||
+  fail "partial finding in the PR body"
 
 # Fail before even attempting a push if the evidence itself is too large.
 reset
 {
   printf '# One Two\n\n'
-  for ((i = 1; i <= 1000; i++)); do
+  for ((i = 1; i <= 1200; i++)); do
     printf '[repair](#One_Two)\n'
   done
 } >docs/noisy.md
 git add docs/noisy.md
 git -c user.email= commit --quiet --message "add oversized repairs"
 : >"$GH_LOG"
+: >"$GITHUB_STEP_SUMMARY"
 GIT_TRACE=1 run && fail "published repairs with truncated evidence"
 grep -q '60000-byte PR body' "$work/out.log" || fail "missing size diagnostic"
 grep -q 'built-in: git push' "$work/out.log" && fail "attempted a push with incomplete evidence"
 only_lookup || fail "expected only a PR lookup for oversized repairs"
 [ ! -e "$body" ] || fail "left a partial body after size failure"
+grep -q '1200 fixable' "$GITHUB_STEP_SUMMARY" || fail "missing repair total"
+grep -Fq 'Showing 1200 of 1200 findings.' "$GITHUB_STEP_SUMMARY" || fail "missing visible count"
+[ "$(grep -c 'only anchor' "$GITHUB_STEP_SUMMARY")" = 1200 ] || fail "lost summary evidence"
 echo "ok - repair evidence is never truncated"
+
+# A summary that exceeds the preview budget must end on a whole finding.
+reset
+awk 'BEGIN {for (i=1; i<=1200; ++i) printf "[bad](%0200d/%0200d.md)\n", i, i}' >docs/noisy.md
+git add docs/noisy.md
+git -c user.email= commit --quiet --message "add oversized report"
+: >"$GITHUB_STEP_SUMMARY"
+INPUT_DRY_RUN=true run || fail "large preview failed"
+grep -q '1200 broken' "$GITHUB_STEP_SUMMARY" || fail "lost totals in large preview"
+visible=$(grep -c '^    BROKEN ' "$GITHUB_STEP_SUMMARY")
+(( visible > 0 && visible < 1200 )) || fail "preview did not exercise truncation"
+grep -Fq "Showing $visible of 1200 findings." "$GITHUB_STEP_SUMMARY" || fail "wrong visible count"
+[ "$(grep -c '^      file not found' "$GITHUB_STEP_SUMMARY")" = "$visible" ] ||
+  fail "preview cut a finding in half"
+echo "ok - report truncation keeps complete findings and totals"
 
 echo "open-pr.sh: all checks passed"

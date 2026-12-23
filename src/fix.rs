@@ -34,24 +34,26 @@ pub struct Change<'a> {
 
 /// The documents a report would change.
 pub fn changes(report: &Report) -> Vec<Change<'_>> {
+    // The report is already sorted by file and byte position. Visit each
+    // finding once, including files which have no proven replacements.
     report
-        .originals
-        .iter()
-        .map(|(file, before)| {
-            let edits: Vec<(Range<usize>, &str)> = report
-                .findings
+        .findings
+        .chunk_by(|a, b| a.file == b.file)
+        .filter_map(|findings| {
+            let file = &findings[0].file;
+            let before = report.originals.get(file)?;
+            let edits: Vec<(Range<usize>, &str)> = findings
                 .iter()
-                .filter(|f| &f.file == file)
                 .filter_map(|f| match &f.verdict {
                     Verdict::Fix { new, .. } => Some((f.range.clone(), new.as_str())),
                     _ => None,
                 })
                 .collect();
-            Change {
+            Some(Change {
                 file,
                 before,
                 after: apply(before, &edits),
-            }
+            })
         })
         .collect()
 }
