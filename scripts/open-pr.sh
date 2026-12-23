@@ -254,7 +254,7 @@ changed=$(staged --numstat |
 [ "$changed" -le "$repaired" ] ||
   die "the commit would change $changed lines for $repaired repaired lines. Commit the line ending changes first, for example with git add --renormalize."
 endings=$(staged --unified=0 |
-  LC_ALL=C awk '/^-.*\r$/ { n++ } /^\+.*\r$/ { n-- } END { print n + 0 }')
+  LC_ALL=C awk '/^-/ { n += gsub(/\r/, "") } /^\+/ { n -= gsub(/\r/, "") } END { print n + 0 }')
 [ "$endings" -eq 0 ] ||
   die "the commit would change line endings. Commit that change first, for example with git add --renormalize."
 safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \

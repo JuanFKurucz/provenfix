@@ -391,7 +391,7 @@ done <<'EOF'
 EOF
 
 # The repaired line itself must not change in any other way either.
-for document in '# One Two\n\n[x](#One_Two)\r\n' '[x](b.md#One_Two)\r\n'; do
+for document in '# One Two\n\n[x](#One_Two)\r\n' '[x](b.md#One_Two)\r\n' '[x](b.md#One_Two)\r\r\n'; do
   printf '# One Two\n' >docs/b.md
   # shellcheck disable=SC2059 # The document holds escapes on purpose.
   printf "$document" >docs/a.md
