@@ -1,52 +1,52 @@
-# Cases that still have a wrong edit, one per line, such as synthetic/unquoted-id.
+# Cases that still have a wrong edit, with their number, such as synthetic/unquoted-id 1.
 # Remove a case here together with its fix. The list must be empty before a release.
-synthetic/address-in-heading
-synthetic/address-with-apostrophe
-synthetic/address-with-bar
-synthetic/clone-address
-synthetic/combining-accent
-synthetic/emoji-variation-selector
-synthetic/entity-id
-synthetic/explicit-heading-id
-synthetic/heading-with-braces
-synthetic/heading-with-comment
-synthetic/heading-with-footnote
-synthetic/heading-with-inline-tag
-synthetic/heading-with-signs
-synthetic/html-heading
-synthetic/image-fragment
-synthetic/image-reference
-synthetic/imported-content
-synthetic/javascript-string
-synthetic/jekyll-code
-synthetic/jsx-id
-synthetic/jsx-id-after-list-fence
-synthetic/jsx-id-in-quote
-synthetic/link-in-a-part
-synthetic/mdx-comment-heading
-synthetic/mdx-comment-link
-synthetic/meta-name
-synthetic/mkdocs-option-heading
-synthetic/mkdocs-repeated-heading
-synthetic/negative-number
-synthetic/redirect-landing-page
-synthetic/redirect-other-page
-synthetic/repeated-heading-number
-synthetic/repeated-id-attribute
-synthetic/rooted-path
-synthetic/rst-doctest-output
-synthetic/rst-testcode
-synthetic/rst-trailing-underscore
-synthetic/rst-wrapped-address
-synthetic/rst-wrapped-literal
-synthetic/rule-before-heading
-synthetic/script-text
-synthetic/svg-namespace
-synthetic/target-changed
-synthetic/textarea-text
-synthetic/thai-heading
-synthetic/two-source-files
-synthetic/unquoted-id
-synthetic/unused-definition
-synthetic/version-numbers
-synthetic/vitepress-numbers
+synthetic/address-in-heading 1
+synthetic/address-with-apostrophe 1
+synthetic/address-with-bar 1
+synthetic/clone-address 1
+synthetic/combining-accent 1
+synthetic/emoji-variation-selector 1
+synthetic/entity-id 1
+synthetic/explicit-heading-id 1
+synthetic/heading-with-braces 1
+synthetic/heading-with-comment 1
+synthetic/heading-with-footnote 1
+synthetic/heading-with-inline-tag 1
+synthetic/heading-with-signs 1
+synthetic/html-heading 1
+synthetic/image-fragment 1
+synthetic/image-reference 1
+synthetic/imported-content 1
+synthetic/javascript-string 1
+synthetic/jekyll-code 1
+synthetic/jsx-id 1
+synthetic/jsx-id-after-list-fence 1
+synthetic/jsx-id-in-quote 1
+synthetic/link-in-a-part 1
+synthetic/mdx-comment-heading 1
+synthetic/mdx-comment-link 1
+synthetic/meta-name 1
+synthetic/mkdocs-option-heading 1
+synthetic/mkdocs-repeated-heading 1
+synthetic/negative-number 1
+synthetic/redirect-landing-page 1
+synthetic/redirect-other-page 1
+synthetic/repeated-heading-number 1
+synthetic/repeated-id-attribute 1
+synthetic/rooted-path 1
+synthetic/rst-doctest-output 1
+synthetic/rst-testcode 1
+synthetic/rst-trailing-underscore 1
+synthetic/rst-wrapped-address 1
+synthetic/rst-wrapped-literal 1
+synthetic/rule-before-heading 1
+synthetic/script-text 1
+synthetic/svg-namespace 1
+synthetic/target-changed 1
+synthetic/textarea-text 1
+synthetic/thai-heading 1
+synthetic/two-source-files 1
+synthetic/unquoted-id 1
+synthetic/unused-definition 1
+synthetic/version-numbers 1
+synthetic/vitepress-numbers 2

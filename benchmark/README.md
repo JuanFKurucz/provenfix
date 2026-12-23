@@ -7,9 +7,10 @@ what it misses and what it gets wrong, and it needs no network.
 cargo test --locked --test benchmark
 ```
 
-This prints every mistake and the table. It fails when the cases with a wrong
-edit are not exactly those in [known-wrong.txt](known-wrong.txt): a new wrong
-edit fails, and so does a fixed one that is still listed. Before a release the
+This prints every mistake and the table. It fails when the number of wrong edits
+of a case is not the one in [known-wrong.txt](known-wrong.txt): a new wrong edit
+fails, and so does a fixed one that is still listed. Fewer repairs or fewer
+broken links found do not fail, so compare the table too. Before a release the
 list must be empty:
 
 ```sh
@@ -76,8 +77,9 @@ link checker, provenfix included, must not take them for documentation.
   - `unknown`: the files and replies are not enough to say.
 - `root`, beside `links`, names the only folder that is scanned. Without it, the
   whole of `docs` is.
-- The page is read as GitHub shows it, unless a file such as `mkdocs.yml` names
-  another generator.
+- A `.md` page is read as GitHub shows it, unless a file such as `mkdocs.yml`
+  names another generator. A `.mdx` page is read as MDX builds it, a reST page as
+  docutils does.
 - Text that only looks like a link is left out. An edit there is a wrong edit,
   counted as "not a link".
 - A case in `cases/real` also has `source` with `pull_request`, `commit` and

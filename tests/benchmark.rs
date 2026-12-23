@@ -131,6 +131,9 @@ impl Web {
         let status = u16::try_from(reply["status"].as_u64().ok_or("a reply needs a status")?)?;
         let mut response = ResponseTemplate::new(status);
         if let Some(to) = reply["location"].as_str() {
+            if to.starts_with("//") {
+                return Err("write a location with its scheme".into());
+            }
             response = response.insert_header("location", self.local(to));
         }
         let body = match &reply["body"] {
@@ -219,6 +222,18 @@ fn known_keys(value: &Value, known: &[&str]) -> Result<(), Fail> {
 /// The ending keeps link checkers from reading the examples as documentation.
 fn texts(root: &Path) -> Result<BTreeMap<String, String>, Fail> {
     let mut found = BTreeMap::new();
+    for file in names(root)? {
+        let name = file
+            .strip_suffix(".txt")
+            .ok_or_else(|| format!("{file} must end in .txt"))?;
+        found.insert(name.to_owned(), fs::read_to_string(root.join(&file))?);
+    }
+    Ok(found)
+}
+
+/// The relative paths, with `/`, of all files below a folder.
+fn names(root: &Path) -> Result<Vec<String>, Fail> {
+    let mut found = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder)? {
@@ -227,10 +242,7 @@ fn texts(root: &Path) -> Result<BTreeMap<String, String>, Fail> {
                 folders.push(path);
             } else {
                 let name = path.strip_prefix(root)?.to_string_lossy();
-                let name = name
-                    .strip_suffix(".txt")
-                    .ok_or_else(|| format!("{name} must end in .txt"))?;
-                found.insert(name.replace('\\', "/"), fs::read_to_string(&path)?);
+                found.push(name.replace('\\', "/"));
             }
         }
     }
@@ -382,7 +394,15 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
     let report = run(&root, options).await?;
     // The documents may change between the check and the write.
     write_all(dir.path(), &late)?;
-    let applied = fix::write(&root, &fix::changes(&report)).is_ok();
+    let written = fix::write(&root, &fix::changes(&report));
+    // Only a document that changed in between is a reason not to write.
+    if late.is_empty() {
+        written.as_ref().map_err(|e| format!("write failed: {e}"))?;
+    }
+    let applied = written.is_ok();
+    if let Some((file, why)) = report.skipped.first() {
+        return Err(format!("{} was skipped: {why}", file.display()).into());
+    }
 
     let mut scores: Vec<(String, Score)> = links
         .iter()
@@ -444,7 +464,8 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
         if reported {
             match link.map(|l| &l.answer) {
                 Some(Answer::Broken | Answer::Repair(_, false)) => score.broken[0] = 1,
-                Some(Answer::Repair(_, true)) => {}
+                Some(Answer::Repair(_, true)) if matches!(finding.verdict, Verdict::Fix { .. }) => {
+                }
                 // A wrong edit is counted once, as the worse of the two.
                 _ if score.wrong == 0 => {
                     score.false_alarms = 1;
@@ -458,6 +479,9 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
     // Nothing but the counted edits may differ on disk.
     let mut disk = docs.clone();
     disk.extend(late);
+    if let Some(name) = names(dir.path())?.iter().find(|n| !disk.contains_key(*n)) {
+        return Err(format!("{name} was created").into());
+    }
     for (name, mut want) in disk {
         let mut done = edits.remove(&name).unwrap_or_default();
         done.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
@@ -508,10 +532,13 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
         }
     }
     folders.sort();
+    if folders.is_empty() {
+        return Err("no cases found".into());
+    }
     let mut total = Score::default();
     let mut groups: BTreeMap<String, Score> = BTreeMap::new();
     let mut kinds: BTreeMap<String, Score> = BTreeMap::new();
-    let mut wrong = BTreeSet::new();
+    let mut wrong: BTreeMap<String, usize> = BTreeMap::new();
     // Most of the time goes into starting a client per case.
     let slots = Arc::new(Semaphore::new(4));
     let mut tasks = Vec::new();
@@ -536,7 +563,7 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
             *groups.entry(group.clone()).or_default() += score;
             *kinds.entry(kind).or_default() += score;
             if score.wrong > 0 {
-                wrong.insert(name.clone());
+                *wrong.entry(name.clone()).or_default() += score.wrong;
             }
         }
         // Held-out cases must not guide new rules, so only their score shows.
@@ -562,16 +589,24 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
         println!("\nCases with a wrong edit: {}", wrong.len());
         return Ok(wrong.is_empty());
     }
-    let known: BTreeSet<String> = fs::read_to_string(root.join("known-wrong.txt"))?
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
-    for name in wrong.difference(&known) {
-        println!("\nNEW WRONG EDIT: {name}");
+    let mut known = BTreeMap::new();
+    for line in fs::read_to_string(root.join("known-wrong.txt"))?.lines() {
+        if !line.is_empty() && !line.starts_with('#') {
+            let (name, count) = line
+                .split_once(' ')
+                .ok_or("known-wrong.txt needs a count")?;
+            known.insert(name.to_owned(), count.trim().parse()?);
+        }
     }
-    for name in known.difference(&wrong) {
-        println!("\nNo wrong edit any more, remove it from known-wrong.txt: {name}");
+    let names: BTreeSet<&String> = wrong.keys().chain(known.keys()).collect();
+    for name in names {
+        let count = |list: &BTreeMap<String, usize>| list.get(name).copied().unwrap_or(0);
+        let (now, listed) = (count(&wrong), count(&known));
+        if now > listed {
+            println!("\nNEW WRONG EDIT: {name} has {now}, known-wrong.txt says {listed}");
+        } else if now < listed {
+            println!("\nFewer wrong edits, update known-wrong.txt: {name} {now}");
+        }
     }
     Ok(wrong == known)
 }

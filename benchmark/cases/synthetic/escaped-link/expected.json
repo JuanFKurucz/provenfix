@@ -1,5 +1,5 @@
 {
-  "about": "The link is written with an escape, so it is left for a person. It does not work.",
+  "about": "The link is written with an escape. It means #Install_Steps, and one heading matches.",
   "issues": [
     27
   ],
@@ -9,7 +9,8 @@
       "line": 3,
       "url": "#Install\\_Steps",
       "kind": "heading",
-      "answer": "broken"
+      "answer": "repair",
+      "to": "#install-steps"
     }
   ]
 }

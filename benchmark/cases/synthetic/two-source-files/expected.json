@@ -1,5 +1,5 @@
 {
-  "about": "guide.md and guide.mdx can both be the target, and their anchors differ.",
+  "about": "guide.md and guide.mdx can both be the target on this Docusaurus site, and their anchors differ.",
   "issues": [
     31
   ],
