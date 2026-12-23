@@ -85,13 +85,6 @@ pub fn judge_target<'a>(
     if original.fragment().is_some() {
         return Err("the new page is not proven to keep the fragment");
     }
-    let (from, to) = (trimmed_path(original), trimmed_path(target));
-    if to.is_empty() && !from.is_empty() {
-        return Err("it redirects to the site root");
-    }
-    if from.len() > to.len() && from.starts_with(&format!("{to}/")) {
-        return Err("it redirects to a parent page");
-    }
     let dead_ends = |url: &Url| {
         let text = format!("{}/{}", url.host_str().unwrap_or_default(), url.path()).to_lowercase();
         DEAD_ENDS.map(|word| text.split(['/', '.']).any(|part| part == word))

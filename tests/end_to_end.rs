@@ -191,6 +191,8 @@ fn redirect_destinations() {
         ("https://a.test/x", "https://a.test/x.html"),
         ("https://a.test/x.htm", "https://a.test/x/"),
         ("https://a.test/x/", "https://a.test/x/index.html"),
+        ("https://a.test/x/index.html", "https://a.test/x/"),
+        ("https://a.test/index.html", "https://a.test/"),
         ("https://a.test/Docs/X", "https://a.test/docs/x"),
         ("https://a.test/", "https://www.a.test/index.html"),
     ] {
@@ -202,6 +204,9 @@ fn redirect_destinations() {
             "https://a.test/standard/2030",
         ),
         ("https://a.test/guide/x", "https://a.test/en/"),
+        ("https://a.test/guide/x", "https://a.test/guide/"),
+        ("https://a.test/guide", "https://a.test/"),
+        ("https://a.test/index.html", "https://b.test/"),
         ("https://a.test/x", "https://a.test/en/x"),
         ("https://a.test/latest/x", "https://a.test/v2/x"),
         ("https://a.test/o/r.git", "https://a.test/o/r"),

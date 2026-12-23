@@ -1,0 +1,16 @@
+{
+  "about": "The page moved to another path, so only https is proven: both schemes end at the same page.",
+  "issues": [
+    35
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "http://a.example/old",
+      "kind": "web",
+      "answer": "repair",
+      "to": "https://a.example/old"
+    }
+  ]
+}

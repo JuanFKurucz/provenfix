@@ -227,7 +227,8 @@ Every hop is 301 or 308 and the last answer is 200. Refused when:
 - the target contains characters that could change the document's structure.
 
 A refused redirect is listed as `NOTE`. When only the path is in doubt, the new
-address is shown, so you can check it and change the link by hand.
+address is shown, so you can check it and change the link by hand. An `http` link
+can still get `https`, with the same path, by the next rule.
 
 ### `http` to `https`
 
