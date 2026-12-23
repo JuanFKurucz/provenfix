@@ -17,14 +17,15 @@ tree with the same server answers gives the same result.
 
 1. [Install](#install)
 2. [Use](#use)
-3. [What counts as proof](#what-counts-as-proof)
-4. [GitHub Action](#github-action)
-5. [Security model](#security-model)
-6. [Limits](#limits)
-7. [Performance](#performance)
-8. [Releases](#releases)
-9. [Roadmap](#roadmap)
-10. [Credits](#credits)
+3. [Git pre-commit hook](#git-pre-commit-hook)
+4. [What counts as proof](#what-counts-as-proof)
+5. [GitHub Action](#github-action)
+6. [Security model](#security-model)
+7. [Limits](#limits)
+8. [Performance](#performance)
+9. [Releases](#releases)
+10. [Roadmap](#roadmap)
+11. [Credits](#credits)
 
 ## Install
 
@@ -45,6 +46,11 @@ cargo install --locked --path .
 ```sh
 provenfix check [ROOT]              # report only
 provenfix check --strict [ROOT]     # also flag incomplete scans
+provenfix check --staged            # staged documents, local links only
+provenfix check --staged --explain  # explain coverage even on a silent run
+provenfix check --staged --incoming # include regressions in unchanged pages
+provenfix quality [ROOT]            # offline source and documentation checks
+provenfix quality --staged          # inspect staged blobs only
 provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
 provenfix fix [ROOT]                # apply the proven fixes, print the report
 ```
@@ -128,6 +134,79 @@ NOTE guide.md:6
  - [Example](https://192.0.2.1/)
 ```
 
+## Git pre-commit hook
+
+Install the CLI from a checkout containing this feature with
+`cargo install --locked --path .`. In the repository you want to check, run
+
+```sh
+provenfix check --staged
+provenfix install-hook
+```
+
+Each commit now runs the same read-only check. A broken link or a proven
+repair blocks the commit. Review the report, edit the link, stage your
+correction and commit again. Provenfix never edits or stages files in
+this mode. It reads both the source and the target from Git's index, so
+an unstaged fix cannot hide a broken commit.
+
+- By default only added, modified or renamed regular documents are checked.
+  Add `--incoming` to catch a deleted file or changed heading that breaks a
+  link in an unchanged page. Run `provenfix check` for a complete
+  working-tree scan and external URLs.
+- The offline check skips web URLs, including all links supported in reST.
+  It treats symlinks and submodules as unavailable targets. With no staged
+  documents it succeeds silently by default. Use `--allow` or `--strict` as needed.
+  The root is always the repository, even from a subdirectory.
+- The installer records the executable's absolute path. Keep it in place.
+  Git shares the hook across linked worktrees. To uninstall, remove only
+  the generated hook after inspecting `git rev-parse --git-path hooks/pre-commit`.
+  An existing hook or custom `core.hooksPath` is left alone. To integrate
+  with an existing shell hook, add `provenfix check --staged || exit $?`.
+
+If your team already uses the **pre-commit** framework, keep the CLI on
+`PATH` and add this entry to `.pre-commit-config.yaml` instead of running
+`install-hook`. Run `pre-commit install`, then `pre-commit run provenfix`
+with changes staged.
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: provenfix
+        name: Check staged local documentation links
+        entry: provenfix check --staged
+        language: system
+        pass_filenames: false
+        files: '(?i)\.(md|markdown|mdx|rst)$'
+```
+
+### Why did the hook print nothing?
+
+Run `provenfix check --staged --explain` from anywhere in the repository.
+It distinguishes an unchanged index, changes without regular documents,
+removed targets, symlinks or submodules, and documents skipped on read.
+A move counts as a deletion and an addition. If a target disappeared, run
+`provenfix check --staged --incoming --explain` to include links from
+unchanged Markdown pages. Their selection count includes any skipped pages.
+
+The explanation uses one extra local Git query and writes counts and hints
+to stderr without file names. The normal report on stdout can still contain
+paths and links. Exit codes, including those from `--strict`, stay the same.
+The check uses the staged copy even if you have changed the file again.
+Avoid editing the index during a scan, since the diagnostic reads it again.
+
+### Optional code and documentation checks
+
+Try `provenfix quality --staged --fail-on never` before enforcing a rule.
+Use `provenfix quality --list-rules` to discover checks for Markdown,
+JSON, Python, Rust, focused tests, merge conflicts and whitespace.
+See [quality checks and incoming links](docs/quality.md) for filters,
+aggregate counts, SARIF output and instructions for existing hooks.
+
+For a new hook that runs both checks, use
+`provenfix install-hook --incoming --quality`. Existing hooks are left intact.
+
 ## What counts as proof
 
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
@@ -208,7 +287,7 @@ approve pull requests**.
 | --- | --- | --- |
 | `path` | `.` | directory to scan, inside the workspace |
 | `allow` | empty | URL prefixes to leave alone, one per line |
-| `dry-run` | `false` | `true` writes the diff to the job summary and changes nothing; `contents: read` is then enough |
+| `dry-run` | `false` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
 | `token` | `github.token` | used for the API, the push and the pull request |
 
 Behaviour:
@@ -217,8 +296,25 @@ Behaviour:
   body lists each changed link with the evidence, followed by the other
   findings. The Action rebuilds the branch from the base. Avoid committing
   to it by hand. If the open PR targets another base, the run stops before
-  changing files or the remote. If no fixes remain, it closes the PR for
-  the current base and leaves the branch in place.
+  changing files or the remote. When a complete scan finds no fixes left,
+  it closes the PR for the current base and leaves the branch in place.
+  Before closing an existing PR, the Action checks for skipped documents,
+  unverified links, blocked requests and missing totals. Any of these
+  makes the run fail and leaves the PR open. Review the job summary and
+  retry after resolving the incomplete checks. With no open PR and no
+  changes, an incomplete scan still reports its findings and succeeds.
+  Preview runs never close a PR.
+  When the CLI fails during preview, the Action preserves its exit code
+  and includes a bounded diagnostic in the job summary. For example, a
+  file supplied as `path` instead of a directory returns 2.
+- The repair commit records a `Provenfix-Scope` digest of the resolved
+  workspace-relative directory and the set of trimmed `allow` prefixes.
+  Equivalent paths, reordered prefixes and duplicate entries match.
+  While a PR is open, a different scope or a missing digest stops the run
+  before repairs, pushes, edits or closure. Restore the original inputs
+  or review and close the previous PR before switching scope. For an older
+  PR without a digest, review it manually and merge or close it first.
+  Read-only previews can still compare different scopes.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,
@@ -270,7 +366,8 @@ redirect. **Read the pull request before merging it.**
   DNS reports many.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
-- Developed and tested on Linux. Windows and macOS builds are untested.
+- The full test suite runs on Linux. The Windows x86_64 CLI and native Git
+  hook have passed a local smoke test. macOS builds are untested.
 
 ## Performance
 

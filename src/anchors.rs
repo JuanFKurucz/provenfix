@@ -21,6 +21,7 @@ impl Anchors {
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut heading: Option<String> = None;
         let mut image = 0usize;
+        let mut quotes = 0usize;
         for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
@@ -43,9 +44,11 @@ impl Anchors {
                 }
                 Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
                     let mut found = Vec::new();
-                    html_attributes(body, range, &["id", "name"], &mut found);
+                    html_attributes(body, range, quotes, &["id", "name"], &mut found);
                     anchors.canonical.extend(found.into_iter().map(|l| l.url));
                 }
+                Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+                Event::End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
                 _ => {}
             }
         }

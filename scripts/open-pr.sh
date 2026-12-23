@@ -15,8 +15,11 @@ case "$GITHUB_EVENT_NAME" in
   schedule | workflow_dispatch | push) ;;
   *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
-case "$INPUT_DRY_RUN" in
-  true | false) ;;
+# action.yml supplies false when omitted. An empty input must never imply write.
+dry_run=${INPUT_DRY_RUN-}
+case "${dry_run,,}" in
+  true) dry_run=true ;;
+  false) dry_run=false ;;
   *) die "dry-run must be true or false" ;;
 esac
 
@@ -81,7 +84,7 @@ quote() {
 }
 
 report="$RUNNER_TEMP/provenfix-report.txt"
-if [ "$INPUT_DRY_RUN" = "true" ]; then
+if [ "$dry_run" = "true" ]; then
   diff="$RUNNER_TEMP/provenfix.diff"
   status=0
   GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "${args[@]}" >"$diff" 2>"$report" || status=$?
@@ -91,7 +94,10 @@ if [ "$INPUT_DRY_RUN" = "true" ]; then
     printf '\n'
     quote "$diff" 400000 diff
   } >>"$GITHUB_STEP_SUMMARY"
-  [ "$status" -eq 0 ] || die "preview failed with exit code $status; see the job summary"
+  if [ "$status" -ne 0 ]; then
+    echo "provenfix: preview failed with exit code $status. See the job summary." >&2
+    exit "$status"
+  fi
   echo "provenfix: dry run written to the job summary"
   exit 0
 fi
@@ -134,6 +140,29 @@ while IFS=$'\t' read -r pr_number pr_base pr_head pr_repo; do
   number=$pr_number
 done <<<"$pulls"
 
+# Associate the repair commit with the inputs that determined its coverage.
+# Hash the resolved relative path and the effective set of allow prefixes.
+# Keep raw paths and prefixes out of commit metadata.
+scope=$(
+  {
+    printf 'v1\0%s\0' "${root#"$workspace"}"
+    if ((${#args[@]} > 1)); then
+      printf '%s\0' "${args[@]:1}" | LC_ALL=C sort -zu
+    fi
+  } | sha256sum
+)
+scope="v1-${scope%% *}"
+prior_scope=
+if [ -n "$expected" ]; then
+  authed_git fetch --quiet --depth=1 "$remote" "$branch"
+  [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
+    die "managed branch changed during the run; retry"
+  prior_scope=$(safe_git log -1 --format='%(trailers:key=Provenfix-Scope,valueonly)' "$expected")
+fi
+if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
+  die "repair scope differs or is unknown. Restore the original path and allow list or review and close the existing PR first."
+fi
+
 status=0
 GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status=$?
 {
@@ -145,12 +174,17 @@ GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status
 diff_status=0
 safe_git diff --quiet || diff_status=$?
 if [ "$diff_status" -eq 0 ]; then
-  echo "provenfix: nothing to fix"
   if [ -n "$number" ]; then
+    # An empty diff alone is not evidence that earlier repairs are obsolete.
+    # Require the CLI's final totals, even if the rendered summary was truncated.
+    complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, 0 unverified, 0 blocked, [0-9]+ notes, 0 files skipped$'
+    [[ $(tail -n 1 "$report") =~ $complete ]] ||
+      die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"
     gh pr close "$number" --repo "$GITHUB_REPOSITORY"
   fi
+  echo "provenfix: nothing to fix"
   exit 0
 fi
 [ "$diff_status" -eq 1 ] || die "cannot compare the checkout"
@@ -171,14 +205,9 @@ fi
 safe_git checkout --quiet -B "$branch"
 safe_git add --update
 safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
-  commit --quiet --message "docs: fix broken links"
+  commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope"
 
-if [ -n "$expected" ]; then
-  authed_git fetch --quiet --depth=1 "$remote" "$branch"
-  [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
-    die "managed branch changed during the run; retry"
-fi
-if [ -n "$expected" ] && safe_git diff --quiet FETCH_HEAD HEAD; then
+if [[ "$scope" == "$prior_scope" ]] && safe_git diff --quiet "$expected" HEAD; then
   echo "provenfix: $branch is already up to date"
 else
   authed_git push --quiet "--force-with-lease=refs/heads/$branch:$expected" \

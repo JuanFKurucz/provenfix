@@ -8,6 +8,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod hook;
+
 /// Code and documentation quality tool.
 ///
 /// Its first feature finds broken documentation links and applies only the
@@ -25,10 +27,30 @@ enum Command {
     Check {
         #[command(flatten)]
         scope: Scope,
+        /// Check local links in staged documents against the Git index, offline.
+        #[arg(long, conflicts_with = "root")]
+        staged: bool,
+        /// Also check newly broken links from unchanged Markdown to staged targets.
+        #[arg(long, requires = "staged")]
+        incoming: bool,
+        /// Explain staged coverage on stderr, even when there is no report.
+        #[arg(long, requires = "staged")]
+        explain: bool,
         /// Exit 3 for skipped documents or unverified or blocked links.
         /// Broken or fixable links still take precedence (exit 1).
         #[arg(long)]
         strict: bool,
+    },
+    /// Run offline quality checks on source files and documentation.
+    Quality(provenfix::quality::Quality),
+    /// Install a read-only Git pre-commit hook in this repository.
+    InstallHook {
+        /// Also detect incoming links broken by staged changes.
+        #[arg(long)]
+        incoming: bool,
+        /// Also reject staged files with high-confidence quality errors.
+        #[arg(long)]
+        quality: bool,
     },
     /// Rewrite links for which the replacement is proven.
     Fix {
@@ -42,9 +64,8 @@ enum Command {
 
 #[derive(Args)]
 struct Scope {
-    /// Directory to scan. Nothing outside it is checked or changed.
-    #[arg(default_value = ".")]
-    root: PathBuf,
+    /// Directory to scan (default: current directory). Omit with --staged.
+    root: Option<PathBuf>,
     /// Leave links starting with this prefix alone. Repeatable.
     #[arg(long, value_name = "PREFIX", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     allow: Vec<String>,
@@ -62,21 +83,66 @@ fn main() -> ExitCode {
     }
 }
 
+impl Scope {
+    fn root(&self) -> &std::path::Path {
+        self.root
+            .as_deref()
+            .unwrap_or_else(|| std::path::Path::new("."))
+    }
+
+    fn scan(&self) -> Result<provenfix::Report, Error> {
+        let options = Options {
+            allow: self.allow.clone(),
+            github_token: std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty()),
+            ..Options::default()
+        };
+        let runtime = tokio::runtime::Runtime::new()?;
+        runtime.block_on(provenfix::run(self.root(), options))
+    }
+}
+
 fn execute(command: Command) -> Result<ExitCode, Error> {
-    let (scope, dry_run) = match &command {
-        Command::Check { scope, .. } => (scope, true),
-        Command::Fix { scope, dry_run } => (scope, *dry_run),
-    };
-    let options = Options {
-        allow: scope.allow.clone(),
-        github_token: std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty()),
-        ..Options::default()
-    };
-    let runtime = tokio::runtime::Runtime::new()?;
-    let report = runtime.block_on(provenfix::run(&scope.root, options))?;
     let mut out = std::io::stdout().lock();
     match command {
-        Command::Check { strict, .. } => {
+        Command::InstallHook { incoming, quality } => hook::install(incoming, quality),
+        Command::Quality(options) => {
+            let (text, failed) = options.run()?;
+            out.write_all(text.as_bytes())?;
+            Ok(ExitCode::from(u8::from(failed)))
+        }
+        Command::Check {
+            strict,
+            scope,
+            staged,
+            incoming,
+            explain,
+        } => {
+            let report = if incoming {
+                provenfix::check_staged_incoming(&scope.allow)?
+            } else if staged {
+                provenfix::check_staged(&scope.allow)?
+            } else {
+                scope.scan()?
+            };
+            if staged {
+                if explain {
+                    // A diagnostic failure must not hide a failing check or block a hook.
+                    let explanation = provenfix::explain_staged(&report, incoming)
+                        .unwrap_or_else(|_| "Staged coverage unavailable.\n".to_owned());
+                    let _ = std::io::stderr().write_all(explanation.as_bytes());
+                }
+                if report.files == 0 && report.skipped.is_empty() {
+                    return Ok(ExitCode::SUCCESS);
+                }
+                if incoming {
+                    writeln!(
+                        out,
+                        "Staged documents and incoming links. External URLs are not checked."
+                    )?;
+                } else {
+                    writeln!(out, "Staged documents only. External URLs are not checked.")?;
+                }
+            }
             out.write_all(report.render().as_bytes())?;
             let mut code = u8::from(report.has_problems());
             if strict && let Some(why) = report.incomplete() {
@@ -87,14 +153,15 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             }
             Ok(ExitCode::from(code))
         }
-        Command::Fix { .. } => {
+        Command::Fix { scope, dry_run } => {
+            let report = scope.scan()?;
             let changes = fix::changes(&report);
             if dry_run {
                 // The diff alone on stdout, so it can be piped to `git apply`.
                 std::io::stderr().write_all(report.render().as_bytes())?;
                 out.write_all(fix::diff(&changes).as_bytes())?;
             } else {
-                fix::write(&scope.root, &changes)?;
+                fix::write(scope.root(), &changes)?;
                 out.write_all(report.render().as_bytes())?;
             }
             Ok(ExitCode::SUCCESS)

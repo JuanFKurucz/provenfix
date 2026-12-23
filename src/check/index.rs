@@ -1,0 +1,295 @@
+//! Read raw Git blobs, including partially staged files, without a checkout.
+
+use super::{MARKDOWN, MAX_DOCUMENT, has_extension, is_document};
+use crate::Error;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
+
+fn git() -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.fsmonitor=false"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .stdin(Stdio::null());
+    cmd
+}
+
+fn output(args: &[&str]) -> Result<Vec<u8>, Error> {
+    let result = git().args(args).output()?;
+    if !result.status.success() {
+        return Err(format!("git {} failed; run inside a Git working tree", args[0]).into());
+    }
+    Ok(result.stdout)
+}
+
+fn path(bytes: &[u8]) -> Result<PathBuf, Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::ffi::OsStr::from_bytes(bytes).into())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(std::str::from_utf8(bytes)?.into())
+    }
+}
+
+pub(super) fn changed_files(include: fn(&Path) -> bool) -> Result<Vec<PathBuf>, Error> {
+    // A rename is a deletion plus an addition. Only its new name matters.
+    let names = output(&[
+        "diff",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--no-relative",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--diff-filter=AMT",
+        "--",
+        ":/",
+    ])?;
+    let mut docs = Vec::new();
+    for name in names.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let file = path(name)?;
+        if include(&file) {
+            docs.push(file);
+        }
+    }
+    Ok(docs)
+}
+
+#[derive(Default)]
+pub(super) struct Coverage {
+    pub paths: usize,
+    pub documents: usize,
+    pub removed: usize,
+    pub removed_documents: usize,
+    pub non_regular: usize,
+    pub unmerged: usize,
+    pub markdown: bool,
+}
+
+// Only --explain pays for the additional metadata. Git emits a header and
+// a NUL-delimited path per change when rename detection is disabled.
+pub(super) fn coverage() -> Result<Coverage, Error> {
+    let data = output(&[
+        "diff",
+        "--cached",
+        "--raw",
+        "-z",
+        "--no-relative",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "--",
+        ":/",
+    ])?;
+    let mut parts = data.split(|b| *b == 0).filter(|s| !s.is_empty());
+    let mut scope = Coverage::default();
+    while let Some(header) = parts.next() {
+        let name = parts.next().ok_or("missing staged path")?;
+        let mut fields = std::str::from_utf8(header)?.split_ascii_whitespace();
+        let old = fields
+            .next()
+            .and_then(|s| s.strip_prefix(':'))
+            .ok_or("invalid staged mode")?;
+        let new = fields.next().ok_or("missing staged mode")?;
+        let regular = |s: &str| matches!(s, "100644" | "100755");
+        scope.paths += 1;
+        if fields.next_back() == Some("U") {
+            scope.unmerged += 1;
+        } else if regular(new) {
+            let file = path(name)?;
+            if is_document(&file) {
+                scope.documents += 1;
+                scope.markdown |= has_extension(&file, &MARKDOWN);
+            }
+        } else {
+            if regular(old) {
+                scope.removed += 1;
+                scope.removed_documents += usize::from(is_document(&path(name)?));
+            }
+            // Deleted symlinks and submodules were never regular targets.
+            scope.non_regular += usize::from(new != "000000" || !regular(old));
+        }
+    }
+    Ok(scope)
+}
+
+#[derive(Default)]
+pub(super) struct Index {
+    // An executable-bit change counts as a staged change even with the same blob.
+    files: HashMap<PathBuf, (String, bool)>,
+    directories: HashSet<PathBuf>,
+    reader: RefCell<Option<Batch>>,
+}
+
+impl Index {
+    pub(super) fn load() -> Result<Self, Error> {
+        let entries = output(&["ls-files", "--stage", "--full-name", "-z", "--", ":/"])?;
+        Self::parse(&entries, false)
+    }
+
+    pub(super) fn head() -> Result<Self, Error> {
+        let rev = git()
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .output()?;
+        if rev.status.code() == Some(1) {
+            return Ok(Self::default()); // No commits yet.
+        }
+        if !rev.status.success() {
+            return Err("could not resolve HEAD".into());
+        }
+        let oid = std::str::from_utf8(&rev.stdout)?.trim();
+        let entries = output(&["ls-tree", "-r", "-z", "--full-tree", oid])?;
+        Self::parse(&entries, true)
+    }
+
+    fn parse(entries: &[u8], committed: bool) -> Result<Self, Error> {
+        let mut files = HashMap::new();
+        let mut directories = HashSet::new();
+        for record in entries.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+            let tab = record
+                .iter()
+                .position(|b| *b == b'\t')
+                .ok_or("invalid Git index entry")?;
+            let mut fields = std::str::from_utf8(&record[..tab])?.split_whitespace();
+            let mode = fields.next();
+            let oid = if committed {
+                fields.next(); // Object type in ls-tree.
+                fields.next()
+            } else {
+                let id = fields.next();
+                if fields.next() != Some("0") {
+                    return Err("resolve Git index conflicts before checking links".into());
+                }
+                id
+            };
+            let oid = oid.ok_or("missing Git object ID")?;
+            if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("invalid Git object ID".into());
+            }
+            // Symlink blobs and submodules are not regular documents or targets.
+            if !matches!(mode, Some("100644" | "100755")) {
+                continue;
+            }
+            let file = path(&record[tab + 1..])?;
+            for parent in file.ancestors().skip(1) {
+                if !directories.insert(parent.to_owned()) {
+                    break;
+                }
+            }
+            files.insert(file, (oid.to_owned(), mode == Some("100755")));
+        }
+        Ok(Self {
+            files,
+            directories,
+            reader: RefCell::default(),
+        })
+    }
+
+    pub(super) fn documents(&self, old: &Self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        // Non-document edits cannot remove headings. Deletions include moves
+        // and regular files that became symlinks or submodules.
+        // An added guide.md can take precedence over guide.mdx for "guide".
+        let incoming = old.files.keys().any(|path| !self.files.contains_key(path))
+            || self.files.iter().any(|(path, blob)| {
+                has_extension(path, &MARKDOWN) && old.files.get(path) != Some(blob)
+            });
+        let mut changed = Vec::new();
+        let mut unchanged = Vec::new();
+        for (path, blob) in &self.files {
+            if is_document(path) {
+                if old.files.get(path) != Some(blob) {
+                    changed.push(path.clone());
+                } else if incoming && has_extension(path, &MARKDOWN) {
+                    unchanged.push(path.clone());
+                }
+            }
+        }
+        changed.sort();
+        unchanged.sort();
+        (changed, unchanged)
+    }
+
+    pub(super) fn contains(&self, path: &Path) -> bool {
+        self.is_file(path) || self.directories.contains(path)
+    }
+
+    pub(super) fn is_file(&self, path: &Path) -> bool {
+        self.files.contains_key(path)
+    }
+
+    pub(super) fn read(&self, path: &Path) -> Result<String, String> {
+        let mut reader = self.reader.borrow_mut();
+        if reader.is_none() {
+            *reader = Some(Batch::new().map_err(|e| e.to_string())?);
+        }
+        let result = reader.as_mut().unwrap().read(&self.files[path].0);
+        if result.is_err() {
+            // An oversized or malformed response can leave unread bytes.
+            *reader = None;
+        }
+        result
+    }
+}
+
+// A single offline Git process per snapshot, even for thousands of referrers.
+struct Batch {
+    child: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl Batch {
+    fn new() -> std::io::Result<Self> {
+        let mut child = git()
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        Ok(Self { child, output })
+    }
+
+    fn read(&mut self, oid: &str) -> Result<String, String> {
+        let input = self.child.stdin.as_mut().expect("piped stdin");
+        writeln!(input, "{oid}").map_err(|e| e.to_string())?;
+        let mut header = String::new();
+        self.output
+            .read_line(&mut header)
+            .map_err(|e| e.to_string())?;
+        let mut fields = header.split_whitespace();
+        if fields.next() != Some(oid) || fields.next() != Some("blob") {
+            return Err("cannot read staged Git blob".into());
+        }
+        let size: u64 = fields
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or("invalid Git blob size")?;
+        if size > MAX_DOCUMENT {
+            return Err("larger than 2 MiB".into());
+        }
+        let mut data = vec![0; size as usize + 1];
+        self.output
+            .read_exact(&mut data)
+            .map_err(|e| e.to_string())?;
+        if data.pop() != Some(b'\n') {
+            return Err("invalid Git blob framing".into());
+        }
+        String::from_utf8(data).map_err(|_| "not valid UTF-8".into())
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        // A producer of a rejected large blob may still be blocked on stdout.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

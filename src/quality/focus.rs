@@ -1,0 +1,230 @@
+use super::{File, Issue};
+
+pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
+    if !is_suite(file) {
+        return;
+    }
+    let mut js = Tokens(&file.text);
+    let mut previous = "";
+    let mut line = 1;
+    loop {
+        let before = js.0;
+        let word = js.take();
+        if word.is_empty() {
+            break;
+        }
+        let newlines = before[..before.len() - js.0.len()].matches('\n').count();
+        line += newlines;
+        let statement = matches!(previous, "" | ";" | "{" | "}" | ")")
+            || (newlines > 0 && !matches!(previous, "." | "function" | "new"));
+        if statement && focused(word, js) {
+            out.push(Issue::error(
+                file,
+                line,
+                "TST001",
+                "Remove the focused test or suite modifier so the full suite runs.",
+            ));
+        }
+        previous = word;
+    }
+}
+
+fn is_suite(file: &File) -> bool {
+    let path = file.path.to_string_lossy().to_ascii_lowercase();
+    let mut parts = path.split(['/', '\\']);
+    let name = parts.next_back().unwrap_or_default();
+    let Some((stem, _)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let mut suite = matches!(
+        stem.rsplit('.').next(),
+        Some("test" | "spec" | "cy" | "e2e")
+    );
+    for part in parts {
+        match part {
+            "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e" | "playwright" => {
+                suite = true
+            }
+            "example" | "examples" | "sample" | "samples" | "fixtures" | "__fixtures__"
+            | "__mocks__" | "__snapshots__" | "docs" | "node_modules" => return false,
+            _ => {}
+        }
+    }
+    suite
+        && !stem
+            .split('.')
+            .any(|part| matches!(part, "sample" | "example" | "fixture" | "min"))
+}
+
+// Look ahead a fixed number of tokens without consuming the rest of the suite.
+fn focused(word: &str, mut js: Tokens<'_>) -> bool {
+    let mut playwright_suite = false;
+    match word {
+        "fit" | "fdescribe" => {}
+        "test" | "it" | "describe" => {
+            if js.take() != "." {
+                return false;
+            }
+            let mut modifier = js.take();
+            if word == "test" && modifier == "describe" && js.take() == "." {
+                playwright_suite = true;
+                modifier = js.take();
+            }
+            if (playwright_suite && matches!(modifier, "parallel" | "serial"))
+                || (word != "describe" && modifier == "concurrent")
+            {
+                if js.take() != "." {
+                    return false;
+                }
+                modifier = js.take();
+            }
+            if modifier != "only" {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    match js.take() {
+        "." => js.take() == "each" && matches!(js.take(), "(" | "`"),
+        "(" => match js.take() {
+            "'" | "\"" | "`" => js.take() == ",",
+            "(" => playwright_suite && js.take() == ")" && js.take() == "=" && js.take() == ">",
+            "function" => playwright_suite,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tokens<'a>(&'a str);
+
+impl<'a> Tokens<'a> {
+    // Return only the opening delimiter of a literal. Never inspect its contents as code.
+    fn take(&mut self) -> &'a str {
+        loop {
+            self.0 = self.0.trim_start();
+            if self.0.starts_with("//") {
+                self.0 = self.0.split_once('\n').map_or("", |(_, tail)| tail);
+            } else if let Some(rest) = self.0.strip_prefix("/*") {
+                self.0 = rest.split_once("*/").map_or("", |(_, tail)| tail);
+            } else {
+                break;
+            }
+        }
+        let mut chars = self.0.chars();
+        let Some(first) = chars.next() else {
+            return "";
+        };
+        if matches!(first, '\'' | '"' | '`') {
+            let quote = &self.0[..1];
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    chars.next();
+                } else if ch == first {
+                    self.0 = chars.as_str();
+                    return quote;
+                }
+            }
+            self.0 = "";
+            return "";
+        }
+        let identifier =
+            |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii();
+        let end = if identifier(first) {
+            self.0.find(|c| !identifier(c)).unwrap_or(self.0.len())
+        } else {
+            first.len_utf8()
+        };
+        let (token, rest) = self.0.split_at(end);
+        self.0 = rest;
+        token
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn findings(path: &str, text: &str) -> Vec<Issue> {
+        let mut out = vec![];
+        check(
+            &File {
+                path: path.into(),
+                text: text.into(),
+            },
+            &mut out,
+        );
+        out
+    }
+
+    #[test]
+    fn reports_each_declaration_on_its_start_line() {
+        let issues = findings(
+            "src/cart.spec.ts",
+            r#"/* setup */
+describe.only("suite", () => {
+    it /* reason */ .
+      only('case', run);
+    test.concurrent.only.each(rows)('row', run);
+    fit(`case`, run); fdescribe("suite", run);
+});"#,
+        );
+        assert!(issues.iter().all(|issue| issue.code == "TST001"));
+        assert_eq!(
+            issues.iter().map(|i| i.line).collect::<Vec<_>>(),
+            [2, 3, 5, 6, 6]
+        );
+    }
+
+    #[test]
+    fn recognizes_playwright_groups_and_suite_paths() {
+        for path in [
+            "tests/cart.mjs",
+            "ui\\__tests__\\cart.jsx",
+            "cart.test.tsx",
+            "e2e/a.cjs",
+        ] {
+            let issues = findings(
+                path,
+                "test.only('case', run); test.describe.only(() => {});\n\
+                test.describe.serial.only('suite', run); test.describe.parallel.only('group', run)",
+            );
+            assert_eq!(issues.len(), 4, "{path}");
+        }
+    }
+
+    #[test]
+    fn ignores_literals_comments_unrelated_names_and_references() {
+        let text = r#"// test.only('case', run)
+/* describe.only("group", run)
+fit('case', run); */
+const source = `
+test.only('case', run)
+`;
+const sample = "escaped \"; fit('case', run)";
+const alias = it.only;
+obj.test.only('case', run);
+other.
+  describe.only('case', run);
+function fit(value, size) {}
+fit(width, height); outfit('case', run); $fit('case', run);
+it.onlyIf('case', run); test.describe.parallel('suite', run);
+describe('group', () => { test.skip('case', run); });
+"#;
+        assert!(findings("tests/a.js", text).is_empty());
+    }
+
+    #[test]
+    fn skips_non_suites_and_samples() {
+        for path in [
+            "src/a.ts",
+            "contest/a.js",
+            "examples/demo.spec.js",
+            "tests/fixtures/a.ts",
+            "tests/a.sample.js",
+        ] {
+            assert!(findings(path, "test.only('case', run)").is_empty());
+        }
+    }
+}

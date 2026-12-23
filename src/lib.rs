@@ -21,9 +21,10 @@ pub mod extract;
 pub mod fix;
 pub mod net;
 pub mod prove;
+pub mod quality;
 mod report;
 
-pub use check::run;
+pub use check::{check_staged, check_staged_incoming, explain_staged, run};
 pub use net::Options;
 pub use report::{Finding, Report, Verdict};
 

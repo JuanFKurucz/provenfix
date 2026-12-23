@@ -1,0 +1,18 @@
+- id: provenfix
+  name: Check staged local documentation links
+  entry: provenfix check --staged
+  language: system
+  pass_filenames: false
+  files: '(?i)\.(md|markdown|mdx|rst)$'
+- id: provenfix-incoming
+  name: Check staged links and newly broken incoming links
+  entry: provenfix check --staged --incoming
+  language: system
+  pass_filenames: false
+  always_run: true
+- id: provenfix-quality
+  name: Check staged code and documentation quality
+  entry: provenfix quality --staged
+  language: system
+  pass_filenames: false
+  always_run: true

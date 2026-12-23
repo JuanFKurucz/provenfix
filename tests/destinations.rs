@@ -82,3 +82,28 @@ async fn mixed_findings_keep_file_order_and_exact_crlf_edits() {
         assert_eq!(change.after, expected);
     }
 }
+
+#[tokio::test]
+async fn html_tags_split_across_blockquote_lines_are_checked() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    // Inline, block, nested and CRLF forms; the last pair splits the anchor tag.
+    let page = |link: &str| {
+        format!(
+            "# H H\n\n> <a\n> href=\"{link}\">x</a>\n\n\
+             > > see <a\r\n> > href=\"{link}\">y</a>\r\n\n\
+             > <div>\n> <a\n> href=\"{link}\">z</a>\n> </div>\n\n\
+             > <a\n> id=\"here\"></a>\n\n[w](#here)\n"
+        )
+    };
+    fs::write(&file, page("#H_H")).unwrap();
+    let report = run(dir.path(), Options::default()).await.unwrap();
+    assert_eq!(
+        (report.links, report.findings.len()),
+        (4, 3),
+        "{}",
+        report.render()
+    );
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), page("#h-h"));
+}

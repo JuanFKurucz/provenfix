@@ -80,7 +80,14 @@ only_lookup() {
 
 GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
-INPUT_DRY_RUN=typo run && fail "accepted an invalid dry-run setting"
+for value in typo '' ' false' 'false ' 0 1; do
+  INPUT_DRY_RUN="$value" GIT_TRACE=1 run && fail "accepted an invalid dry-run setting"
+  grep -Fxq 'provenfix: dry-run must be true or false' "$work/out.log" ||
+    fail "missing invalid dry-run diagnostic"
+  ! grep -q 'built-in: git ' "$work/out.log" || fail "invalid dry-run reached Git"
+  [[ ! -e $GH_LOG && ! -e $GITHUB_STEP_SUMMARY ]] || fail "invalid dry-run had side effects"
+  [[ -z $(git status --porcelain) ]] || fail "invalid dry-run wrote files"
+done
 INPUT_PATH=.. run && fail "accepted a path outside the workspace"
 mkdir "$work/outside"
 ln -s "$work/outside" "$work/checkout/docs/up"
@@ -88,10 +95,20 @@ ln -s "$work/outside" "$work/checkout/docs/up"
 git add --all && git -c user.email= commit --quiet --message link
 INPUT_PATH=docs/up run && fail "followed a symlink out of the workspace"
 
-INPUT_DRY_RUN=true run || fail "dry run failed: $(cat "$work/out.log")"
-git diff --quiet || fail "dry run wrote files"
-grep -q '^    +\[x\](#one-two)' "$GITHUB_STEP_SUMMARY" || fail "dry run summary lacks the diff"
-[ ! -e "$GH_LOG" ] || fail "dry run called gh"
+for value in true True TRUE tRuE; do
+  : >"$GITHUB_STEP_SUMMARY"
+  INPUT_DRY_RUN="$value" GIT_TRACE=1 run || fail "dry run failed for $value"
+  [[ -z $(git status --porcelain) ]] || fail "dry run wrote files"
+  grep -q '^    +\[x\](#one-two)' "$GITHUB_STEP_SUMMARY" || fail "dry run summary lacks the diff"
+  ! grep -q 'built-in: git push' "$work/out.log" || fail "dry run attempted a push"
+  [[ ! -e $GH_LOG && ! -e $GH_STATE ]] || fail "dry run called gh"
+  [[ -z $(git -C "$work/remote.git" branch --list) ]] || fail "dry run pushed a branch"
+done
+INPUT_DRY_RUN=True GITHUB_STEP_SUMMARY="$work" run && fail "ignored an unwritable preview summary"
+[[ ! -e $GH_LOG && ! -e $GH_STATE ]] || fail "failed summary called gh"
+[[ -z $(git status --porcelain) ]] || fail "failed summary wrote files"
+[[ -z $(git -C "$work/remote.git" branch --list) ]] || fail "failed summary pushed a branch"
+echo "ok - preview accepts mixed case and rejects blank or invalid inputs before any writes"
 
 # The preview fails visibly without passing repository text through the log.
 cat >"$work/bin/broken" <<'EOF'
@@ -101,7 +118,9 @@ exit 2
 EOF
 chmod +x "$work/bin/broken"
 : >"$GITHUB_STEP_SUMMARY"
-INPUT_DRY_RUN=true PROVENFIX="$work/bin/broken" run && fail "failed preview passed"
+status=0
+INPUT_DRY_RUN=true PROVENFIX="$work/bin/broken" run || status=$?
+[[ $status == 2 ]] || fail "failed preview returned $status instead of 2"
 grep -q 'exit code 2' "$work/out.log" || fail "failed preview not reported"
 grep -Fxq '    error: cannot read docs/missing.md second part' "$GITHUB_STEP_SUMMARY" ||
   fail "missing or unquoted preview diagnostic"
@@ -110,7 +129,17 @@ git diff --quiet || fail "failed preview wrote files"
 [ ! -e "$GH_LOG" ] || fail "failed preview called gh"
 [ -z "$(git -C "$work/remote.git" branch --list)" ] || fail "failed preview pushed a branch"
 
-GIT_TRACE=1 run || fail "run failed: $(cat "$work/out.log")"
+: >"$GITHUB_STEP_SUMMARY"
+status=0
+INPUT_PATH=docs/a.md INPUT_DRY_RUN=True run || status=$?
+[[ $status == 2 ]] || fail "non-directory preview returned $status instead of 2"
+grep -Fxq '    provenfix: the root must be a directory' "$GITHUB_STEP_SUMMARY" ||
+  fail "missing CLI diagnostic in the summary"
+[[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "invalid root caused writes"
+echo "ok - preview keeps exit 2 and shows the root error only in the summary"
+
+export INPUT_ALLOW=$'never-used/\nother-unused/'
+INPUT_DRY_RUN=false GIT_TRACE=1 run || fail "run failed: $(cat "$work/out.log")"
 grep -q 'built-in: git push' "$work/out.log" || fail "push attempts are missing from Git trace"
 grep -q 'pr create' "$GH_LOG" || fail "no pull request created"
 git -C "$work/remote.git" show provenfix/fixes:docs/a.md >"$work/pushed.md"
@@ -121,10 +150,12 @@ grep -q 'only anchor' "$RUNNER_TEMP/provenfix-body.md" || fail "body lacks the e
 grep -q 'test-token' "$work/out.log" "$GITHUB_STEP_SUMMARY" "$GH_LOG" && fail "token printed"
 
 reset
-run || fail "second run failed: $(cat "$work/out.log")"
+INPUT_PATH=./docs/../ INPUT_ALLOW=$' other-unused/ \nnever-used/\nnever-used/' INPUT_DRY_RUN=False run ||
+  fail "equivalent scope rejected: $(cat "$work/out.log")"
 grep -q 'already up to date' "$work/out.log" || fail "pushed an identical branch again"
 [ "$(grep -c 'pr create' "$GH_LOG")" = 1 ] || fail "opened a second pull request"
 grep -q 'pr edit 1' "$GH_LOG" || fail "did not update the pull request"
+echo "ok - false creates and False updates a single simulated PR"
 
 run && fail "ran on the managed branch"
 git checkout --quiet --detach
@@ -133,6 +164,27 @@ run && fail "ran on a detached head"
 reset
 remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
 competitor=$(git -C "$work/remote.git" rev-parse "$remote_head^")
+initial_pr=$(cat "$GH_STATE")
+scope_refused() {
+  : >"$GH_LOG"
+  GIT_TRACE=1 run && fail "accepted a different or unknown repair scope"
+  grep -q 'repair scope' "$work/out.log" || fail "missing repair scope diagnostic"
+  only_lookup || fail "changed a PR outside the requested scope"
+  [[ $(cat "$GH_STATE") == "$initial_pr" ]] || fail "changed the original PR"
+  [[ -z $(git status --porcelain) && $(git symbolic-ref --short HEAD) == main ]] ||
+    fail "changed checkout before confirming scope"
+  if grep -q 'built-in: git push' "$work/out.log"; then fail "pushed on scope mismatch"; fi
+}
+mkdir other
+INPUT_PATH=other scope_refused
+INPUT_PATH=docs scope_refused
+INPUT_ALLOW='#One_Two' scope_refused
+[[ $(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes) == "$remote_head" ]] ||
+  fail "changed the repair branch for a different scope"
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$competitor"
+scope_refused
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
+echo "ok - changed directories, changed allow lists and legacy branches cannot replace or close the PR"
 : >"$GH_LOG"
 COMPETING_HEAD="$competitor" run && fail "overwrote a concurrent run"
 grep -q 'managed branch changed' "$work/out.log" || fail "missing race diagnostic"
@@ -184,6 +236,43 @@ only_lookup || fail "attempted to change a pull request targeting a different ba
 [ "$(cat "$GH_STATE")" = "$mismatched_pr" ] || fail "closed a PR targeting a different base"
 
 printf '1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE"
+matching_pr=$(cat "$GH_STATE")
+# A clean diff is inconclusive when the scanner could not check everything.
+for kind in skipped unverified blocked; do
+  case "$kind" in
+    skipped) printf '\377\n' >docs/incomplete.md ;;
+    unverified) printf '[output](generated.html)\n' >docs/incomplete.md ;;
+    blocked) printf '[local](http://127.0.0.1/)\n' >docs/incomplete.md ;;
+  esac
+  git add docs/incomplete.md
+  git -c user.email= commit --quiet --message "incomplete scan: $kind"
+  : >"$GH_LOG"
+  : >"$GITHUB_STEP_SUMMARY"
+  GIT_TRACE=1 run && fail "treated $kind scan as proof that no repairs remain"
+  grep -Fq 'keeping the pull request open' "$work/out.log" || fail "missing $kind explanation"
+  grep -q "^    ${kind^^} " "$GITHUB_STEP_SUMMARY" || fail "missing $kind evidence"
+  only_lookup || fail "$kind scan attempted to change a PR"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "$kind scan changed the PR"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+    fail "$kind scan changed the remote branch"
+  grep -q 'built-in: git push' "$work/out.log" && fail "$kind scan attempted a push"
+  [[ -z $(git status --porcelain) ]] || fail "$kind scan changed the checkout"
+done
+git rm --quiet docs/incomplete.md
+git -c user.email= commit --quiet --message "restore complete scan"
+# Even a successful command can leave incomplete output. The last line must
+# prove that the report is complete before the Action can close the PR.
+cat >"$work/bin/incomplete-report" <<'EOF'
+#!/usr/bin/env bash
+printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+printf 'report truncated\n'
+EOF
+chmod +x "$work/bin/incomplete-report"
+: >"$GH_LOG"
+PROVENFIX="$work/bin/incomplete-report" run && fail "accepted missing final totals"
+only_lookup || fail "changed a PR with missing final totals"
+[ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
+echo "ok - incomplete scans and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
 GIT_TRACE=1 run || fail "clean run failed: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "managed pull request is still open"
@@ -195,6 +284,18 @@ grep -q 'built-in: git push' "$work/out.log" && fail "attempted a push with no f
 run || fail "repeat clean run failed: $(cat "$work/out.log")"
 only_lookup || fail "expected only a PR lookup after closing the managed pull request"
 echo "ok - no fixes closes the managed pull request once"
+
+printf '[output](generated.html)\n' >docs/incomplete.md
+git add docs/incomplete.md
+git -c user.email= commit --quiet --message "incomplete scan without an open PR"
+: >"$GH_LOG"
+: >"$GITHUB_STEP_SUMMARY"
+run || fail "failed an inconclusive no-op with no open PR"
+only_lookup || fail "incomplete no-op changed a PR"
+grep -q '^    UNVERIFIED ' "$GITHUB_STEP_SUMMARY" || fail "missing no-op diagnostic"
+git rm --quiet docs/incomplete.md
+git -c user.email= commit --quiet --message "restore clean checkout"
+echo "ok - no open PR keeps the report-only behavior for an empty diff"
 
 echo stray >stray.txt
 run && fail "ran on a dirty checkout"
