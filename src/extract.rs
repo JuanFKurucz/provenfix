@@ -39,22 +39,27 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
     }
 }
 
-/// Extracts links from MDX: like [`markdown`], without `{/* comments */}`.
+/// Extracts links from MDX: like [`markdown`], without comments in braces.
 pub fn mdx(source: &str) -> Vec<Link> {
-    let mut links = markdown(&mask_mdx_comments(source));
+    let scan = Scan::new(source, true);
+    let mut links = links(&scan.text, true);
     for link in &mut links {
         // A comment inside the destination is not part of the URL.
-        link.editable &= source[link.range.clone()] == link.url;
+        link.editable &= source[link.range.clone()] == link.url && !scan.in_doubt(link.range.start);
     }
     links
 }
 
 /// Extracts links from Markdown, ignoring code blocks and code spans.
 pub fn markdown(source: &str) -> Vec<Link> {
+    links(source, false)
+}
+
+fn links(source: &str, mdx: bool) -> Vec<Link> {
     let (bom, body) = strip_bom(source);
     let parser = Parser::new_ext(body, markdown_options());
     let mut links = Vec::new();
-    let mut raw = RawText::new(body);
+    let mut raw = RawText::new(body, mdx);
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
@@ -74,7 +79,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
     for (event, range) in parser.into_offset_iter() {
         let previous_end = std::mem::replace(&mut last_end, range.end);
         if matches!(event, Event::Text(_)) {
-            if quiet == 0 && raw.open.is_none() {
+            if quiet == 0 && range.start >= raw.until {
                 match &mut text {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
@@ -104,7 +109,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
             ) => {
                 quiet += 1;
                 // Reference uses are checked once, at their definition.
-                let real = raw.open.is_none();
+                let real = range.start >= raw.until;
                 if real && link_type == LinkType::Autolink {
                     links.push(destination(
                         body,
@@ -146,7 +151,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
     if let Some(done) = text {
         bare_urls(body, done, &mut links);
     }
-    if let Some(from) = raw.unclosed {
+    if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
         }
@@ -154,11 +159,54 @@ pub fn markdown(source: &str) -> Vec<Link> {
     finish(links, bom)
 }
 
-/// Blanks the `{/* comments */}` of an MDX document, except in code. Length,
-/// line breaks and the braces stay, so positions are those of the original.
-///
-/// The filler is `.`: it starts no Markdown construct and heading slugs drop it.
-pub(crate) fn mask_mdx_comments(source: &str) -> String {
+/// What a pass over the text outside code finds before Markdown is parsed.
+pub(crate) struct Scan {
+    /// The document with its MDX comments blanked and its components not named
+    /// like HTML elements that Markdown treats specially. Length, line breaks and
+    /// braces stay, so positions are those of the original.
+    ///
+    /// The filler is `.`: it starts no Markdown construct and slugs drop it.
+    pub(crate) text: String,
+    /// Where the value of everything that looks like an `id` or `name`
+    /// attribute starts. The HTML scanner may be unable to read some of them.
+    pub(crate) ids: Vec<usize>,
+    /// Text between `/*` and `*/` that may be a comment in an expression.
+    doubt: Vec<Range<usize>>,
+}
+
+impl Scan {
+    pub(crate) fn new(source: &str, mdx: bool) -> Self {
+        let mut ids = Vec::new();
+        let mut doubt = Vec::new();
+        let text = scan(source, mdx, &mut ids, &mut doubt);
+        Self { text, ids, doubt }
+    }
+
+    pub(crate) fn in_doubt(&self, at: usize) -> bool {
+        let next = self.doubt.partition_point(|range| range.end <= at);
+        self.doubt.get(next).is_some_and(|range| range.start <= at)
+    }
+}
+
+/// Where the value starts if an `id` or `name` attribute starts at `at`.
+fn id_value(bytes: &[u8], at: usize) -> Option<usize> {
+    let before = at.checked_sub(1).map_or(b' ', |i| bytes[i]);
+    if !before.is_ascii_whitespace() && !matches!(before, b'"' | b'\'' | b'}' | b'/') {
+        return None;
+    }
+    let length = ["id", "name"].iter().find_map(|name| {
+        let word = bytes.get(at..at + name.len())?;
+        word.eq_ignore_ascii_case(name.as_bytes())
+            .then_some(name.len())
+    })?;
+    let rest = bytes[at + length..].trim_ascii_start();
+    let value = rest.strip_prefix(b"=")?.trim_ascii_start();
+    let quote = matches!(value.first(), Some(b'"' | b'\''));
+    (!matches!(value.first(), Some(b'=' | b'>')))
+        .then(|| bytes.len() - value.len() + usize::from(quote))
+}
+
+fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usize>>) -> String {
     let bytes = source.as_bytes();
     let mut out = bytes.to_vec();
     // Starts of the backtick runs of each length, to pair code spans.
@@ -178,6 +226,11 @@ pub(crate) fn mask_mdx_comments(source: &str) -> String {
     let mut paragraph_end = 0;
     // Bytes of container markers and indentation before the line's text.
     let mut prefix = 0;
+    // Open braces, outside comments.
+    let mut depth = 0usize;
+    // The last `*/`, and the end of the last range in doubt.
+    let last_close = source.rfind("*/").unwrap_or(0);
+    let mut doubtful = 0;
     let first = strip_bom(source).0;
     i = first;
     while i < bytes.len() {
@@ -228,22 +281,29 @@ pub(crate) fn mask_mdx_comments(source: &str) -> String {
                     i = close + run;
                 }
             }
-            b'{' => {
+            b'{' if mdx => {
                 i += 1;
+                depth += 1;
                 loop {
                     let start = i + bytes[i..].len() - bytes[i..].trim_ascii_start().len();
-                    if !bytes[start..].starts_with(b"/*") {
+                    if bytes[start..].starts_with(b"//") {
+                        i = source[start..]
+                            .find('\n')
+                            .map_or(bytes.len(), |n| start + n);
+                    } else if start < last_close && bytes[start..].starts_with(b"/*") {
+                        let Some(length) = source[start + 2..].find("*/") else {
+                            break;
+                        };
+                        i = start + 2 + length + 2;
+                    } else {
                         break;
                     }
-                    let Some(length) = source[start + 2..].find("*/") else {
-                        // No later comment can be closed either.
-                        return String::from_utf8(out).expect("whole characters were replaced");
-                    };
-                    i = start + 2 + length + 2;
-                    let comment = &source[start + 2..i - 2];
-                    if comment.trim().starts_with('#')
-                        && !comment.trim().contains(char::is_whitespace)
-                    {
+                    let comment = source[start + 2..i].trim_end_matches("*/").trim();
+                    let id = comment.strip_prefix('#').is_some_and(|id| {
+                        id.chars()
+                            .all(|c| c.is_alphanumeric() || "-_.:".contains(c))
+                    });
+                    if id && bytes[start + 1] == b'*' {
                         // Docusaurus writes heading ids as `{/* #id */}`.
                         out[start..start + 2].fill(b' ');
                         out[i - 2..i].fill(b' ');
@@ -263,6 +323,33 @@ pub(crate) fn mask_mdx_comments(source: &str) -> String {
                         }
                     }
                 }
+            }
+            b'<' if mdx => {
+                i += 1 + usize::from(bytes.get(i + 1) == Some(&b'/'));
+                // In MDX a capital makes the name a component.
+                if bytes.get(i).is_some_and(u8::is_ascii_uppercase)
+                    && tag_name(
+                        &bytes[i..],
+                        &["script", "style", "textarea", "title", "pre"],
+                    )
+                    .is_some()
+                {
+                    out[i] = b'X';
+                }
+            }
+            b'}' => {
+                i += 1;
+                depth = depth.saturating_sub(1);
+            }
+            b'/' if depth > 0 && i >= doubtful && i < last_close && bytes[i + 1] == b'*' => {
+                let close = source[i + 2..].find("*/").map_or(i, |n| i + 2 + n);
+                doubt.push(i..close);
+                doubtful = close;
+                i += 1;
+            }
+            b'i' | b'I' | b'n' | b'N' => {
+                ids.extend(id_value(bytes, i));
+                i += 1;
             }
             _ => i += 1,
         }
@@ -409,51 +496,136 @@ fn destination_span(s: &str) -> Option<Range<usize>> {
 /// Elements whose content HTML reads as text, whatever it looks like.
 const RAW_TEXT: [&str; 4] = ["script", "style", "textarea", "title"];
 
-/// Follows raw text elements through the HTML fragments of one document, whose
-/// tags may be in different fragments.
+/// A tag of a raw text element that the Markdown parser accepted as HTML.
+struct RawTag {
+    at: usize,
+    name: usize,
+    closing: bool,
+    /// Start of the paragraph or HTML block that contains it.
+    block: usize,
+    /// Blank lines before it.
+    blanks: usize,
+    /// Nothing but indentation or `>` comes before it on its line.
+    first: bool,
+    /// An odd number of backticks comes before it on its line.
+    quoted: bool,
+}
+
+/// Finds where raw text elements end. Prose often names these tags, so an
+/// element counts only when its end is certain. Otherwise nothing is skipped
+/// and the links that follow are not editable.
 pub(crate) struct RawText {
-    /// The element whose content is being passed over.
-    pub(crate) open: Option<&'static str>,
-    /// First raw text element with no reliable end. Renderers disagree on what
-    /// follows it: text for a browser, ordinary content if the tag is escaped.
-    unclosed: Option<usize>,
-    /// The last closing tag of each element.
-    last_close: [Option<usize>; 4],
+    /// End of the content being passed over.
+    pub(crate) until: usize,
+    /// First element whose end is in doubt.
+    doubt: Option<usize>,
+    mdx: bool,
+    tags: Vec<RawTag>,
 }
 
 impl RawText {
-    pub(crate) fn new(body: &str) -> Self {
-        let bytes = body.as_bytes();
+    pub(crate) fn new(body: &str, mdx: bool) -> Self {
+        let mut tags = Vec::new();
+        let (mut first, mut quoted, mut blanks) = (true, false, 0);
+        for (at, byte) in body.bytes().enumerate() {
+            match byte {
+                b'\r' if body[at + 1..].starts_with('\n') => {}
+                b'\n' | b'\r' => {
+                    blanks += usize::from(first);
+                    (first, quoted) = (true, false);
+                }
+                b' ' | b'\t' | b'>' => {}
+                b'<' => {
+                    let rest = &body.as_bytes()[at + 1..];
+                    let closing = rest.starts_with(b"/");
+                    if let Some(name) = tag_name(&rest[usize::from(closing)..], &RAW_TEXT) {
+                        tags.push(RawTag {
+                            at,
+                            name,
+                            closing,
+                            block: 0,
+                            blanks,
+                            first,
+                            quoted,
+                        });
+                    }
+                    first = false;
+                }
+                _ => {
+                    first = false;
+                    quoted ^= byte == b'`';
+                }
+            }
+        }
+        let mut accepted = Vec::new();
+        if !tags.is_empty() {
+            let mut tags = tags.into_iter().peekable();
+            let mut block = 0;
+            for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
+                match event {
+                    Event::Start(Tag::HtmlBlock) => block = range.start,
+                    Event::InlineHtml(_) => {}
+                    Event::Start(
+                        Tag::Paragraph | Tag::Heading { .. } | Tag::Item | Tag::TableCell,
+                    ) => {
+                        block = range.start;
+                        continue;
+                    }
+                    _ => continue,
+                }
+                while let Some(mut tag) = tags.next_if(|tag| tag.at < range.end) {
+                    if tag.at >= range.start {
+                        tag.block = block;
+                        accepted.push(tag);
+                    }
+                }
+            }
+        }
         Self {
-            open: None,
-            unclosed: None,
-            last_close: RAW_TEXT
-                .map(|name| (0..bytes.len()).rfind(|&at| closes(&bytes[at..], name))),
+            until: 0,
+            doubt: None,
+            mdx,
+            tags: accepted,
         }
     }
 
-    /// Notes an opening tag that ends at `end`.
-    fn enter(&mut self, tag: &[u8], end: usize, self_closing: bool) {
-        for (name, last) in RAW_TEXT.into_iter().zip(self.last_close) {
-            if !tag.eq_ignore_ascii_case(name.as_bytes()) {
-                continue;
+    /// Notes the opening tag at `at..end`.
+    fn enter(&mut self, at: usize, end: usize, self_closing: bool) {
+        let Ok(index) = self.tags.binary_search_by_key(&at, |tag| tag.at) else {
+            return;
+        };
+        // `/>` closes the element in JSX but not in HTML.
+        if self_closing && self.mdx {
+            return;
+        }
+        let open = &self.tags[index];
+        let next = self.tags[index + 1..].iter().find(|t| t.name == open.name);
+        match next {
+            Some(close)
+                if close.closing
+                    && !self_closing
+                    && !open.quoted
+                    && !close.quoted
+                    && (close.block <= at
+                        || close.blanks == open.blanks
+                        || (open.first && close.first)) =>
+            {
+                self.until = close.at;
             }
-            // `/>` closes the element in JSX but not in HTML.
-            if !self_closing && last.is_some_and(|at| at > end) {
-                self.open = Some(name);
-            } else {
-                self.unclosed.get_or_insert(end);
+            _ => {
+                self.doubt.get_or_insert(end);
             }
         }
     }
 }
 
-/// Whether `bytes` start with the closing tag of `name`.
-fn closes(bytes: &[u8], name: &str) -> bool {
-    bytes.strip_prefix(b"</").is_some_and(|rest| {
-        rest.get(..name.len())
+/// Which of `names` is the tag name at the start of `bytes`.
+fn tag_name(bytes: &[u8], names: &[&str]) -> Option<usize> {
+    names.iter().position(|name| {
+        bytes
+            .get(..name.len())
             .is_some_and(|tag| tag.eq_ignore_ascii_case(name.as_bytes()))
-            && rest.get(name.len()).is_some_and(|&b| tag_separator(b))
+            && bytes.get(name.len()).is_some_and(|&b| tag_separator(b))
     })
 }
 
@@ -462,6 +634,8 @@ fn closes(bytes: &[u8], name: &str) -> bool {
 fn decode_references(value: &str) -> (String, bool) {
     let mut out = String::with_capacity(value.len());
     let mut ambiguous = false;
+    // Names seen so far and what they decode to.
+    let mut names: HashMap<&str, String> = HashMap::new();
     let mut rest = value;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
@@ -489,17 +663,21 @@ fn decode_references(value: &str) -> (String, bool) {
             }
         } else {
             let end = 1 + alphanumeric(&rest[1..]);
-            // The Markdown parser knows the names.
-            let name = format!("{};", &rest[..end]);
-            let known: String = Parser::new(&name)
-                .filter_map(|event| match event {
-                    Event::Text(text) => Some(text.into_string()),
-                    _ => None,
+            let name = &rest[..end];
+            // The Markdown parser knows the names. None is longer than this.
+            let known = (2..40).contains(&end).then(|| {
+                names.entry(name).or_insert_with(|| {
+                    Parser::new(&format!("{name};"))
+                        .filter_map(|event| match event {
+                            Event::Text(text) => Some(text.into_string()),
+                            _ => None,
+                        })
+                        .collect::<String>()
                 })
-                .collect();
-            if end > 1 && known != name {
+            });
+            if let Some(known) = known.filter(|known| !known.starts_with(name)) {
                 if rest[end..].starts_with(';') {
-                    out.push_str(&known);
+                    out.push_str(known);
                     rest = &rest[end + 1..];
                     continue;
                 }
@@ -544,13 +722,10 @@ pub(crate) fn html_attributes(
     }
     let mut i = 0;
     while i < bytes.len() {
-        if let Some(raw) = &mut raw
-            && let Some(name) = raw.open
+        if let Some(raw) = &raw
+            && range.start + i < raw.until
         {
-            if closes(&bytes[i..], name) {
-                raw.open = None;
-            }
-            i += 1;
+            i = raw.until - range.start;
             continue;
         }
         if bytes[i..].starts_with(b"<!--") {
@@ -564,12 +739,11 @@ pub(crate) fn html_attributes(
             i += 1;
             continue;
         }
-        let tag = i + 1;
+        let tag = i;
         i += 2;
         while i < bytes.len() && !tag_separator(bytes[i]) {
             i += 1;
         }
-        let tag = tag..i;
 
         while i < bytes.len() && bytes[i] != b'>' {
             if bytes[i].is_ascii_whitespace() || bytes[i] == b'/' {
@@ -631,7 +805,7 @@ pub(crate) fn html_attributes(
         if let Some(raw) = &mut raw
             && i < bytes.len()
         {
-            raw.enter(&bytes[tag], range.start + i, bytes[i - 1] == b'/');
+            raw.enter(range.start + tag, range.start + i, bytes[i - 1] == b'/');
         }
     }
     ambiguous

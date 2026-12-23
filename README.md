@@ -86,7 +86,7 @@ After applying fixes, run `check` again to see what still needs attention.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no proof of a replacement. |
+| `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
 | `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
@@ -106,16 +106,16 @@ FIX guide.md:2
 BROKEN guide.md:3
   #ReSign
   no anchor #ReSign in guide.md
+BROKEN guide.md:6
+  #Install_Steps
+  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but cannot be edited safely; edit by hand
 UNVERIFIED guide.md:4
   api.html
   not in the tree; it may be generated when the site is built
 BLOCKED guide.md:5
   https://192.0.2.1/
   address is not public
-NOTE guide.md:6
-  #Install_Steps
-  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but cannot be edited safely; edit by hand
-1 files, 5 links, 1 distinct external URLs: 1 fixable, 1 broken, 1 unverified, 1 blocked, 1 notes, 0 files skipped
+1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified, 1 blocked, 0 notes, 0 files skipped
 ```
 
 #### Preview patch
@@ -350,14 +350,18 @@ redirect. **Read the pull request before merging it.**
   HTML `id`/`name`; other generators may differ, and anchors produced by
   includes or components are invisible.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
-  with character references decoded. No anchor repair is proposed for a page
-  with an `id` or `name` that cannot be read for certain, such as a JSX
-  expression.
+  with character references decoded. JSX is not parsed: when anything outside
+  code looks like an `id` or `name` attribute and cannot be read, such as
+  `id={anchor}`, no anchor repair is proposed for that page. Ids set in other
+  ways, such as `{...props}` or inside a component, are not seen.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
-  for links. After one of these with no closing tag, or closed with `/>`, links
-  are reported and never rewritten.
-- In MDX, `{/* comments */}` are ignored, except a heading id written as
-  `{/* #id */}`. An unclosed comment is read as text.
+  for links when the end of the element is certain. When it is not, for example
+  when prose only names the tag, the links that follow are reported and never
+  rewritten. In MDX only the lower-case names are these elements.
+- In MDX, comments that start an expression, `{/* ... */}` and `{// ...}`, are
+  ignored, except a heading id written as `{/* #id */}`. Links between other
+  `/*` and `*/` pairs are reported and never rewritten. An unclosed comment is
+  read as text.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with

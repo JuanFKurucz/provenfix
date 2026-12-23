@@ -3,6 +3,7 @@
 
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
+use std::process::Command;
 use tempfile::TempDir;
 
 const HEADING: &str = "# Getting Started\n\n";
@@ -96,7 +97,7 @@ async fn unquoted_links_are_checked_but_never_edited() {
         let source = format!("{HEADING}{tag}\n");
         let (found, diff) = outcome("a.md", &source).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("NOTE"), "{found:?}");
+        assert!(found[0].starts_with("BROKEN"), "{found:?}");
         assert_eq!(diff, "");
     }
     // The slash belongs to the value.
@@ -143,7 +144,7 @@ async fn character_references_are_decoded_to_compare() {
 
     // A link written with a reference is understood, and its bytes are kept.
     let source = format!("{HEADING}<a href=\"#Getting&#95;Started\">x</a>\n");
-    assert_unedited("a.md", &source, &["NOTE 3 #Getting_Started"]).await;
+    assert_unedited("a.md", &source, &["BROKEN 3 #Getting_Started"]).await;
     let source = format!("{HEADING}<a href=\"#getting&#45;started\">x</a>\n");
     assert_unedited("a.md", &source, &[]).await;
 }
@@ -197,7 +198,7 @@ async fn raw_text_without_a_certain_end_gives_no_edit() {
         ("a <script src=\"#\"/>", "\nb </script>\n"),
     ] {
         let source = format!("{HEADING}{tag}\n\n{LINK}{tail}");
-        assert_unedited("a.md", &source, &["NOTE 5 #Getting_Started"]).await;
+        assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
         // What comes before it is certain.
         let (found, _) = outcome("a.md", &format!("{HEADING}{LINK}\n{tag}\n{tail}")).await;
         assert_eq!(found, ["FIX 3 #Getting_Started"]);
@@ -293,5 +294,155 @@ async fn headings_keep_their_anchor_beside_an_mdx_comment() {
         ("# One Two {/* #One_Two */}", "One_Two"),
     ] {
         assert_unedited("a.mdx", &format!("{heading}\n\n[x](#{anchor})\n"), &[]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_raw_text_tag_in_prose_or_code_hides_no_link() {
+    for name in ["script", "style", "textarea", "title"] {
+        for (before, after) in [
+            (
+                format!("<Tip>\nUse the `<{name}>` tag.\n</Tip>"),
+                format!("```html\n<{name}></{name}>\n```"),
+            ),
+            (
+                format!("<details>\nUse the <{name}> tag.\n</details>"),
+                format!("Close it with `</{name}>`."),
+            ),
+            (format!("Add a <{name}> tag."), format!("`</{name}>`")),
+            (
+                format!("Add a <{name}> tag."),
+                format!("<!-- </{name}> -->"),
+            ),
+            (format!("Add a <{name}> tag."), format!("Then </{name}>.")),
+            (
+                format!("Add a <{name}> tag."),
+                format!("<{name}>\nx\n</{name}>"),
+            ),
+        ] {
+            for file in ["a.md", "a.mdx"] {
+                let source = format!("{before}\n\n[gone](gone.md)\n\n{after}\n");
+                let expected = format!("BROKEN {} gone.md", before.lines().count() + 2);
+                assert_unedited(file, &source, &[&expected]).await;
+                // The end is in doubt, so a repair is only reported.
+                let source = format!("{HEADING}{before}\n\n{LINK}\n{after}\n");
+                let expected = format!("BROKEN {} #Getting_Started", before.lines().count() + 4);
+                assert_unedited(file, &source, &[&expected]).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn capitalised_mdx_tags_are_components() {
+    for name in ["Title", "Style", "Script", "TextArea"] {
+        let anchor = "<a href=\"gone.md\">gone</a>";
+        let source = format!("<{name}>\n\n{anchor}\n\n</{name}>\n");
+        assert_unedited("a.mdx", &source, &["BROKEN 3 gone.md"]).await;
+        for source in [
+            format!("{HEADING}<{name}>\n\n{LINK}\n</{name}>\n"),
+            format!("{HEADING}<{name} />\n\n{LINK}"),
+        ] {
+            let (found, _) = outcome("a.mdx", &source).await;
+            assert_eq!(found, ["FIX 5 #Getting_Started"], "{source}");
+        }
+        // Lower-case names are the HTML elements, and `/>` closes them in JSX.
+        let html = name.to_lowercase();
+        let source = format!("<{html}>\n\n[gone](gone.md)\n\n</{html}>\n");
+        assert_unedited("a.mdx", &source, &[]).await;
+        let source = format!("{HEADING}a <{html} class=\"c\" />\n\n{LINK}");
+        let (found, _) = outcome("a.mdx", &source).await;
+        assert_eq!(found, ["FIX 5 #Getting_Started"], "{source}");
+    }
+}
+
+#[tokio::test]
+async fn markdown_links_in_a_title_component_are_reported() {
+    let source = "<Title>\n\n[gone](gone.md)\n\n</Title>\n";
+    assert_unedited("a.mdx", source, &["BROKEN 3 gone.md"]).await;
+}
+
+#[tokio::test]
+async fn ids_the_html_scanner_cannot_read_give_no_edit() {
+    for tag in [
+        "<a id={\"Getting_Started\"}></a>",
+        "<a id={'Getting_Started'}></a>",
+        "<Anchor id={'Getting_Started'} />",
+        "<div onClick={() => go()} id=\"Getting_Started\"></div>",
+        "<a style={{color: \"red\"}} id=\"Getting_Started\"></a>",
+        "<a style={{color: \"red\"}}\n   name = 'Getting_Started'></a>",
+        "- item\n\n      <a id={\"Getting_Started\"}></a>",
+    ] {
+        let source = format!("{tag}\n\n{HEADING}{LINK}");
+        let expected = format!("BROKEN {} #Getting_Started", source.lines().count());
+        assert_unedited("a.mdx", &source, &[&expected]).await;
+        // Some generators read `.md` files as MDX.
+        assert_unedited("a.md", &source, &[&expected]).await;
+    }
+    // Code, other attributes and queries are no obstacle.
+    for text in [
+        "`<a id={x}>`",
+        "```jsx\n<a id={x} style={{}}>\n```",
+        "<Foo data-id={x} grid={y} />",
+        "[q](?id=1&name=2)",
+    ] {
+        let source = format!("{text}\n\n{HEADING}{LINK}");
+        let (found, _) = outcome("a.mdx", &source).await;
+        assert_eq!(found.len(), 1, "{source}");
+        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_tag_closed_on_the_next_line_gives_no_edit() {
+    for id in ["\"Getting_Started\"", "Getting_Started"] {
+        let source = format!("<a id={id}\n></a>\n\n{HEADING}{LINK}");
+        let (_, diff) = outcome("a.md", &source).await;
+        assert_eq!(diff, "", "{source}");
+    }
+}
+
+#[tokio::test]
+async fn other_mdx_comment_forms_are_not_edited() {
+    for comment in [
+        "{// [go](#Getting_Started)\n}",
+        "{/* #[go](#Getting_Started) */}",
+        "{/* a */ /* [go](#Getting_Started) */}",
+    ] {
+        assert_unedited("a.mdx", &format!("{HEADING}{comment}\n"), &[]).await;
+    }
+    // A comment after other code is not recognised for certain.
+    let source = format!("{HEADING}{{x /* [go](#Getting_Started) */}}\n");
+    assert_unedited("a.mdx", &source, &["BROKEN 3 #Getting_Started"]).await;
+    let source = format!("{HEADING}{{x /* a */}}\n\n{LINK}");
+    let (found, _) = outcome("a.mdx", &source).await;
+    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    let source = format!("{{x /*\n{HEADING}*/}}\n\n{LINK}");
+    assert_unedited("a.mdx", &source, &["BROKEN 6 #Getting_Started"]).await;
+}
+
+/// The link is broken for readers, so `check` must fail even without a repair.
+#[test]
+fn a_proven_repair_left_to_the_author_fails_the_check() {
+    for link in ["[x](#One\\_Two)", "<a href=#One_Two>x</a>"] {
+        let source = format!("# One Two\n\n{link}\n");
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("a.md");
+        fs::write(&file, &source).unwrap();
+        let go = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_provenfix"))
+                .args(args)
+                .arg(dir.path())
+                .output()
+                .unwrap()
+        };
+        let check = go(&["check"]);
+        assert_eq!(check.status.code(), Some(1), "{link}");
+        let text = String::from_utf8(check.stdout).unwrap();
+        assert!(text.contains("BROKEN a.md:3"), "{text}");
+        assert!(text.contains("should be #one-two"), "{text}");
+        assert!(go(&["fix", "--dry-run"]).stdout.is_empty());
+        assert_eq!(go(&["fix"]).status.code(), Some(0));
+        assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
 }

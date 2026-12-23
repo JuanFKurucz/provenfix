@@ -292,9 +292,16 @@ fn finish(mut report: Report) -> Report {
 
 fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
     let verdict = match verdict {
-        Verdict::Fix { new, evidence } if !link.editable => Verdict::Notice(format!(
-            "should be {new} ({evidence}), but cannot be edited safely; edit by hand"
-        )),
+        Verdict::Fix { new, evidence } if !link.editable => {
+            let why =
+                format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
+            // An old web address still redirects; a missing anchor is broken.
+            if is_web(&link.url) {
+                Verdict::Notice(why)
+            } else {
+                Verdict::Broken(why)
+            }
+        }
         other => other,
     };
     report.findings.push(Finding {

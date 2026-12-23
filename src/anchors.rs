@@ -1,6 +1,6 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
-use crate::extract::{RawText, html_attributes, markdown_options, mask_mdx_comments, strip_bom};
+use crate::extract::{RawText, Scan, html_attributes, markdown_options, strip_bom};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -11,32 +11,38 @@ pub struct Anchors {
     canonical: BTreeSet<String>,
     /// Spellings other renderers generate; accepted, never proposed.
     variants: HashSet<String>,
-    /// An HTML `id` or `name` could not be read, so any link may be valid.
+    /// An `id` or `name` could not be read, so any link may be valid.
     unreadable: bool,
 }
 
 impl Anchors {
-    /// Collects the anchors of an MDX document, ignoring `{/* comments */}`.
+    /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
-        Self::of(&mask_mdx_comments(source))
+        Self::collect(&Scan::new(source, true), true)
     }
 
     /// Collects heading slugs, explicit heading ids and HTML `id`/`name` values.
     pub fn of(source: &str) -> Self {
-        let (_, body) = strip_bom(source);
+        Self::collect(&Scan::new(source, false), false)
+    }
+
+    fn collect(scan: &Scan, mdx: bool) -> Self {
+        let (bom, body) = strip_bom(&scan.text);
+        // Where the values that were read start.
+        let mut read = HashSet::new();
         let mut anchors = Self::default();
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut heading: Option<String> = None;
         let mut image = 0usize;
         let mut quotes = 0usize;
-        let mut raw = RawText::new(body);
-        // The current heading is inside a raw text element.
+        let mut raw = RawText::new(body, mdx);
+        // The current heading is in a raw text element or a possible comment.
         let mut hidden = false;
         for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
                     heading = Some(String::new());
-                    hidden = raw.open.is_some();
+                    hidden = range.start < raw.until || scan.in_doubt(range.start + bom);
                     if let Some(id) = id {
                         anchors.add(id.into_string(), hidden);
                     }
@@ -58,6 +64,7 @@ impl Anchors {
                     let mut found = Vec::new();
                     // GitHub escapes raw text tags, which makes their content real.
                     html_attributes(body, range.clone(), quotes, names, None, &mut found);
+                    read.extend(found.iter().map(|l| l.range.start + bom));
                     anchors.variants.extend(found.drain(..).map(|l| l.url));
                     anchors.unreadable |=
                         html_attributes(body, range, quotes, names, Some(&mut raw), &mut found);
@@ -68,6 +75,8 @@ impl Anchors {
                 _ => {}
             }
         }
+        // JSX attributes, or a tag that the Markdown parser takes for text.
+        anchors.unreadable |= scan.ids.iter().any(|at| !read.contains(at));
         anchors
     }
 
@@ -110,7 +119,7 @@ impl Anchors {
 
     /// The only anchor spelling the same letters and digits as `fragment`,
     /// ignoring case and punctuation. `None` when there are zero or several, or
-    /// when the document has an HTML `id` or `name` that could not be read.
+    /// when the document has an `id` or `name` that could not be read.
     pub fn candidate(&self, fragment: &str) -> Option<&str> {
         if self.unreadable {
             return None;
