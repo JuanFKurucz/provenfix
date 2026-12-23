@@ -67,6 +67,7 @@ fail() {
   exit 1
 }
 run() {
+  : >"$work/trace.log"
   bash "$here/open-pr.sh" >"$work/out.log" 2>&1
 }
 reset() {
@@ -81,10 +82,10 @@ only_lookup() {
 GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
 for value in typo '' ' false' 'false ' 0 1; do
-  INPUT_DRY_RUN="$value" GIT_TRACE=1 run && fail "accepted an invalid dry-run setting"
+  INPUT_DRY_RUN="$value" GIT_TRACE="$work/trace.log" run && fail "accepted an invalid dry-run setting"
   grep -Fxq 'provenfix: dry-run must be true or false' "$work/out.log" ||
     fail "missing invalid dry-run diagnostic"
-  ! grep -q 'built-in: git ' "$work/out.log" || fail "invalid dry-run reached Git"
+  ! grep -q 'built-in: git ' "$work/trace.log" || fail "invalid dry-run reached Git"
   [[ ! -e $GH_LOG && ! -e $GITHUB_STEP_SUMMARY ]] || fail "invalid dry-run had side effects"
   [[ -z $(git status --porcelain) ]] || fail "invalid dry-run wrote files"
 done
@@ -97,10 +98,10 @@ INPUT_PATH=docs/up run && fail "followed a symlink out of the workspace"
 
 for value in true True TRUE tRuE; do
   : >"$GITHUB_STEP_SUMMARY"
-  INPUT_DRY_RUN="$value" GIT_TRACE=1 run || fail "dry run failed for $value"
+  INPUT_DRY_RUN="$value" GIT_TRACE="$work/trace.log" run || fail "dry run failed for $value"
   [[ -z $(git status --porcelain) ]] || fail "dry run wrote files"
   grep -q '^    +\[x\](#one-two)' "$GITHUB_STEP_SUMMARY" || fail "dry run summary lacks the diff"
-  ! grep -q 'built-in: git push' "$work/out.log" || fail "dry run attempted a push"
+  ! grep -q 'built-in: git push' "$work/trace.log" || fail "dry run attempted a push"
   [[ ! -e $GH_LOG && ! -e $GH_STATE ]] || fail "dry run called gh"
   [[ -z $(git -C "$work/remote.git" branch --list) ]] || fail "dry run pushed a branch"
 done
@@ -139,8 +140,8 @@ grep -Fxq '    provenfix: the root must be a directory' "$GITHUB_STEP_SUMMARY" |
 echo "ok - preview keeps exit 2 and shows the root error only in the summary"
 
 export INPUT_ALLOW=$'never-used/\nother-unused/'
-INPUT_DRY_RUN=false GIT_TRACE=1 run || fail "run failed: $(cat "$work/out.log")"
-grep -q 'built-in: git push' "$work/out.log" || fail "push attempts are missing from Git trace"
+INPUT_DRY_RUN=false GIT_TRACE="$work/trace.log" run || fail "run failed: $(cat "$work/out.log")"
+grep -q 'built-in: git push' "$work/trace.log" || fail "push attempts are missing from Git trace"
 grep -q 'pr create' "$GH_LOG" || fail "no pull request created"
 git -C "$work/remote.git" show provenfix/fixes:docs/a.md >"$work/pushed.md"
 printf '# One Two\r\n\r\n[x](#one-two) @someone\r\n' >"$work/expected.md"
@@ -167,13 +168,13 @@ competitor=$(git -C "$work/remote.git" rev-parse "$remote_head^")
 initial_pr=$(cat "$GH_STATE")
 scope_refused() {
   : >"$GH_LOG"
-  GIT_TRACE=1 run && fail "accepted a different or unknown repair scope"
+  GIT_TRACE="$work/trace.log" run && fail "accepted a different or unknown repair scope"
   grep -q 'repair scope' "$work/out.log" || fail "missing repair scope diagnostic"
   only_lookup || fail "changed a PR outside the requested scope"
   [[ $(cat "$GH_STATE") == "$initial_pr" ]] || fail "changed the original PR"
   [[ -z $(git status --porcelain) && $(git symbolic-ref --short HEAD) == main ]] ||
     fail "changed checkout before confirming scope"
-  if grep -q 'built-in: git push' "$work/out.log"; then fail "pushed on scope mismatch"; fi
+  if grep -q 'built-in: git push' "$work/trace.log"; then fail "pushed on scope mismatch"; fi
 }
 mkdir other
 INPUT_PATH=other scope_refused
@@ -197,7 +198,7 @@ echo "ok - overlapping runs preserve the competing head"
 
 git checkout --quiet -b release
 : >"$GH_LOG"
-GIT_TRACE=1 run && fail "a release run changed the PR for main"
+GIT_TRACE="$work/trace.log" run && fail "a release run changed the PR for main"
 grep -q "targets 'main', but this run targets 'release'" "$work/out.log" ||
   fail "missing main-to-release diagnostic"
 only_lookup || fail "changed the main PR from release"
@@ -214,10 +215,10 @@ git add docs/a.md
 git -c user.email= commit --quiet --message "change document"
 base_head=$(git rev-parse HEAD)
 : >"$GH_LOG"
-GIT_TRACE=1 run && fail "accepted a managed PR targeting a different base"
+GIT_TRACE="$work/trace.log" run && fail "accepted a managed PR targeting a different base"
 grep -q "targets 'release', but this run targets 'main'" "$work/out.log" ||
   fail "base mismatch diagnostic lacks the two bases"
-grep -q 'built-in: git push' "$work/out.log" && fail "attempted a push on base mismatch"
+grep -q 'built-in: git push' "$work/trace.log" && fail "attempted a push on base mismatch"
 only_lookup || fail "expected only a PR lookup on base mismatch"
 [ "$(cat "$GH_STATE")" = "$mismatched_pr" ] || fail "changed the mismatched pull request"
 [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
@@ -248,14 +249,14 @@ for kind in skipped unverified blocked; do
   git -c user.email= commit --quiet --message "incomplete scan: $kind"
   : >"$GH_LOG"
   : >"$GITHUB_STEP_SUMMARY"
-  GIT_TRACE=1 run && fail "treated $kind scan as proof that no repairs remain"
+  GIT_TRACE="$work/trace.log" run && fail "treated $kind scan as proof that no repairs remain"
   grep -Fq 'keeping the pull request open' "$work/out.log" || fail "missing $kind explanation"
   grep -q "^    ${kind^^} " "$GITHUB_STEP_SUMMARY" || fail "missing $kind evidence"
   only_lookup || fail "$kind scan attempted to change a PR"
   [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "$kind scan changed the PR"
   [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
     fail "$kind scan changed the remote branch"
-  grep -q 'built-in: git push' "$work/out.log" && fail "$kind scan attempted a push"
+  grep -q 'built-in: git push' "$work/trace.log" && fail "$kind scan attempted a push"
   [[ -z $(git status --porcelain) ]] || fail "$kind scan changed the checkout"
 done
 git rm --quiet docs/incomplete.md
@@ -274,11 +275,11 @@ only_lookup || fail "changed a PR with missing final totals"
 [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
 echo "ok - incomplete scans and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
-GIT_TRACE=1 run || fail "clean run failed: $(cat "$work/out.log")"
+GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "managed pull request is still open"
 [ "$(sed '/^api --method GET /d' "$GH_LOG")" = 'pr close 1 --repo o/r' ] ||
   fail "expected only the managed PR to close"
-grep -q 'built-in: git push' "$work/out.log" && fail "attempted a push with no fixes"
+grep -q 'built-in: git push' "$work/trace.log" && fail "attempted a push with no fixes"
 
 : >"$GH_LOG"
 run || fail "repeat clean run failed: $(cat "$work/out.log")"
@@ -336,9 +337,9 @@ git add docs/noisy.md
 git -c user.email= commit --quiet --message "add oversized repairs"
 : >"$GH_LOG"
 : >"$GITHUB_STEP_SUMMARY"
-GIT_TRACE=1 run && fail "published repairs with truncated evidence"
+GIT_TRACE="$work/trace.log" run && fail "published repairs with truncated evidence"
 grep -q '60000-byte PR body' "$work/out.log" || fail "missing size diagnostic"
-grep -q 'built-in: git push' "$work/out.log" && fail "attempted a push with incomplete evidence"
+grep -q 'built-in: git push' "$work/trace.log" && fail "attempted a push with incomplete evidence"
 only_lookup || fail "expected only a PR lookup for oversized repairs"
 [ ! -e "$body" ] || fail "left a partial body after size failure"
 grep -q '1200 fixable' "$GITHUB_STEP_SUMMARY" || fail "missing repair total"
@@ -360,5 +361,72 @@ grep -Fq "Showing $visible of 1200 findings." "$GITHUB_STEP_SUMMARY" || fail "wr
 [ "$(grep -c '^      file not found' "$GITHUB_STEP_SUMMARY")" = "$visible" ] ||
   fail "preview cut a finding in half"
 echo "ok - report truncation keeps complete findings and totals"
+
+# Attributes in the repository decide how Git stores a file.
+reset
+git rm --quiet docs/noisy.md
+printf 'First\r\n\r\n# One Two\r\n\r\n[x](#One_Two)\r\n' >docs/a.md
+touch -d '1 hour ago' docs/a.md
+git add docs/a.md
+git -c user.email= commit --quiet --message "CRLF document"
+git config --global filter.demo.clean cat
+remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+while IFS='|' read -r attributes expected; do
+  printf '%s\n' "$attributes" >.gitattributes
+  git add .gitattributes
+  git -c user.email= commit --quiet --message "attributes: $attributes"
+  [[ -z $(git status --porcelain) ]] || fail "fixture is not clean with $attributes"
+  : >"$GH_LOG"
+  run && fail "committed more than the repairs with $attributes"
+  grep -Fq "$expected" "$work/out.log" || fail "missing reason with $attributes"
+  only_lookup || fail "changed a PR with $attributes"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+    fail "pushed with $attributes"
+  reset
+done <<'EOF'
+*.md text|for 1 repaired lines
+*.md filter=demo|Git filter or encoding
+*.md working-tree-encoding=UTF-8|Git filter or encoding
+*.md ident|Git filter or encoding
+EOF
+
+# The repaired line itself must not change in any other way either.
+for document in '# One Two\n\n[x](#One_Two)\r\n' '[x](b.md#One_Two)\r\n' '[x](b.md#One_Two)\r\r\n'; do
+  printf '# One Two\n' >docs/b.md
+  # shellcheck disable=SC2059 # The document holds escapes on purpose.
+  printf "$document" >docs/a.md
+  touch -d '1 hour ago' docs/a.md docs/b.md
+  git add docs
+  git -c user.email= commit --quiet --message "one line with CRLF"
+  printf '*.md text\n' >.gitattributes
+  git add .gitattributes
+  git -c user.email= commit --quiet --message "attributes: text"
+  [[ -z $(git status --porcelain) ]] || fail "one-line fixture is not clean"
+  : >"$GH_LOG"
+  run && fail "changed the line ending of a repaired line"
+  grep -Fq 'would change line endings' "$work/out.log" || fail "missing line ending reason"
+  only_lookup || fail "changed a PR with other line endings"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+    fail "pushed other line endings"
+  reset
+  git rm --quiet .gitattributes
+  git -c user.email= commit --quiet --message "restore attributes"
+done
+echo "ok - a commit that would hold more than the repairs is refused"
+
+# Git quotes a wrong attribute name in its warnings.
+printf '*.md -quoted!name\n' >.gitattributes
+git add .gitattributes 2>/dev/null
+git -c user.email= commit --quiet --message "wrong attribute" 2>/dev/null
+for value in true false; do
+  INPUT_DRY_RUN=$value run || fail "wrong attribute name stopped the run"
+  if grep -Fq 'quoted!name' "$work/out.log"; then fail "Git message printed to the log"; fi
+  resume=$(sed -n 's/^::stop-commands:://p' "$work/out.log")
+  [[ ${#resume} -ge 32 && $(tail -n 1 "$work/out.log") == "::$resume::" ]] ||
+    fail "workflow commands are not paused for the whole step"
+  reset
+done
+grep -Fq 'quoted!name' "$RUNNER_TEMP/provenfix-git.txt" || fail "fixture made no Git message"
+echo "ok - Git messages stay out of the log"
 
 echo "open-pr.sh: all checks passed"
