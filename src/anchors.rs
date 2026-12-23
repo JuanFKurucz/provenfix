@@ -22,8 +22,16 @@ impl Anchors {
     /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
         let mut anchors = Self::collect(&Scan::new(source, true), true);
-        // What was taken for a comment may be text on the page.
+        // What was taken for a comment may be text on the page, and it may hide
+        // the start of a code sample. Propose only what the original shows too.
         let all = Self::of(source);
+        let (shown, doubtful) = std::mem::take(&mut anchors.canonical)
+            .into_iter()
+            .partition(|a| all.canonical.contains(a));
+        anchors.canonical = shown;
+        for anchor in doubtful {
+            anchors.add(anchor, true);
+        }
         anchors.rivals.extend(all.canonical);
         anchors.rivals.extend(all.rivals);
         anchors.unreadable |= all.unreadable;
@@ -80,7 +88,8 @@ impl Anchors {
                     anchors.unreadable |=
                         html_attributes(body, range, quotes, names, Some(&mut raw), &mut found);
                     for link in found {
-                        let hidden = scan.in_doubt(link.range.start + bom);
+                        // An unquoted value could be text in a script.
+                        let hidden = !link.editable || scan.in_doubt(link.range.start + bom);
                         anchors.add(link.url, hidden);
                     }
                 }

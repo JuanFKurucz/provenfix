@@ -347,6 +347,33 @@ async fn code_samples_in_mdx_are_not_edited() {
     }
 }
 
+/// A heading or id that only a code sample holds is no proof.
+#[tokio::test]
+async fn anchors_in_mdx_code_samples_are_never_proposed() {
+    let mut samples = Vec::new();
+    for name in ["Pre", "Script", "Style", "TextArea"] {
+        for blank in ["", "\n"] {
+            samples.push(format!("<{name} code={{`\nnpm i\n{blank}{HEADING}`}} />"));
+            samples.push(format!("<{name}>{{`\nnpm i\n{blank}{HEADING}`}}</{name}>"));
+        }
+    }
+    for open in [
+        "<F title=\"the users' files\" glob='{/*.md,x}' />",
+        "export const r = /[{/*]/",
+    ] {
+        samples.push(format!("{open}\n\n```md\n{{/* note */}}\n{HEADING}```"));
+    }
+    samples.push("<Code code={'<a id=getting-started></a>'} />".into());
+    for sample in samples {
+        let (found, diff) = outcome("a.mdx", &format!("{LINK}\n{sample}\n")).await;
+        assert_eq!(found, ["BROKEN 1 #Getting_Started"], "{sample}");
+        assert_eq!(diff, "", "{sample}");
+        // The same page, seen from another file.
+        let report = scan(&[("a.mdx", &sample), ("b.md", "[x](a.mdx#Getting_Started)\n")]).await;
+        assert!(fix::changes(&report).is_empty(), "{sample}");
+    }
+}
+
 /// Even where a string is not recognised, no valid link is edited.
 #[tokio::test]
 async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {
