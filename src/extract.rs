@@ -9,7 +9,8 @@ use std::ops::Range;
 /// A link found in a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
-    /// Byte range in the source. For editable links it covers exactly `url`.
+    /// Original destination bytes, or an empty range if not located.
+    /// For editable links these bytes equal `url`.
     pub range: Range<usize>,
     /// The link destination.
     pub url: String,
@@ -43,7 +44,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
     let mut links = Vec::new();
     for (_, def) in parser.reference_definitions().iter() {
         let span = def.span.clone();
-        let after = body[span.clone()].find("]:").map(|i| span.start + i + 2);
+        let after = after_ref_label(body, &span);
         links.push(destination(body, span, after, &def.dest));
     }
 
@@ -51,7 +52,12 @@ pub fn markdown(source: &str) -> Vec<Link> {
     let mut quiet = 0usize;
     // Adjacent text events are merged so a URL split by the parser stays whole.
     let mut text: Option<Range<usize>> = None;
+    // Open links and images: the element and destination of inline ones.
+    let mut open = Vec::new();
+    // End of the previous event, which is the end of the link text at `End`.
+    let mut last_end = 0;
     for (event, range) in parser.into_offset_iter() {
+        let previous_end = std::mem::replace(&mut last_end, range.end);
         if matches!(event, Event::Text(_)) {
             if quiet == 0 {
                 match &mut text {
@@ -82,20 +88,36 @@ pub fn markdown(source: &str) -> Vec<Link> {
                 },
             ) => {
                 quiet += 1;
-                let after = match link_type {
-                    LinkType::Inline => {
-                        body[range.clone()].rfind("](").map(|i| range.start + i + 2)
-                    }
-                    LinkType::Autolink => Some(range.start),
-                    // Reference uses are checked once, at their definition.
-                    _ => continue,
-                };
-                links.push(destination(body, range, after, &dest_url));
+                // Reference uses are checked once, at their definition.
+                if link_type == LinkType::Autolink {
+                    links.push(destination(
+                        body,
+                        range.clone(),
+                        Some(range.start),
+                        &dest_url,
+                    ));
+                }
+                // The link text ends at its last child; until a child is seen
+                // it ends right after the opening `[` (or `![`).
+                last_end = range.start + 1 + usize::from(body[range.clone()].starts_with('!'));
+                open.push((link_type == LinkType::Inline).then_some((range, dest_url)));
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                quiet = quiet.saturating_sub(1);
+                if let Some(Some((element, dest))) = open.pop() {
+                    // The destination follows the `](` that closes the text, not
+                    // a `](` that happens to sit inside the title.
+                    let after = body
+                        .get(previous_end..element.end)
+                        .is_some_and(|rest| rest.starts_with("]("))
+                        .then_some(previous_end + 2);
+                    links.push(destination(body, element, after, &dest));
+                }
             }
             Event::Start(Tag::CodeBlock(_) | Tag::MetadataBlock(_)) => quiet += 1,
-            Event::End(
-                TagEnd::Link | TagEnd::Image | TagEnd::CodeBlock | TagEnd::MetadataBlock(_),
-            ) => quiet = quiet.saturating_sub(1),
+            Event::End(TagEnd::CodeBlock | TagEnd::MetadataBlock(_)) => {
+                quiet = quiet.saturating_sub(1);
+            }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
                 html_attributes(body, range, &["href", "src"], &mut links);
             }
@@ -157,20 +179,87 @@ fn finish(mut links: Vec<Link>, bom: usize) -> Vec<Link> {
     links
 }
 
-/// Locates `dest` in the source right after `after` (skipping blanks and `<`).
+/// Finds the byte right after the unescaped `]:` of a reference definition.
+fn after_ref_label(body: &str, span: &Range<usize>) -> Option<usize> {
+    let bytes = body.get(span.clone())?.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b']' && bytes[i + 1] == b':' {
+            return Some(span.start + i + 2);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Locate the original bytes, even when Markdown has decoded an entity or
+/// backslash escape. The allow list needs the spelling, edits need equality.
 fn destination(body: &str, element: Range<usize>, after: Option<usize>, dest: &str) -> Link {
     let found = after.and_then(|from| {
         let rest = body.get(from..element.end)?;
-        let trimmed = rest.trim_start();
-        let trimmed = trimmed.strip_prefix('<').unwrap_or(trimmed);
-        let at = from + rest.len() - trimmed.len();
-        (!dest.is_empty() && trimmed.starts_with(dest)).then(|| at..at + dest.len())
+        let mut trimmed = rest.trim_ascii_start();
+        // pulldown-cmark omits blockquote markers from continuation lines.
+        if rest[..rest.len() - trimmed.len()].contains(['\n', '\r']) && !dest.starts_with('>') {
+            while let Some(tail) = trimmed.strip_prefix('>') {
+                trimmed = tail.trim_start_matches([' ', '\t']);
+            }
+        }
+        let start = element.end - trimmed.len();
+        let inner = destination_span(trimmed)?;
+        Some(start + inner.start..start + inner.end)
     });
+    let range = found.unwrap_or(element.start..element.start);
     Link {
-        editable: found.is_some(),
-        range: found.unwrap_or(element),
+        editable: !range.is_empty() && &body[range.clone()] == dest,
+        range,
         url: dest.to_owned(),
     }
+}
+
+/// Scans one CommonMark link destination at the start of `s`.
+fn destination_span(s: &str) -> Option<Range<usize>> {
+    let bytes = s.as_bytes();
+    if s.starts_with('<') {
+        let mut i = 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' if i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() => {
+                    i += 2;
+                }
+                b'>' => return Some(1..i),
+                b'<' | b'\n' | b'\r' => return None,
+                _ => i += 1,
+            }
+        }
+        return None;
+    }
+    let mut i = 0;
+    let mut parens = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() => {
+                i += 2;
+            }
+            b'(' => {
+                parens += 1;
+                i += 1;
+            }
+            b')' => {
+                if parens == 0 {
+                    break;
+                }
+                parens -= 1;
+                i += 1;
+            }
+            b if b == b' ' || b.is_ascii_control() => break,
+            _ => i += 1,
+        }
+    }
+    (parens == 0).then_some(0..i)
 }
 
 /// Finds quoted attribute values in an HTML fragment, skipping comments.
@@ -191,39 +280,67 @@ pub(crate) fn html_attributes(
             }
             continue;
         }
-        if bytes[i].is_ascii_whitespace()
-            && let Some((start, len)) = attribute_value(&bytes[i + 1..], names)
-        {
-            let start = i + 1 + start;
-            // Quotes and `=` are ASCII, so these are character boundaries.
-            let value = &html[start..start + len];
-            let decoded = value.replace("&amp;", "&");
-            out.push(Link {
-                editable: decoded == value,
-                range: range.start + start..range.start + start + len,
-                url: decoded,
-            });
-            i = start + len;
+        if bytes[i] != b'<' || !bytes.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+            i += 1;
+            continue;
         }
-        i += 1;
+        i += 2;
+        while i < bytes.len() && !tag_separator(bytes[i]) {
+            i += 1;
+        }
+
+        while i < bytes.len() && bytes[i] != b'>' {
+            if bytes[i].is_ascii_whitespace() || bytes[i] == b'/' {
+                i += 1;
+                continue;
+            }
+            let name_start = i;
+            i += 1;
+            while i < bytes.len() && !tag_separator(bytes[i]) && bytes[i] != b'=' {
+                i += 1;
+            }
+            let name = &bytes[name_start..i];
+            while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                i += 1;
+            }
+            if bytes.get(i) != Some(&b'=') {
+                continue;
+            }
+            i += 1;
+            while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                i += 1;
+            }
+            let Some(&quote @ (b'"' | b'\'')) = bytes.get(i) else {
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                continue;
+            };
+            // Consume the entire value even when the attribute is not requested.
+            let start = i + 1;
+            let Some(len) = bytes[start..].iter().position(|&b| b == quote) else {
+                return;
+            };
+            let end = start + len;
+            i = end + 1;
+            if names
+                .iter()
+                .any(|key| name.eq_ignore_ascii_case(key.as_bytes()))
+            {
+                let value = &html[start..end];
+                let decoded = value.replace("&amp;", "&");
+                out.push(Link {
+                    editable: decoded == value,
+                    range: range.start + start..range.start + end,
+                    url: decoded,
+                });
+            }
+        }
     }
 }
 
-/// If `text` starts with `name="…"`, the offset and length of the value.
-fn attribute_value(text: &[u8], names: &[&str]) -> Option<(usize, usize)> {
-    names.iter().find_map(|name| {
-        let n = name.len();
-        if text.len() < n + 2 || !text[..n].eq_ignore_ascii_case(name.as_bytes()) || text[n] != b'='
-        {
-            return None;
-        }
-        let quote = text[n + 1];
-        if quote != b'"' && quote != b'\'' {
-            return None;
-        }
-        let len = text[n + 2..].iter().position(|&b| b == quote)?;
-        Some((n + 2, len))
-    })
+fn tag_separator(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>')
 }
 
 /// Finds URLs written as plain text. Template placeholders are skipped.

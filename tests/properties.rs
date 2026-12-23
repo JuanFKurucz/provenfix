@@ -124,6 +124,45 @@ proptest! {
         }
     }
 
+    /// Fake `href` attributes written inside another attribute's value never
+    /// become a replaced range; only the real attribute does.
+    #[test]
+    fn fake_attributes_in_values_are_never_ranges(
+        sep in "[ \t]{1,2}",
+        quote in prop::sample::select(vec!['"', '\'']),
+        attr in prop::sample::select(vec!["title", "alt", "data-x"]),
+        fake in "https://fake[.]test/[a-z]{0,6}",
+    ) {
+        let inner = if quote == '"' { '\'' } else { '"' };
+        let source = format!(
+            "<a {attr}={quote}x{sep}href={inner}{fake}{inner}{quote} href=\"https://real.test/\">t</a>"
+        );
+        let links = markdown(&source);
+        prop_assert_eq!(links.len(), 1, "{:?} {:?}", &source, &links);
+        prop_assert_eq!(&links[0].url, "https://real.test/");
+        prop_assert!(!source[links[0].range.clone()].contains("fake"));
+    }
+
+    /// A `](url)` written inside a Markdown title is never the destination.
+    #[test]
+    fn markdown_titles_are_never_ranges(
+        pad in "[a-z ]{0,6}",
+        url in "https://a[.]test/[a-z]{0,6}",
+        close in prop::sample::select(vec!["]", "] ", "\\]"]),
+    ) {
+        for source in [
+            format!("[a]({url} \"{pad}{close}({url}\")"),
+            format!("[a]({url} '{pad}{close}({url}')"),
+            format!("[a]({url} ({pad}{close}{url}))"),
+            format!("[a](<{url}> \"{pad}{close}({url}\")"),
+        ] {
+            let links = markdown(&source);
+            prop_assert_eq!(links.len(), 1, "{:?}", &source);
+            prop_assert!(links[0].editable, "{:?}", &source);
+            prop_assert_eq!(links[0].range.start, source.find(&url).unwrap(), "{:?}", &source);
+        }
+    }
+
     #[test]
     fn private_ipv4_is_never_public(a in any::<u8>(), b in any::<u8>(), c in any::<u8>()) {
         for ip in [
@@ -204,6 +243,42 @@ fn markdown_forms() {
     let escaped = markdown("[a](https://a.test/x\\_y)");
     assert_eq!(escaped.len(), 1);
     assert!(!escaped[0].editable);
+}
+
+#[test]
+fn written_destinations_are_separate_from_decoded_urls() {
+    let raw = "https://a.test/p(a)?x=1&amp;y=2";
+    for source in [
+        format!("[doc]({raw} \"see ]({raw})\")"),
+        format!("![alt](<{raw}>)"),
+        format!("[doc][ref]\n\n[ref]: {raw} \"title\"\n"),
+        format!("<a href='{raw}'>link</a>"),
+    ] {
+        let links = markdown(&source);
+        assert_eq!(links.len(), 1, "{source}");
+        assert_eq!(&source[links[0].range.clone()], raw);
+        assert_eq!(links[0].url, "https://a.test/p(a)?x=1&y=2");
+        assert!(!links[0].editable);
+    }
+}
+
+#[test]
+fn html_link_attributes_ignore_quoted_attribute_contents() {
+    for source in [
+        r#"Café <a title="example href='fake.md'" href="real.md">link</a>"#,
+        r#"<div><a href='real.md' title='example > href="fake.md"'>link</a></div>"#,
+    ] {
+        let start = source.find("real.md").unwrap();
+        assert_eq!(
+            markdown(source),
+            [Link {
+                range: start..start + "real.md".len(),
+                url: "real.md".to_owned(),
+                editable: true,
+            }],
+            "{source}"
+        );
+    }
 }
 
 #[test]

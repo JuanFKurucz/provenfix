@@ -3,6 +3,7 @@
 
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
+use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -60,13 +61,35 @@ pub fn diff(changes: &[Change<'_>]) -> String {
     changes
         .iter()
         .map(|c| {
-            let name = c.file.to_string_lossy().replace('\\', "/");
             TextDiff::from_lines(c.before, c.after.as_str())
                 .unified_diff()
-                .header(&format!("a/{name}"), &format!("b/{name}"))
+                .header(&diff_path("a/", c.file), &diff_path("b/", c.file))
                 .to_string()
         })
         .collect()
+}
+
+fn diff_path(prefix: &str, path: &Path) -> String {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    // Git reads C-quoted paths and decodes octal escapes one byte at a time.
+    let mut label = String::from(prefix);
+    for &byte in bytes {
+        match byte {
+            b'\\' if cfg!(windows) => label.push('/'),
+            b'\\' => label.push_str(r"\\"),
+            b'"' => label.push_str(r#"\""#),
+            b'\t' => label.push_str(r"\t"),
+            b'\n' => label.push_str(r"\n"),
+            b'\r' => label.push_str(r"\r"),
+            b' '..=b'~' => label.push(char::from(byte)),
+            _ => write!(label, "\\{byte:03o}").expect("writing to a String cannot fail"),
+        }
+    }
+    if label.len() != prefix.len() + bytes.len() || bytes.contains(&b' ') {
+        format!("\"{label}\"")
+    } else {
+        label
+    }
 }
 
 /// Writes the changes below `root`. Refuses, before writing anything, if a

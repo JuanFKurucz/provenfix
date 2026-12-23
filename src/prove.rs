@@ -77,6 +77,9 @@ pub fn judge_target<'a>(
         if secure && hop.scheme() != "https" {
             return Err("the redirect downgrades https to http");
         }
+        if hop.fragment().is_some() {
+            return Err("the redirect introduces a fragment");
+        }
         secure |= hop.scheme() == "https";
     }
     if original.fragment().is_some() {
@@ -100,10 +103,16 @@ pub fn judge_target<'a>(
     {
         return Err("it redirects to what looks like a login or error page");
     }
-    if target.query().is_some() && target.query() != original.query() {
-        return Err("the redirect adds query parameters");
+    unchanged_query(original, target)
+}
+
+fn unchanged_query(original: &Url, target: &Url) -> Result<(), &'static str> {
+    match (original.query(), target.query()) {
+        (a, b) if a == b => Ok(()),
+        (None, Some(_)) => Err("the redirect adds query parameters"),
+        (Some(_), None) => Err("the redirect drops query parameters"),
+        _ => Err("the redirect changes query parameters"),
     }
-    Ok(())
 }
 
 fn trimmed_path(url: &Url) -> &str {
@@ -124,6 +133,20 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         Err(f) => return Verdict::Broken(f.to_string()),
     };
     let (status, moved) = (chain.status(), !chain.hops.is_empty());
+    let permanently_moved =
+        moved && status == 200 && chain.hops.iter().all(|h| matches!(h.status, 301 | 308));
+    // The final request URL omits fragments, but each resolved Location keeps
+    // them. Refuse before another repair rule can bypass this evidence.
+    if permanently_moved {
+        if let Some(fragment) = chain.hops.iter().find_map(|hop| hop.to.fragment()) {
+            return Verdict::Notice(format!(
+                "moved permanently, not rewritten: the redirect introduces fragment #{fragment}"
+            ));
+        }
+        if let Err(why) = unchanged_query(&url, &chain.url) {
+            return Verdict::Notice(format!("moved permanently, not rewritten: {why}"));
+        }
+    }
 
     let mut api_note = None;
     if status == 404 || (moved && repository_of(&url) != repository_of(&chain.url)) {
@@ -135,7 +158,7 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     }
 
     let mut rejected = None;
-    if moved && status == 200 && chain.hops.iter().all(|h| matches!(h.status, 301 | 308)) {
+    if permanently_moved {
         match permanent_target(&url, &chain) {
             Ok(target) if is_safe_url(target.as_str()) => {
                 return Verdict::Fix {
@@ -192,6 +215,16 @@ async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
 /// `https` address, or both answer directly with identical bodies.
 pub async fn same_page(plain: Chain, tls: Chain) -> Option<String> {
     if plain.status() != 200 || tls.status() != 200 {
+        return None;
+    }
+    // Matching final request URLs cannot prove that the browser lands at
+    // the same section when either redirect chain introduces a fragment.
+    if plain
+        .hops
+        .iter()
+        .chain(&tls.hops)
+        .any(|hop| hop.to.fragment().is_some())
+    {
         return None;
     }
     if plain.url == tls.url {

@@ -356,7 +356,7 @@ impl Net {
             };
             match wait {
                 Some(asked) if attempt < RETRIES => {
-                    tokio::time::sleep(asked.max(self.options.backoff * (1 << attempt))).await;
+                    tokio::time::sleep(retry_delay(asked, self.options.backoff, attempt)).await;
                     attempt += 1;
                 }
                 _ => return outcome,
@@ -432,6 +432,12 @@ impl Net {
     }
 }
 
+/// How long to sleep before a retry. The server's `Retry-After` is honoured
+/// only up to [`MAX_RETRY_AFTER`]: a hostile host must not stall the run.
+fn retry_delay(asked: Duration, backoff: Duration, attempt: u32) -> Duration {
+    asked.min(MAX_RETRY_AFTER).max(backoff * (1 << attempt))
+}
+
 /// How long to leave a host alone, when it asks for more than a retry can wait.
 fn pause_asked(response: &Response) -> Option<Duration> {
     let status = response.status().as_u16();
@@ -439,9 +445,17 @@ fn pause_asked(response: &Response) -> Option<Duration> {
         .headers()
         .get("x-ratelimit-remaining")
         .is_some_and(|v| v == "0");
-    match retry_after(response) {
-        Some(asked) if matches!(status, 403 | 429 | 503) && asked > MAX_RETRY_AFTER => Some(asked),
-        _ => (spent && matches!(status, 403 | 429)).then_some(QUOTA_PAUSE),
+    pause_for(status, spent, retry_after(response))
+}
+
+/// The decision of [`pause_asked`]. The pause is capped: an absurd value must
+/// not overflow the clock.
+fn pause_for(status: u16, quota_spent: bool, asked: Option<Duration>) -> Option<Duration> {
+    match asked {
+        Some(asked) if matches!(status, 403 | 429 | 503) && asked > MAX_RETRY_AFTER => {
+            Some(asked.min(QUOTA_PAUSE))
+        }
+        _ => (quota_spent && matches!(status, 403 | 429)).then_some(QUOTA_PAUSE),
     }
 }
 
@@ -455,5 +469,61 @@ fn classify(error: &reqwest::Error) -> Failure {
         Failure::Unreachable
     } else {
         Failure::Timeout
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::any;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn retry_after_cannot_stall_a_retry() {
+        let backoff = Duration::from_millis(500);
+        let huge = Duration::from_secs(u64::MAX);
+        assert_eq!(retry_delay(huge, backoff, 1), MAX_RETRY_AFTER);
+        assert_eq!(
+            retry_delay(Duration::from_secs(3), backoff, 0),
+            Duration::from_secs(3)
+        );
+        assert_eq!(
+            retry_delay(Duration::ZERO, backoff, 1),
+            Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn pauses_are_capped() {
+        let huge = Some(Duration::from_secs(u64::MAX));
+        for status in [403, 429, 503] {
+            assert_eq!(pause_for(status, false, huge), Some(QUOTA_PAUSE));
+        }
+        assert_eq!(pause_for(502, false, huge), None);
+        assert_eq!(pause_for(429, false, Some(Duration::from_secs(5))), None);
+        assert_eq!(pause_for(403, true, None), Some(QUOTA_PAUSE));
+        // The clock must be able to represent the pause.
+        assert!(Instant::now().checked_add(QUOTA_PAUSE).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_hostile_retry_after_does_not_panic() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(429).insert_header("retry-after", u64::MAX.to_string()),
+            )
+            .mount(&server)
+            .await;
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::from_millis(1),
+            host_interval: Duration::ZERO,
+            ..Options::default()
+        })
+        .unwrap();
+        let url = Url::parse(&server.uri()).unwrap();
+        assert_eq!(net.probe(&url).await.unwrap().status(), 429);
+        assert_eq!(net.probe(&url).await.unwrap_err(), Failure::RateLimited);
     }
 }
