@@ -1,9 +1,14 @@
-# linkmender
+# provenfix
 
-linkmender finds broken links in Markdown, MDX and reStructuredText, and
-rewrites **only the links whose replacement it can prove**. Everything else goes
-into a report. Run it locally, or let its GitHub Action keep one pull request
-with the proven fixes open in your repository.
+provenfix is a code and documentation quality tool. Its first feature, and so
+far its only one, is proven link fixes: it finds broken links in Markdown, MDX
+and reStructuredText, and rewrites **only the links whose replacement it can
+prove**. Everything else goes into a report. Run it locally, or let its GitHub
+Action keep one pull request with the proven fixes open in your repository.
+
+The project was called linkmender. If you used it under that name, update the
+command and the `uses:` line, and close any pull request left open from the
+`linkmender/fixes` branch: the Action now uses `provenfix/fixes`.
 
 It is deterministic: no heuristics that guess a destination, no AI, and the same
 tree with the same server answers gives the same result.
@@ -23,10 +28,10 @@ tree with the same server answers gives the same result.
 
 ## Install
 
-linkmender needs a Rust toolchain with edition 2024 support.
+provenfix needs a Rust toolchain with edition 2024 support.
 
 ```sh
-cargo install --locked --git https://github.com/JuanFKurucz/linkmender
+cargo install --locked --git https://github.com/JuanFKurucz/provenfix
 ```
 
 Or, from a checkout:
@@ -38,9 +43,9 @@ cargo install --locked --path .
 ## Use
 
 ```sh
-linkmender check [ROOT]              # report; changes nothing
-linkmender fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
-linkmender fix [ROOT]                # apply the proven fixes, print the report
+provenfix check [ROOT]              # report; changes nothing
+provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
+provenfix fix [ROOT]                # apply the proven fixes, print the report
 ```
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
@@ -51,7 +56,7 @@ Nothing outside `ROOT` is checked or changed.
 The prefix is compared with the link as written:
 
 ```sh
-linkmender check --allow https://intranet.example.com/ --allow ../generated/ docs
+provenfix check --allow https://intranet.example.com/ --allow ../generated/ docs
 ```
 
 If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
@@ -118,13 +123,13 @@ digits, ignoring case and punctuation: `#Getting_Started` becomes
 ## GitHub Action
 
 ```yaml
-name: linkmender
+name: provenfix
 on:
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
 permissions:
-  contents: write        # push the linkmender/fixes branch
+  contents: write        # push the provenfix/fixes branch
   pull-requests: write   # open or update the pull request
 jobs:
   links:
@@ -134,7 +139,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JuanFKurucz/linkmender@8e3a47dbc3afe66626e89fa9fc9c5432fae9a5bc # pin the commit you reviewed
+      - uses: JuanFKurucz/provenfix@<full commit SHA> # pin the commit you reviewed
 ```
 
 Also enable **Settings → Actions → General → Allow GitHub Actions to create and
@@ -149,7 +154,7 @@ approve pull requests**.
 
 Behaviour:
 
-- There is at most one pull request, from the branch `linkmender/fixes`. Its
+- There is at most one pull request, from the branch `provenfix/fixes`. Its
   body lists each changed link with the evidence, followed by the other
   findings. The branch is rebuilt from the base on every run, so commits added
   to it by hand are overwritten.
@@ -158,7 +163,7 @@ Behaviour:
   or pass a token of your own.
 - The action runs on `schedule`, `workflow_dispatch` and `push` only, and only
   on github.com. Check out a branch, not a tag or a commit.
-- It builds linkmender from source on the runner (Linux).
+- It builds provenfix from source on the runner (Linux).
 
 ## Security model
 
@@ -220,13 +225,11 @@ servers answer; rate limits never turn into changes.
 
 ## Releases
 
-Pushing a `v*` tag builds the Linux x86_64 binary and publishes it with
-`SHA256SUMS` and a signed GitHub build provenance attestation. Verify a download
-with:
+No release has been published yet; [install from source](#install).
 
-```sh
-gh attestation verify linkmender-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo JuanFKurucz/linkmender
-```
+The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
+publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
+It has not run, because GitHub Actions is disabled for this repository.
 
 ## Roadmap
 
@@ -235,7 +238,7 @@ None of the following exists yet.
 - **AI suggestions** for links without proof. Version 1 contains no AI. If added,
   it will be a build feature that is off by default and it will never write to
   the pull request.
-- **Opt-in toggles** for owners who run linkmender on their own CI or machines.
+- **Opt-in toggles** for owners who run provenfix on their own CI or machines.
 
 ### Rules for every toggle
 
@@ -276,7 +279,7 @@ For documentation that links to internal services, for instance over a VPN.
 checker; use it if you want broad checking. Its habit of sending an `Accept`
 header so that crates.io answers correctly is borrowed here.
 
-linkmender does not build on `lychee-lib`: it needs the private-address guard
+provenfix does not build on `lychee-lib`: it needs the private-address guard
 applied at DNS resolution and on every redirect hop, and the byte range of each
 link so that exactly one URL can be replaced. It uses `reqwest`, following
 redirects itself, and `pulldown-cmark` for Markdown positions.

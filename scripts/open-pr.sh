@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Runs linkmender on the checked out repository and keeps a single pull request
+# Runs provenfix on the checked out repository and keeps a single pull request
 # with the proven fixes up to date. Called by action.yml.
 set -euo pipefail
 
 die() {
-  echo "linkmender: $*" >&2
+  echo "provenfix: $*" >&2
   exit 1
 }
 
@@ -45,38 +45,38 @@ quote() {
     { print "    " $0 }' "$1"
 }
 
-report="$RUNNER_TEMP/linkmender-report.txt"
+report="$RUNNER_TEMP/provenfix-report.txt"
 if [ "$INPUT_DRY_RUN" = "true" ]; then
-  diff="$RUNNER_TEMP/linkmender.diff"
-  GITHUB_TOKEN="$GH_TOKEN" "$LINKMENDER" fix --dry-run "${args[@]}" >"$diff" 2>"$report"
+  diff="$RUNNER_TEMP/provenfix.diff"
+  GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "${args[@]}" >"$diff" 2>"$report"
   {
-    printf '### linkmender dry run\n\n'
+    printf '### provenfix dry run\n\n'
     quote "$report" 400000
     printf '\n'
     quote "$diff" 400000
   } >>"$GITHUB_STEP_SUMMARY"
-  echo "linkmender: dry run written to the job summary"
+  echo "provenfix: dry run written to the job summary"
   exit 0
 fi
 
-branch="linkmender/fixes"
+branch="provenfix/fixes"
 base=$(git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
 [ "$base" != "$branch" ] || die "run on a branch other than $branch"
 
-GITHUB_TOKEN="$GH_TOKEN" "$LINKMENDER" fix "${args[@]}" >"$report"
+GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report"
 {
-  printf '### linkmender\n\n'
+  printf '### provenfix\n\n'
   quote "$report" 800000
 } >>"$GITHUB_STEP_SUMMARY"
 
 if safe_git diff --quiet; then
-  echo "linkmender: nothing to fix"
+  echo "provenfix: nothing to fix"
   exit 0
 fi
 
 safe_git checkout --quiet -B "$branch"
 safe_git add --update
-safe_git -c user.name=linkmender -c user.email= -c commit.gpgsign=false \
+safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
   commit --quiet --message "docs: fix broken links"
 
 # The credential travels in the environment, never on a command line or on disk.
@@ -90,17 +90,17 @@ authed_git() {
     git -c core.hooksPath=/dev/null "$@"
 }
 
-# The branch belongs to linkmender and is rebuilt from the base every time.
+# The branch belongs to provenfix and is rebuilt from the base every time.
 if authed_git fetch --quiet --depth=1 "$remote" "$branch" 2>/dev/null &&
   safe_git diff --quiet FETCH_HEAD HEAD; then
-  echo "linkmender: $branch is already up to date"
+  echo "provenfix: $branch is already up to date"
 else
   authed_git push --quiet --force "$remote" "HEAD:refs/heads/$branch"
 fi
 
-body="$RUNNER_TEMP/linkmender-body.md"
+body="$RUNNER_TEMP/provenfix-body.md"
 {
-  printf 'Links replaced by linkmender, each with the evidence for the replacement. '
+  printf 'Links replaced by provenfix, each with the evidence for the replacement. '
   printf 'Other findings are listed for information; nothing was changed for them.\n\n'
   quote "$report" 60000
 } >"$body"

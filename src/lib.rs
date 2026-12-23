@@ -1,4 +1,4 @@
-//! linkmender finds broken links in Markdown, MDX and reStructuredText files
+//! provenfix finds broken links in Markdown, MDX and reStructuredText files
 //! and rewrites only those for which a deterministic proof of the right
 //! replacement exists. Everything else is reported and left untouched.
 //!
@@ -6,8 +6,8 @@
 //! tree and never reads settings from it.
 //!
 //! ```no_run
-//! # async fn demo() -> Result<(), linkmender::Error> {
-//! let report = linkmender::run(".".as_ref(), linkmender::Options::default()).await?;
+//! # async fn demo() -> Result<(), provenfix::Error> {
+//! let report = provenfix::run(".".as_ref(), provenfix::Options::default()).await?;
 //! print!("{}", report.render());
 //! # Ok(())
 //! # }

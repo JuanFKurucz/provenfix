@@ -243,7 +243,7 @@ impl Net {
     pub fn new(options: Options) -> Result<Self, crate::Error> {
         let refused = Refused::default();
         let client = reqwest::Client::builder()
-            .user_agent(concat!("linkmender/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("provenfix/", env!("CARGO_PKG_VERSION")))
             .redirect(redirect::Policy::none())
             .referer(false)
             .no_proxy()

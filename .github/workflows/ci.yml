@@ -25,7 +25,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: shellcheck scripts/*.sh
-      - run: bash scripts/test-open-pr.sh target/debug/linkmender
+      - run: bash scripts/test-open-pr.sh target/debug/provenfix
   supply-chain:
     runs-on: ubuntu-24.04
     steps:

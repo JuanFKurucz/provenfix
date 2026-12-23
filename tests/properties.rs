@@ -1,11 +1,11 @@
 //! Property tests for the parsers and the pure security predicates.
 
-use linkmender::anchors::Anchors;
-use linkmender::extract::{Link, markdown, rst};
-use linkmender::fix::apply;
-use linkmender::net::is_public;
-use linkmender::prove::is_safe_url;
 use proptest::prelude::*;
+use provenfix::anchors::Anchors;
+use provenfix::extract::{Link, markdown, rst};
+use provenfix::fix::apply;
+use provenfix::net::is_public;
+use provenfix::prove::is_safe_url;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Documents assembled from syntax fragments, plus raw noise.
