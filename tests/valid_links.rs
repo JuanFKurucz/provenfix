@@ -374,6 +374,35 @@ async fn anchors_in_mdx_code_samples_are_never_proposed() {
     }
 }
 
+/// Text that ends the reading of the block, inside an element that is skipped.
+#[tokio::test]
+async fn code_after_a_raw_text_element_is_not_edited() {
+    for element in [
+        "<title>{\"<!--\"}</title>",
+        "<style>{\"/* <!-- */\"}</style>",
+        "<script>{\"<!--\"}</script>",
+        "<script>{'<a t=\"'}</script>",
+    ] {
+        for file in ["a.mdx", "a.md"] {
+            let code = "<Code v={`<a href=\"#Getting_Started\">x</a>`} />";
+            let source = format!("{HEADING}<div>\n{element}\n{code}\n</div>\n");
+            let (_, diff) = outcome(file, &source).await;
+            assert_eq!(diff, "", "{source}");
+            let code = "<Code v={`<a id=\"getting-started\">x</a>`} />";
+            let source = format!("{LINK}\n<div>\n{element}\n{code}\n</div>\n");
+            assert_unedited(file, &source, &["BROKEN 1 #Getting_Started"]).await;
+            let link = format!("[x]({file}#Getting_Started)\n");
+            let report = scan(&[(file, &source), ("b.md", &link)]).await;
+            assert!(fix::changes(&report).is_empty(), "{source}");
+        }
+    }
+    // Other generators give this heading the anchor of the link.
+    let source = "<a id=\"foo--bar\"></a>\n\n<F title=\"the users' files\" glob='{/*.md,x}' />\n\n\
+                  # Foo & Bar\n\n{/* c */}\n\n[x](#foo-bar)\n";
+    let (_, diff) = outcome("a.mdx", source).await;
+    assert_eq!(diff, "");
+}
+
 /// Even where a string is not recognised, no valid link is edited.
 #[tokio::test]
 async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {

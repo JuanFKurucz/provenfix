@@ -42,32 +42,53 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
 /// Extracts links from MDX: like [`markdown`], without comments in braces.
 pub fn mdx(source: &str) -> Vec<Link> {
     let scan = Scan::new(source, true);
-    let mut found = links(&scan.text, true);
-    // What was taken for a comment or a component may be something else, and
-    // that can turn a code sample into a link. An editable link must be one in
-    // the original text too.
-    let original: Option<HashSet<_>> = (scan.text != source).then(|| {
-        let editable = links(source, true).into_iter().filter(|l| l.editable);
-        editable.map(|l| (l.range.start, l.range.end)).collect()
-    });
+    let mut found = links(&scan.text, true, true);
     for link in &mut found {
-        let range = (link.range.start, link.range.end);
-        link.editable &=
-            !scan.in_doubt(range.0) && original.as_ref().is_none_or(|links| links.contains(&range));
+        link.editable &= !scan.in_doubt(link.range.start);
+    }
+    // What was taken for a comment or a component may be something else, and
+    // that can turn a code sample into a link.
+    if scan.text != source {
+        confirm(&mut found, links(source, true, true));
+    }
+    if has_raw_text(source) {
+        confirm(&mut found, links(source, true, false));
     }
     found
 }
 
 /// Extracts links from Markdown, ignoring code blocks and code spans.
 pub fn markdown(source: &str) -> Vec<Link> {
-    links(source, false)
+    let mut found = links(source, false, true);
+    if has_raw_text(source) {
+        confirm(&mut found, links(source, false, false));
+    }
+    found
 }
 
-fn links(source: &str, mdx: bool) -> Vec<Link> {
+/// Keeps a link editable only if another reading of the document agrees. What
+/// one reading skips can move the point where the text after it is understood.
+fn confirm(found: &mut [Link], other: Vec<Link>) {
+    let agreed: HashSet<_> = other
+        .into_iter()
+        .filter(|link| link.editable)
+        .map(|link| (link.range.start, link.range.end))
+        .collect();
+    for link in found {
+        link.editable &= agreed.contains(&(link.range.start, link.range.end));
+    }
+}
+
+/// With `skip_raw`, the content of raw text elements is not read.
+fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let (bom, body) = strip_bom(source);
     let parser = Parser::new_ext(body, markdown_options());
     let mut links = Vec::new();
-    let mut raw = RawText::new(body, mdx);
+    let mut raw = if skip_raw {
+        RawText::new(body, mdx)
+    } else {
+        RawText::default()
+    };
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
@@ -621,9 +642,18 @@ struct RawTag {
     quoted: bool,
 }
 
+/// Whether a tag of a raw text element may be in the document.
+pub(crate) fn has_raw_text(source: &str) -> bool {
+    source.match_indices('<').any(|(at, _)| {
+        let rest = &source.as_bytes()[at + 1..];
+        tag_name(rest.strip_prefix(b"/").unwrap_or(rest), &RAW_TEXT).is_some()
+    })
+}
+
 /// Finds where raw text elements end. Prose often names these tags, so an
 /// element counts only when its end is certain. Otherwise nothing is skipped
-/// and the links that follow are not editable.
+/// and the links that follow are not editable. The default one skips nothing.
+#[derive(Default)]
 pub(crate) struct RawText {
     /// End of the content being passed over.
     pub(crate) until: usize,

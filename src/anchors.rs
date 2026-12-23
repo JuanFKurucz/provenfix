@@ -1,6 +1,6 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
-use crate::extract::{RawText, Scan, html_attributes, markdown_options, strip_bom};
+use crate::extract::{RawText, Scan, has_raw_text, html_attributes, markdown_options, strip_bom};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -21,29 +21,43 @@ pub struct Anchors {
 impl Anchors {
     /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
-        let mut anchors = Self::collect(&Scan::new(source, true), true);
+        let mut anchors = Self::collect(&Scan::new(source, true), true, true);
         // What was taken for a comment may be text on the page, and it may hide
-        // the start of a code sample. Propose only what the original shows too.
+        // the start of a code sample.
         let all = Self::of(source);
-        let (shown, doubtful) = std::mem::take(&mut anchors.canonical)
-            .into_iter()
-            .partition(|a| all.canonical.contains(a));
-        anchors.canonical = shown;
-        for anchor in doubtful {
-            anchors.add(anchor, true);
-        }
-        anchors.rivals.extend(all.canonical);
-        anchors.rivals.extend(all.rivals);
         anchors.unreadable |= all.unreadable;
+        anchors.confirm(all);
         anchors
     }
 
     /// Collects heading slugs, explicit heading ids and HTML `id`/`name` values.
     pub fn of(source: &str) -> Self {
-        Self::collect(&Scan::new(source, false), false)
+        let scan = Scan::new(source, false);
+        let mut anchors = Self::collect(&scan, false, true);
+        if has_raw_text(source) {
+            anchors.confirm(Self::collect(&scan, false, false));
+        }
+        anchors
     }
 
-    fn collect(scan: &Scan, mdx: bool) -> Self {
+    /// Proposes only what another reading of the document has too. An anchor
+    /// that only the other one has makes a similar repair uncertain.
+    fn confirm(&mut self, other: Self) {
+        let (agreed, doubtful) = std::mem::take(&mut self.canonical)
+            .into_iter()
+            .partition(|a| other.canonical.contains(a));
+        self.canonical = agreed;
+        for anchor in doubtful {
+            self.add(anchor, true);
+        }
+        let more = other.variants.into_iter();
+        self.rivals
+            .extend(more.filter(|a| !self.variants.contains(a)));
+        self.rivals.extend(other.canonical);
+        self.rivals.extend(other.rivals);
+    }
+
+    fn collect(scan: &Scan, mdx: bool, skip_raw: bool) -> Self {
         let (bom, body) = strip_bom(&scan.text);
         // Where the values that were read start.
         let mut read = HashSet::new();
@@ -52,7 +66,11 @@ impl Anchors {
         let mut heading: Option<String> = None;
         let mut image = 0usize;
         let mut quotes = 0usize;
-        let mut raw = RawText::new(body, mdx);
+        let mut raw = if skip_raw {
+            RawText::new(body, mdx)
+        } else {
+            RawText::default()
+        };
         // The current heading is in a raw text element or a possible comment.
         let mut hidden = false;
         for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
