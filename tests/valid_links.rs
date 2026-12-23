@@ -266,6 +266,47 @@ async fn mdx_comments_prove_nothing() {
 }
 
 #[tokio::test]
+async fn comment_signs_in_strings_and_code_hide_nothing() {
+    let page = |open: &str, close: &str| {
+        format!(
+            "{open}\n\n<a id=\"Getting_Started\"></a>\n\n[gone](gone.md)\n\n{close}\n\n{HEADING}{LINK}"
+        )
+    };
+    let list = "- Press ` to open the console.\n- Open a comment with `{/*`.";
+    for source in [
+        page("<Code open=\"{/*\" />", "<Code close=\"*/}\" />"),
+        page("<Code open=\"a {/*\" />", "<Code close=\"*/}\" />"),
+        page("<Code open='{/*' />", "<Code close='*/}' />"),
+        page("---\nglob: \"{/*.md,x}\"\n---", "Files: `docs/**/*.md`"),
+        page("---\nglob: {/*.md,x}\n---", "It ends with `*/}`."),
+        page(
+            "export const pages = glob('{/*,/docs/*}.md')",
+            "Then `glob('**/*.md')`.",
+        ),
+        page(list, "- Close it with `*/}`."),
+    ] {
+        let (found, diff) = outcome("a.mdx", &source).await;
+        assert_eq!(found.len(), 1, "{source}\n{found:?}");
+        assert!(found[0].ends_with(" gone.md"), "{found:?}");
+        assert!(found[0].starts_with("BROKEN "), "{found:?}");
+        assert_eq!(diff, "", "{source}");
+    }
+}
+
+#[tokio::test]
+async fn a_link_to_a_folder_named_like_a_tag_is_no_tag() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("Style")).unwrap();
+    fs::write(dir.path().join("Style/a b.md"), "").unwrap();
+    let source = "[x](<Style/a b.md>) [y][z]\n\n[z]: <Style/a b.md>\n";
+    fs::write(dir.path().join("a.mdx"), source).unwrap();
+    let report = run(dir.path(), provenfix::Options::default())
+        .await
+        .unwrap();
+    assert!(report.findings.is_empty(), "{}", report.render());
+}
+
+#[tokio::test]
 async fn mdx_comments_do_not_hide_visible_content() {
     // Comment syntax in code or escaped, an unclosed comment, and Markdown.
     for (name, before) in [
@@ -408,6 +449,7 @@ async fn other_mdx_comment_forms_are_not_edited() {
         "{// [go](#Getting_Started)\n}",
         "{/* #[go](#Getting_Started) */}",
         "{/* a */ /* [go](#Getting_Started) */}",
+        "{/* it's \"open */} {/* [go](#Getting_Started) */}",
     ] {
         assert_unedited("a.mdx", &format!("{HEADING}{comment}\n"), &[]).await;
     }

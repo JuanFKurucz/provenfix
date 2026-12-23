@@ -68,7 +68,10 @@ impl Anchors {
                     anchors.variants.extend(found.drain(..).map(|l| l.url));
                     anchors.unreadable |=
                         html_attributes(body, range, quotes, names, Some(&mut raw), &mut found);
-                    anchors.canonical.extend(found.into_iter().map(|l| l.url));
+                    for link in found {
+                        let hidden = scan.in_doubt(link.range.start + bom);
+                        anchors.add(link.url, hidden);
+                    }
                 }
                 Event::Start(Tag::BlockQuote(_)) => quotes += 1,
                 Event::End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),

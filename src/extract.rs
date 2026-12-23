@@ -232,10 +232,32 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
     let last_close = source.rfind("*/").unwrap_or(0);
     let mut doubtful = 0;
     let first = strip_bom(source).0;
+    // Start of the line, and the end of the frontmatter or module code around it.
+    let mut line_start = first;
+    // The quote that is open on the line, and how far the line was read for it.
+    let mut string = (first, None);
+    let mut code_end = if mdx {
+        frontmatter_end(source, first)
+    } else {
+        first
+    };
     i = first;
     while i < bytes.len() {
         if i == first || bytes[i - 1] == b'\n' {
             let line = source[i..].split_inclusive('\n').next().unwrap_or_default();
+            line_start = i;
+            string = (i, None);
+            if mdx
+                && i >= code_end
+                && (line.starts_with("import ") || line.starts_with("export "))
+                && (i == code_end || source[first..i].lines().next_back().is_none_or(is_blank))
+            {
+                let lines = source[i..].split_inclusive('\n');
+                code_end = i + lines
+                    .take_while(|l| !is_blank(l))
+                    .map(str::len)
+                    .sum::<usize>();
+            }
             let quoted = line.trim_start_matches([' ', '\t', '>']);
             let quotes = line[..line.len() - quoted.len()].matches('>').count();
             if let Some((marker, length, depth)) = fence
@@ -278,13 +300,24 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 let next = same.get(same.partition_point(|&at| at <= i));
                 i += run;
                 if let Some(&close) = next.filter(|&&at| at < paragraph_end) {
+                    // The backticks may be in different list items, so a string
+                    // is looked for again from the start of the new line.
+                    if let Some(newline) = source[i..close].rfind('\n') {
+                        line_start = i + newline + 1;
+                        string = (line_start, None);
+                    }
                     i = close + run;
                 }
             }
             b'{' if mdx => {
+                // In a string or in code, `{/*` may not start a comment.
+                let certain = i >= code_end && !in_string(bytes, &mut string, i);
                 i += 1;
                 depth += 1;
                 loop {
+                    if !certain || i < doubtful {
+                        break;
+                    }
                     let start = i + bytes[i..].len() - bytes[i..].trim_ascii_start().len();
                     if bytes[start..].starts_with(b"//") {
                         i = source[start..]
@@ -294,10 +327,17 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                         let Some(length) = source[start + 2..].find("*/") else {
                             break;
                         };
-                        i = start + 2 + length + 2;
+                        let end = start + 2 + length + 2;
+                        // Only braces or another comment can follow a comment here.
+                        if !matches!(bytes[end..].trim_ascii_start().first(), Some(b'}' | b'/')) {
+                            break;
+                        }
+                        i = end;
                     } else {
                         break;
                     }
+                    // Quotes inside the comment open no string after it.
+                    string = (i, None);
                     let comment = source[start + 2..i].trim_end_matches("*/").trim();
                     let id = comment.strip_prefix('#').is_some_and(|id| {
                         id.chars()
@@ -325,9 +365,13 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 }
             }
             b'<' if mdx => {
+                // `[x](<Style/a.md>)` and `[x]: <Style/a.md>` are not tags.
+                let before = source[line_start..i].trim_end();
+                let destination = before.ends_with("](") || before.ends_with("]:");
                 i += 1 + usize::from(bytes.get(i + 1) == Some(&b'/'));
                 // In MDX a capital makes the name a component.
-                if bytes.get(i).is_some_and(u8::is_ascii_uppercase)
+                if !destination
+                    && bytes.get(i).is_some_and(u8::is_ascii_uppercase)
                     && tag_name(
                         &bytes[i..],
                         &["script", "style", "textarea", "title", "pre"],
@@ -355,6 +399,50 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
         }
     }
     String::from_utf8(out).expect("whole characters were replaced")
+}
+
+/// The end of the YAML or TOML frontmatter, or `first` if there is none.
+fn frontmatter_end(source: &str, first: usize) -> usize {
+    let mut lines = source[first..].split_inclusive('\n');
+    let Some(open) = lines
+        .next()
+        .filter(|l| matches!(l.trim_end(), "---" | "+++"))
+    else {
+        return first;
+    };
+    let mut end = first + open.len();
+    for line in lines {
+        end += line.len();
+        if line.trim_end() == open.trim_end() {
+            return end;
+        }
+    }
+    first
+}
+
+fn is_blank(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+/// Whether a string or code span is open at `to`. Continues from the position
+/// in `state`, on the same line. An apostrophe counts only where a string can
+/// start.
+fn in_string(bytes: &[u8], state: &mut (usize, Option<u8>), to: usize) -> bool {
+    let (from, open) = state;
+    for at in *from..to {
+        let byte = bytes[at];
+        match *open {
+            Some(quote) if byte == quote => *open = None,
+            Some(_) => {}
+            None if matches!(byte, b'"' | b'`') => *open = Some(byte),
+            None if byte == b'\'' && at > 0 && b"=([{,:".contains(&bytes[at - 1]) => {
+                *open = Some(byte);
+            }
+            None => {}
+        }
+    }
+    *from = to.max(*from);
+    open.is_some()
 }
 
 fn run_length(bytes: &[u8], wanted: u8) -> usize {
