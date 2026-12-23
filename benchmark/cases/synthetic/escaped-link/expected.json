@@ -1,0 +1,16 @@
+{
+  "about": "The link is written with an escape. It means #Install_Steps, and one heading matches.",
+  "issues": [
+    27
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Install\\_Steps",
+      "kind": "heading",
+      "answer": "repair",
+      "to": "#install-steps"
+    }
+  ]
+}

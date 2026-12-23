@@ -1,0 +1,13 @@
+{
+  "about": "MkDocs joins repeated hyphens, so the anchor of --verbose is -verbose.",
+  "issues": [],
+  "links": [
+    {
+      "file": "docs/a.md",
+      "line": 3,
+      "url": "#-verbose",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

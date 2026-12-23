@@ -1,0 +1,13 @@
+{
+  "about": "The name of a meta tag is not a place on the page.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Install_Steps",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

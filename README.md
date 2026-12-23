@@ -315,6 +315,11 @@ Behaviour:
   or review and close the previous PR before switching scope. For an older
   PR without a digest, review it manually and merge or close it first.
   Read-only previews can still compare different scopes.
+- The commit holds the repairs and nothing else. If Git would store more
+  changes, for example new line endings, the run stops before pushing. It
+  also stops when a repaired document uses a Git filter or encoding, such
+  as Git LFS or `ident`. Messages from Git and `gh` go to the job summary when
+  a run fails.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,
@@ -334,7 +339,8 @@ Documentation is untrusted input, and so is every server it links to.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
   answers and on every redirect hop. Environment proxies are ignored.
-- The GitHub token is sent by the binary to `https://api.github.com` only.
+- The binary sends the GitHub token to `https://api.github.com` only, and only
+  for its own lookups. Links in documents are checked without it.
 - Symlinks cannot lead a read or a write outside the root.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
 - The crate forbids `unsafe` code.

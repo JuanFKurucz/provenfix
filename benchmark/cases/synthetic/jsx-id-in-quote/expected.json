@@ -1,0 +1,15 @@
+{
+  "about": "The tag continues on the next line of a quote, with no space after the sign.",
+  "issues": [
+    48
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 6,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

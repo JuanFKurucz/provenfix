@@ -1,0 +1,13 @@
+{
+  "about": "An image cannot show a heading. Changing the fragment repairs nothing.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Getting_Started",
+      "kind": "image",
+      "answer": "broken"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+.. testcode::
+
+   get("https://a.example/old")

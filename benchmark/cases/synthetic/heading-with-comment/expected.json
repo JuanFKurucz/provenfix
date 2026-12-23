@@ -1,0 +1,13 @@
+{
+  "about": "GitHub keeps the space before the comment, so the anchor ends in a hyphen.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#features-",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

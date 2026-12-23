@@ -1,0 +1,21 @@
+{
+  "about": "1-12 is version 1.12. 11-2 is another version, although the digits are the same.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#v1-12",
+      "kind": "heading",
+      "answer": "repair",
+      "to": "#v112"
+    },
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#v11-2",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

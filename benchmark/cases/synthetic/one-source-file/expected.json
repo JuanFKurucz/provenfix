@@ -1,0 +1,16 @@
+{
+  "about": "Control for two-source-files: only one file can be the target on this Docusaurus site.",
+  "issues": [
+    31
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "guide#Getting_Started",
+      "kind": "relative",
+      "answer": "repair",
+      "to": "guide#getting-started"
+    }
+  ]
+}

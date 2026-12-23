@@ -1,0 +1,13 @@
+{
+  "about": "A temporary redirect says that the old address stays.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://old.example/guide/x",
+      "kind": "web",
+      "answer": "fine"
+    }
+  ]
+}

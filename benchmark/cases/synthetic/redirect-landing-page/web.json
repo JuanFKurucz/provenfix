@@ -1,0 +1,10 @@
+{
+  "https://a.example/guide/x": {
+    "status": 301,
+    "location": "https://a.example/en/"
+  },
+  "https://a.example/en/": {
+    "status": 200,
+    "body": "<title>Home</title>"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "about": "On a Docusaurus site the heading sets its own id, so no page has the anchor getting-started.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#gs",
+      "kind": "heading",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

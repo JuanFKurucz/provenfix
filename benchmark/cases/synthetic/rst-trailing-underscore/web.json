@@ -1,0 +1,18 @@
+{
+  "https://a.example/x_": {
+    "status": 301,
+    "location": "https://a.example/x_.html"
+  },
+  "https://a.example/x_.html": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  },
+  "https://a.example/x": {
+    "status": 301,
+    "location": "https://a.example/x.html"
+  },
+  "https://a.example/x.html": {
+    "status": 200,
+    "body": "<title>Other</title>"
+  }
+}

@@ -219,7 +219,8 @@ impl Chain {
 struct HostGate {
     slots: Semaphore,
     next: Mutex<Instant>,
-    paused_until: Mutex<Option<Instant>>,
+    /// Without and with the token, which have separate quotas.
+    paused_until: [Mutex<Option<Instant>>; 2],
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
@@ -297,7 +298,7 @@ impl Net {
                 Arc::new(HostGate {
                     slots: Semaphore::new(HOST_CONCURRENCY),
                     next: Mutex::new(Instant::now()),
-                    paused_until: Mutex::new(None),
+                    paused_until: Default::default(),
                 })
             })
             .clone()
@@ -305,9 +306,15 @@ impl Net {
 
     /// One request without following redirects, retried with backoff on
     /// rate limiting, gateway errors, timeouts and connection failures.
-    async fn once(&self, method: &Method, url: &Url) -> Result<Response, Failure> {
+    async fn once(&self, method: &Method, url: &Url, lookup: bool) -> Result<Response, Failure> {
         self.guard(url)?;
         let gate = self.gate(url);
+        let token = if lookup {
+            self.authorization(url)
+        } else {
+            None
+        };
+        let paused_until = &gate.paused_until[usize::from(token.is_some())];
         let mut attempt = 0;
         loop {
             let outcome = {
@@ -320,7 +327,7 @@ impl Net {
                     start
                 };
                 tokio::time::sleep_until(start).await;
-                if lock(&gate.paused_until).is_some_and(|until| Instant::now() < until) {
+                if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
                 let _global = self.global.acquire().await;
@@ -329,7 +336,7 @@ impl Net {
                     .client
                     .request(method.clone(), url.clone())
                     .header(ACCEPT, "text/html,application/json;q=0.9,*/*;q=0.8");
-                if let Some(value) = self.authorization(url) {
+                if let Some(value) = &token {
                     request = request.header(AUTHORIZATION, value);
                 }
                 request.send().await.map_err(|e| classify(&e))
@@ -344,7 +351,7 @@ impl Net {
             if let Ok(response) = &outcome
                 && let Some(pause) = pause_asked(response)
             {
-                *lock(&gate.paused_until) = Some(Instant::now() + pause);
+                *lock(paused_until) = Some(Instant::now() + pause);
                 return outcome;
             }
             let wait = match &outcome {
@@ -376,12 +383,23 @@ impl Net {
     }
 
     /// Sends `method` to `url` and follows redirects by hand, guarding each hop.
+    /// Never sends the token.
     pub async fn follow(&self, method: Method, url: &Url) -> Result<Chain, Failure> {
+        self.chain(method, url, false).await
+    }
+
+    /// Follows a GitHub API lookup made by provenfix itself. Only these carry
+    /// the token; links from documents go through [`Net::follow`].
+    pub(crate) async fn look_up(&self, url: &Url) -> Result<Chain, Failure> {
+        self.chain(Method::GET, url, true).await
+    }
+
+    async fn chain(&self, method: Method, url: &Url, lookup: bool) -> Result<Chain, Failure> {
         let mut url = url.clone();
         url.set_fragment(None);
         let mut hops = Vec::new();
         loop {
-            let response = self.once(&method, &url).await?;
+            let response = self.once(&method, &url, lookup).await?;
             let status = response.status();
             if !matches!(
                 status,
@@ -477,6 +495,32 @@ mod tests {
     use super::*;
     use wiremock::matchers::any;
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn links_do_not_use_up_the_quota_of_lookups() {
+        let server = MockServer::start().await;
+        let spent = ResponseTemplate::new(403).insert_header("x-ratelimit-remaining", "0");
+        Mock::given(wiremock::matchers::path("/spent"))
+            .respond_with(spent)
+            .mount(&server)
+            .await;
+        let base = Url::parse(&server.uri()).unwrap();
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            host_interval: Duration::ZERO,
+            github_api: base.clone(),
+            github_token: Some("test-token".into()),
+            ..Options::default()
+        })
+        .unwrap();
+        let (spent, other) = (base.join("spent").unwrap(), base.join("other").unwrap());
+        assert_eq!(net.follow(Method::GET, &spent).await.unwrap().status(), 403);
+        assert!(net.follow(Method::GET, &other).await.is_err());
+        assert_eq!(net.look_up(&other).await.unwrap().status(), 404);
+        // The quota of the lookups pauses them in the same way.
+        assert_eq!(net.look_up(&spent).await.unwrap().status(), 403);
+        assert!(net.look_up(&other).await.is_err());
+    }
 
     #[test]
     fn retry_after_cannot_stall_a_retry() {

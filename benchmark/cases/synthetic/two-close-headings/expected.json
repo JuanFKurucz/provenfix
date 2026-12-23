@@ -1,0 +1,13 @@
+{
+  "about": "Two headings have the same letters. Nothing says which one is meant.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#set_up",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

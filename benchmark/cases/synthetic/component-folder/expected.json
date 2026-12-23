@@ -1,0 +1,15 @@
+{
+  "about": "The folder has the name of an HTML element. The file exists.",
+  "issues": [
+    48
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 1,
+      "url": "Style/a b.md",
+      "kind": "relative",
+      "answer": "fine"
+    }
+  ]
+}

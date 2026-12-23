@@ -1,0 +1,14 @@
+{
+  "https://a.example/long-name": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  },
+  "https://a.example/long-": {
+    "status": 301,
+    "location": "https://a.example/long-.html"
+  },
+  "https://a.example/long-.html": {
+    "status": 200,
+    "body": "<title>Other</title>"
+  }
+}

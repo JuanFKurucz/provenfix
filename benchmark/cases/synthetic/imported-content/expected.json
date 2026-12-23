@@ -1,0 +1,15 @@
+{
+  "about": "The imported part has the id that the link names. The similar heading is another place.",
+  "issues": [
+    36
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "b.mdx#Quick_Start",
+      "kind": "relative",
+      "answer": "fine"
+    }
+  ]
+}

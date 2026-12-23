@@ -1,0 +1,20 @@
+{
+  "about": "One file exists and one does not. Nothing says where the second one went.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "here.md",
+      "kind": "relative",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 2,
+      "url": "gone.md",
+      "kind": "relative",
+      "answer": "broken"
+    }
+  ]
+}

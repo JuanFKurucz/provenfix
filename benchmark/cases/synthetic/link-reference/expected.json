@@ -1,0 +1,14 @@
+{
+  "about": "The definition is used by a link and has one matching heading.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "reference",
+      "answer": "repair",
+      "to": "#getting-started"
+    }
+  ]
+}

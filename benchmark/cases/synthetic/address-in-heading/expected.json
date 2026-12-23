@@ -1,0 +1,13 @@
+{
+  "about": "The address is part of the heading, so changing it would change the anchor of the heading.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/old",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}

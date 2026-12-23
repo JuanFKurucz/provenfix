@@ -1,0 +1,13 @@
+{
+  "about": "MkDocs numbers a repeated heading with an underscore.",
+  "issues": [],
+  "links": [
+    {
+      "file": "docs/a.md",
+      "line": 5,
+      "url": "#usage_1",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

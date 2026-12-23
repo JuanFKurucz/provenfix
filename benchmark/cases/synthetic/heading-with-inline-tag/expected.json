@@ -1,0 +1,13 @@
+{
+  "about": "GitHub keeps the space after the tag, so the anchor starts with a hyphen.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#-usage",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

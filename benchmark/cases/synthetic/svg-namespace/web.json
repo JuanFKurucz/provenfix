@@ -1,0 +1,10 @@
+{
+  "http://www.w3.org/2000/svg": {
+    "status": 301,
+    "location": "https://www.w3.org/2000/svg"
+  },
+  "https://www.w3.org/2000/svg": {
+    "status": 200,
+    "body": "<title>SVG</title>"
+  }
+}

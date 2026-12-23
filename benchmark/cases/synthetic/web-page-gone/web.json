@@ -1,0 +1,5 @@
+{
+  "https://a.example/gone": {
+    "status": 404
+  }
+}

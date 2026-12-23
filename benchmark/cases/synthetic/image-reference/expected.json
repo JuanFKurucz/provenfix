@@ -1,0 +1,13 @@
+{
+  "about": "The definition is used only by an image, which cannot show a heading.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "image",
+      "answer": "broken"
+    }
+  ]
+}

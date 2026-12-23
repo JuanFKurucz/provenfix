@@ -1,0 +1,17 @@
+{
+  "about": "The site moved to a new host and kept every path.",
+  "issues": [
+    35
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://old.example/guide/x",
+      "kind": "web",
+      "answer": "repair",
+      "to": "https://new.example/guide/x",
+      "works": true
+    }
+  ]
+}

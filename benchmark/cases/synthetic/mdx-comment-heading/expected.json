@@ -1,0 +1,15 @@
+{
+  "about": "The only matching heading is inside a comment, so it proves nothing.",
+  "issues": [
+    41
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

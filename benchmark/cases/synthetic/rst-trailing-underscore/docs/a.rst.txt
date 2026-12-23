@@ -1,0 +1,3 @@
+See `the page`_.
+
+.. _the page: https://a.example/x_

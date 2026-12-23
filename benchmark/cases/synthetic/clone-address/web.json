@@ -1,0 +1,10 @@
+{
+  "https://github.com/o/r.git": {
+    "status": 301,
+    "location": "https://github.com/o/r"
+  },
+  "https://github.com/o/r": {
+    "status": 200,
+    "body": "<title>r</title>"
+  }
+}

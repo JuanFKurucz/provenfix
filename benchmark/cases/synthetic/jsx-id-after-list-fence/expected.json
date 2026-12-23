@@ -1,0 +1,15 @@
+{
+  "about": "The code block ends with its list item. The id after it is real.",
+  "issues": [
+    48
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 8,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}
