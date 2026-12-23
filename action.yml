@@ -1,5 +1,5 @@
-name: linkmender
-description: Fix broken documentation links with provable replacements, in one pull request.
+name: provenfix
+description: Code and documentation quality. Fixes broken documentation links it can prove, in one pull request.
 inputs:
   path:
     description: Directory to scan, relative to the workspace.
@@ -18,17 +18,17 @@ runs:
   steps:
     # Built from this action's own directory: cargo must never see the
     # configuration files of the repository being scanned. No token here.
-    - name: Build linkmender
+    - name: Build provenfix
       shell: bash
       working-directory: ${{ github.action_path }}
       env:
-        CARGO_TARGET_DIR: ${{ runner.temp }}/linkmender-target
+        CARGO_TARGET_DIR: ${{ runner.temp }}/provenfix-target
       run: cargo build --release --locked
     - name: Fix links
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
-        LINKMENDER: ${{ runner.temp }}/linkmender-target/release/linkmender
+        PROVENFIX: ${{ runner.temp }}/provenfix-target/release/provenfix
         INPUT_PATH: ${{ inputs.path }}
         INPUT_ALLOW: ${{ inputs.allow }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}

@@ -1,4 +1,4 @@
-# Working on linkmender
+# Working on provenfix
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 This is a Rust 2024 CLI, library and Linux composite Action. Use Cargo with

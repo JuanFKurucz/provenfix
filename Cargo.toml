@@ -1,9 +1,9 @@
 [package]
-name = "linkmender"
+name = "provenfix"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Finds broken links in documentation and applies only the fixes it can prove."
+description = "Code and documentation quality tool. Its first feature fixes broken documentation links it can prove."
 readme = "README.md"
 keywords = ["links", "markdown", "documentation", "ci"]
 categories = ["command-line-utilities", "development-tools"]

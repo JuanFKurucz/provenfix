@@ -1,14 +1,17 @@
-//! Command line front end of linkmender.
+//! Command line front end of provenfix.
 
 #![forbid(unsafe_code)]
 
 use clap::{Args, Parser, Subcommand};
-use linkmender::{Error, Options, fix};
+use provenfix::{Error, Options, fix};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Finds broken documentation links and applies only the fixes it can prove.
+/// Code and documentation quality tool.
+///
+/// Its first feature finds broken documentation links and applies only the
+/// fixes it can prove.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -46,7 +49,7 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             // If stderr is gone too there is nobody left to tell.
-            let _ = writeln!(std::io::stderr(), "linkmender: {error}");
+            let _ = writeln!(std::io::stderr(), "provenfix: {error}");
             ExitCode::from(2)
         }
     }
@@ -63,7 +66,7 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
         ..Options::default()
     };
     let runtime = tokio::runtime::Runtime::new()?;
-    let report = runtime.block_on(linkmender::run(&scope.root, options))?;
+    let report = runtime.block_on(provenfix::run(&scope.root, options))?;
     let mut out = std::io::stdout().lock();
     match command {
         Command::Check(_) => {

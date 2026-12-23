@@ -29,8 +29,8 @@ Only the latest release and the `main` branch receive fixes.
 
 | Threat | Answer |
 | --- | --- |
-| Code in the repository gets executed | linkmender only reads files. The action builds linkmender from its own directory, so the repository's cargo or toolchain configuration is never loaded. Git runs with hooks and fsmonitor disabled. |
-| A link or redirect reaches an internal service (SSRF) | Only `http` and `https`. Literal addresses are checked before every request, including each redirect hop. Names are resolved by linkmender's resolver, and the connection uses exactly the addresses it approved, which closes DNS rebinding. A name with any non-public answer is refused. Environment proxies are ignored. |
+| Code in the repository gets executed | provenfix only reads files. The action builds provenfix from its own directory, so the repository's cargo or toolchain configuration is never loaded. Git runs with hooks and fsmonitor disabled. |
+| A link or redirect reaches an internal service (SSRF) | Only `http` and `https`. Literal addresses are checked before every request, including each redirect hop. Names are resolved by provenfix's resolver, and the connection uses exactly the addresses it approved, which closes DNS rebinding. A name with any non-public answer is refused. Environment proxies are ignored. |
 | Cloud metadata is read | Link-local, unique-local and carrier-grade NAT ranges are non-public, and so is Azure's `168.63.129.16`. |
 | The token leaks | The binary attaches it only to requests whose origin is `https://api.github.com`, including after redirects. The action does not expose it to the build step, passes it to git through the environment, masks its encoded form and refuses any server other than github.com. |
 | A symlink leads outside the root | Symlinks are not followed during the walk. A link target is canonicalised and must stay inside the root before it is read. Writes require the same regular file, unchanged, inside the root. The action requires the scanned path to resolve inside the workspace. |
@@ -46,14 +46,14 @@ Only the latest release and the `main` branch receive fixes.
   permanent redirect to a page of their choice, and that is, formally, proof.
   Review the pull request before merging; every change shows its redirect
   chain.
-- linkmender does not judge page content. A server that answers 200 for a
+- provenfix does not judge page content. A server that answers 200 for a
   missing page is believed.
 - Checking a link tells its server that someone checked it, and from which
   address.
-- The action compiles linkmender and its dependencies on the runner. A
+- The action compiles provenfix and its dependencies on the runner. A
   compromised dependency version recorded in `Cargo.lock` would run there.
 - A workflow that runs many tools in one job shares the runner between them.
-  Give linkmender its own job.
+  Give provenfix its own job.
 - There is no overall limit on the number of links. Set `timeout-minutes` on
   the job.
 

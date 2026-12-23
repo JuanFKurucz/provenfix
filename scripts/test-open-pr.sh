@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exercises open-pr.sh against a local bare repository and a stand-in for `gh`.
-# Nothing leaves the machine. Usage: scripts/test-open-pr.sh path/to/linkmender
+# Nothing leaves the machine. Usage: scripts/test-open-pr.sh path/to/provenfix
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -36,7 +36,7 @@ printf '# One Two\r\n\r\n[x](#One_Two) @someone\r\n' >docs/a.md
 git add --all
 git -c user.email= commit --quiet --message start
 
-export PATH="$work/bin:$PATH" LINKMENDER="$binary"
+export PATH="$work/bin:$PATH" PROVENFIX="$binary"
 export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r
 export GITHUB_EVENT_NAME=schedule GITHUB_WORKSPACE="$work/checkout"
 export RUNNER_TEMP="$work/tmp" GITHUB_STEP_SUMMARY="$work/summary.md"
@@ -70,10 +70,10 @@ grep -q '^    +\[x\](#one-two)' "$GITHUB_STEP_SUMMARY" || fail "dry run summary 
 
 run || fail "run failed: $(cat "$work/out.log")"
 grep -q 'pr create' "$GH_LOG" || fail "no pull request created"
-pushed=$(git -C "$work/remote.git" show linkmender/fixes:docs/a.md)
+pushed=$(git -C "$work/remote.git" show provenfix/fixes:docs/a.md)
 [ "$pushed" = $'# One Two\r\n\r\n[x](#one-two) @someone\r' ] || fail "unexpected content pushed"
-grep -q '^      + #one-two' "$RUNNER_TEMP/linkmender-body.md" || fail "body lacks the fix"
-grep -q 'only anchor' "$RUNNER_TEMP/linkmender-body.md" || fail "body lacks the evidence"
+grep -q '^      + #one-two' "$RUNNER_TEMP/provenfix-body.md" || fail "body lacks the fix"
+grep -q 'only anchor' "$RUNNER_TEMP/provenfix-body.md" || fail "body lacks the evidence"
 grep -q 'test-token' "$work/out.log" "$GITHUB_STEP_SUMMARY" "$GH_LOG" && fail "token printed"
 
 reset

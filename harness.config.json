@@ -1,6 +1,6 @@
 {
   "schema_version": "0.1",
-  "repo_id": "JuanFKurucz/linkmender",
+  "repo_id": "JuanFKurucz/provenfix",
   "package_manager": "cargo",
   "commands": {
     "setup": "cargo fetch --locked",

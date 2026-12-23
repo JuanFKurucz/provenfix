@@ -1,8 +1,8 @@
 //! Behaviour of whole runs against local mock servers and temporary trees.
 
-use linkmender::net::{Failure, Net, Options};
-use linkmender::prove::{judge_target, same_page};
-use linkmender::{Report, Verdict, fix, run};
+use provenfix::net::{Failure, Net, Options};
+use provenfix::prove::{judge_target, same_page};
+use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
@@ -378,7 +378,7 @@ async fn symlinks_do_not_escape_the_root() {
 #[test]
 fn command_line_exit_codes_and_diff() {
     let dir = tree(&[("a.md", "# One Two\n\n[x](#One_Two)\n")]);
-    let bin = env!("CARGO_BIN_EXE_linkmender");
+    let bin = env!("CARGO_BIN_EXE_provenfix");
     let go = |args: &[&str]| {
         Command::new(bin)
             .args(args)
@@ -401,7 +401,7 @@ fn command_line_exit_codes_and_diff() {
 #[test]
 fn hostile_text_is_neutralised_in_reports() {
     let dir = tree(&[("a.md", "[x](<gone\u{1b}[31m`.md>)\n")]);
-    let out = Command::new(env!("CARGO_BIN_EXE_linkmender"))
+    let out = Command::new(env!("CARGO_BIN_EXE_provenfix"))
         .arg("check")
         .arg(dir.path())
         .output()

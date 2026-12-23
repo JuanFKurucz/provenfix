@@ -1,6 +1,6 @@
 ---
 name: Engineering card
-about: One independently verifiable change to linkmender
+about: One independently verifiable change to provenfix
 labels: "status:backlog"
 ---
 
