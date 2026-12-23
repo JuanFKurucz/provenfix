@@ -1,0 +1,7 @@
+- Press ` to open the console.
+- Open a comment with `{/*`. See [gone](gone.md) <a id="Getting_Started"></a>
+- Close it with `*/}`.
+
+# Getting Started
+
+[go](#Getting_Started)

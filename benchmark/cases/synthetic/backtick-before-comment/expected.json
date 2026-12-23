@@ -1,0 +1,22 @@
+{
+  "about": "The backtick in the first item does not pair with the ones below. The comment signs are code.",
+  "issues": [
+    41
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 2,
+      "url": "gone.md",
+      "kind": "relative",
+      "answer": "broken"
+    },
+    {
+      "file": "a.mdx",
+      "line": 7,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

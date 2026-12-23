@@ -12,7 +12,9 @@ use std::fs;
 use std::ops::{AddAssign, Range};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use url::Url;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -510,10 +512,20 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
     let mut groups: BTreeMap<String, Score> = BTreeMap::new();
     let mut kinds: BTreeMap<String, Score> = BTreeMap::new();
     let mut wrong = BTreeSet::new();
-    for (group, folder) in &folders {
+    // Most of the time goes into starting a client per case.
+    let slots = Arc::new(Semaphore::new(4));
+    let mut tasks = Vec::new();
+    for (_, folder) in &folders {
+        let (slots, folder) = (slots.clone(), folder.clone());
+        tasks.push(tokio::spawn(async move {
+            let _slot = slots.acquire().await?;
+            score(&folder).await
+        }));
+    }
+    for ((group, folder), task) in folders.iter().zip(tasks) {
         let name = folder.strip_prefix(root.join("cases"))?;
         let name = name.to_string_lossy().replace('\\', "/");
-        let outcome = score(folder).await.map_err(|e| format!("{name}: {e}"))?;
+        let outcome = task.await?.map_err(|e| format!("{name}: {e}"))?;
         let group = if outcome.held_out {
             format!("{group}, held out")
         } else {
