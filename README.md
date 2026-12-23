@@ -114,7 +114,7 @@ BLOCKED guide.md:5
   address is not public
 NOTE guide.md:6
   #Install_Steps
-  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but is written with escapes; edit by hand
+  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but cannot be edited safely; edit by hand
 1 files, 5 links, 1 distinct external URLs: 1 fixable, 1 broken, 1 unverified, 1 blocked, 1 notes, 0 files skipped
 ```
 
@@ -210,8 +210,8 @@ For a new hook that runs both checks, use
 ## What counts as proof
 
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
-and the rest of the file stay as they are. A link written with escapes or HTML
-entities is reported, never rewritten.
+and the rest of the file stay as they are. A link written with escapes, HTML
+entities or an unquoted HTML attribute is reported, never rewritten.
 
 ### Permanent redirect
 
@@ -349,6 +349,15 @@ redirect. **Read the pull request before merging it.**
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
   includes or components are invisible.
+- HTML `id`, `name`, `href` and `src` values are read with or without quotes,
+  with character references decoded. No anchor repair is proposed for a page
+  with an `id` or `name` that cannot be read for certain, such as a JSX
+  expression.
+- The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
+  for links. After one of these with no closing tag, or closed with `/>`, links
+  are reported and never rewritten.
+- In MDX, `{/* comments */}` are ignored, except a heading id written as
+  `{/* #id */}`. An unclosed comment is read as text.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with

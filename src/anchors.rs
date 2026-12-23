@@ -1,6 +1,6 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
-use crate::extract::{html_attributes, markdown_options, strip_bom};
+use crate::extract::{RawText, html_attributes, markdown_options, mask_mdx_comments, strip_bom};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -11,9 +11,16 @@ pub struct Anchors {
     canonical: BTreeSet<String>,
     /// Spellings other renderers generate; accepted, never proposed.
     variants: HashSet<String>,
+    /// An HTML `id` or `name` could not be read, so any link may be valid.
+    unreadable: bool,
 }
 
 impl Anchors {
+    /// Collects the anchors of an MDX document, ignoring `{/* comments */}`.
+    pub fn of_mdx(source: &str) -> Self {
+        Self::of(&mask_mdx_comments(source))
+    }
+
     /// Collects heading slugs, explicit heading ids and HTML `id`/`name` values.
     pub fn of(source: &str) -> Self {
         let (_, body) = strip_bom(source);
@@ -22,17 +29,21 @@ impl Anchors {
         let mut heading: Option<String> = None;
         let mut image = 0usize;
         let mut quotes = 0usize;
+        let mut raw = RawText::new(body);
+        // The current heading is inside a raw text element.
+        let mut hidden = false;
         for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
                     heading = Some(String::new());
+                    hidden = raw.open.is_some();
                     if let Some(id) = id {
-                        anchors.canonical.insert(id.into_string());
+                        anchors.add(id.into_string(), hidden);
                     }
                 }
                 Event::End(TagEnd::Heading(_)) => {
                     if let Some(text) = heading.take() {
-                        anchors.add_heading(&text, &mut seen);
+                        anchors.add_heading(&text, hidden, &mut seen);
                     }
                 }
                 Event::Start(Tag::Image { .. }) => image += 1,
@@ -43,8 +54,13 @@ impl Anchors {
                     }
                 }
                 Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
+                    let names = &["id", "name"];
                     let mut found = Vec::new();
-                    html_attributes(body, range, quotes, &["id", "name"], &mut found);
+                    // GitHub escapes raw text tags, which makes their content real.
+                    html_attributes(body, range.clone(), quotes, names, None, &mut found);
+                    anchors.variants.extend(found.drain(..).map(|l| l.url));
+                    anchors.unreadable |=
+                        html_attributes(body, range, quotes, names, Some(&mut raw), &mut found);
                     anchors.canonical.extend(found.into_iter().map(|l| l.url));
                 }
                 Event::Start(Tag::BlockQuote(_)) => quotes += 1,
@@ -55,7 +71,15 @@ impl Anchors {
         anchors
     }
 
-    fn add_heading(&mut self, text: &str, seen: &mut HashMap<String, usize>) {
+    fn add(&mut self, anchor: String, hidden: bool) {
+        if hidden {
+            self.variants.insert(anchor);
+        } else {
+            self.canonical.insert(anchor);
+        }
+    }
+
+    fn add_heading(&mut self, text: &str, hidden: bool, seen: &mut HashMap<String, usize>) {
         let base = slug(text);
         let mut unique = base.clone();
         while seen.contains_key(&unique) {
@@ -67,7 +91,7 @@ impl Anchors {
         // Python-Markdown (MkDocs) collapses runs of separators.
         let collapsed: Vec<&str> = unique.split('-').filter(|p| !p.is_empty()).collect();
         self.variants.insert(collapsed.join("-"));
-        self.canonical.insert(unique);
+        self.add(unique, hidden);
     }
 
     /// Whether a (percent-decoded) fragment resolves in this document.
@@ -85,8 +109,12 @@ impl Anchors {
     }
 
     /// The only anchor spelling the same letters and digits as `fragment`,
-    /// ignoring case and punctuation. `None` when there are zero or several.
+    /// ignoring case and punctuation. `None` when there are zero or several, or
+    /// when the document has an HTML `id` or `name` that could not be read.
     pub fn candidate(&self, fragment: &str) -> Option<&str> {
+        if self.unreadable {
+            return None;
+        }
         let wanted = letters(fragment);
         let mut matches = self.canonical.iter().filter(|a| letters(a) == wanted);
         match (wanted.is_empty(), matches.next(), matches.next()) {

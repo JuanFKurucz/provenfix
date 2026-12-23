@@ -1,9 +1,11 @@
 //! Link extraction with exact byte positions.
 //!
 //! A link is *editable* only when the bytes in the file are literally the URL.
-//! Links written with escapes or entities are still checked, never rewritten.
+//! Links written with escapes, entities or without quotes in HTML are still
+//! checked, never rewritten.
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// A link found in a document.
@@ -37,11 +39,22 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
     }
 }
 
-/// Extracts links from Markdown or MDX, ignoring code blocks and code spans.
+/// Extracts links from MDX: like [`markdown`], without `{/* comments */}`.
+pub fn mdx(source: &str) -> Vec<Link> {
+    let mut links = markdown(&mask_mdx_comments(source));
+    for link in &mut links {
+        // A comment inside the destination is not part of the URL.
+        link.editable &= source[link.range.clone()] == link.url;
+    }
+    links
+}
+
+/// Extracts links from Markdown, ignoring code blocks and code spans.
 pub fn markdown(source: &str) -> Vec<Link> {
     let (bom, body) = strip_bom(source);
     let parser = Parser::new_ext(body, markdown_options());
     let mut links = Vec::new();
+    let mut raw = RawText::new(body);
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
@@ -61,7 +74,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
     for (event, range) in parser.into_offset_iter() {
         let previous_end = std::mem::replace(&mut last_end, range.end);
         if matches!(event, Event::Text(_)) {
-            if quiet == 0 {
+            if quiet == 0 && raw.open.is_none() {
                 match &mut text {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
@@ -91,7 +104,8 @@ pub fn markdown(source: &str) -> Vec<Link> {
             ) => {
                 quiet += 1;
                 // Reference uses are checked once, at their definition.
-                if link_type == LinkType::Autolink {
+                let real = raw.open.is_none();
+                if real && link_type == LinkType::Autolink {
                     links.push(destination(
                         body,
                         range.clone(),
@@ -102,7 +116,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
                 // The link text ends at its last child; until a child is seen
                 // it ends right after the opening `[` (or `![`).
                 last_end = range.start + 1 + usize::from(body[range.clone()].starts_with('!'));
-                open.push((link_type == LinkType::Inline).then_some((range, dest_url)));
+                open.push((real && link_type == LinkType::Inline).then_some((range, dest_url)));
             }
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 quiet = quiet.saturating_sub(1);
@@ -121,7 +135,8 @@ pub fn markdown(source: &str) -> Vec<Link> {
                 quiet = quiet.saturating_sub(1);
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
-                html_attributes(body, range, quotes, &["href", "src"], &mut links);
+                let names = &["href", "src"];
+                html_attributes(body, range, quotes, names, Some(&mut raw), &mut links);
             }
             Event::Start(Tag::BlockQuote(_)) => quotes += 1,
             Event::End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
@@ -131,7 +146,132 @@ pub fn markdown(source: &str) -> Vec<Link> {
     if let Some(done) = text {
         bare_urls(body, done, &mut links);
     }
+    if let Some(from) = raw.unclosed {
+        for link in links.iter_mut().filter(|l| l.range.start >= from) {
+            link.editable = false;
+        }
+    }
     finish(links, bom)
+}
+
+/// Blanks the `{/* comments */}` of an MDX document, except in code. Length,
+/// line breaks and the braces stay, so positions are those of the original.
+///
+/// The filler is `.`: it starts no Markdown construct and heading slugs drop it.
+pub(crate) fn mask_mdx_comments(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    // Starts of the backtick runs of each length, to pair code spans.
+    let mut ticks: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let run = run_length(&bytes[i..], b'`');
+        if run > 0 {
+            ticks.entry(run).or_default().push(i);
+        }
+        i += run.max(1);
+    }
+
+    // Marker, length and blockquote depth of the open code fence.
+    let mut fence: Option<(u8, usize, usize)> = None;
+    // Where the current paragraph ends, and with it any code span.
+    let mut paragraph_end = 0;
+    // Bytes of container markers and indentation before the line's text.
+    let mut prefix = 0;
+    let first = strip_bom(source).0;
+    i = first;
+    while i < bytes.len() {
+        if i == first || bytes[i - 1] == b'\n' {
+            let line = source[i..].split_inclusive('\n').next().unwrap_or_default();
+            let quoted = line.trim_start_matches([' ', '\t', '>']);
+            let quotes = line[..line.len() - quoted.len()].matches('>').count();
+            if let Some((marker, length, depth)) = fence
+                && quotes >= depth
+            {
+                let run = run_length(quoted.as_bytes(), marker);
+                if run >= length && quoted[run..].trim().is_empty() {
+                    fence = None;
+                }
+                i += line.len();
+                continue;
+            }
+            fence = None;
+            let text = line.trim_start_matches(|c: char| {
+                c.is_ascii_digit() || matches!(c, ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')')
+            });
+            prefix = line.len() - text.len();
+            let marker = text.bytes().next().unwrap_or_default();
+            let run = run_length(text.as_bytes(), marker);
+            if run >= 3 && (marker == b'~' || (marker == b'`' && !text[run..].contains('`'))) {
+                fence = Some((marker, run, quotes));
+                i += line.len();
+                continue;
+            }
+        }
+        match bytes[i] {
+            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 2,
+            b'`' => {
+                if i >= paragraph_end {
+                    paragraph_end = i;
+                    for line in source[i..].split_inclusive('\n') {
+                        if line.trim_start_matches([' ', '\t', '>']).trim().is_empty() {
+                            break;
+                        }
+                        paragraph_end += line.len();
+                    }
+                }
+                let run = run_length(&bytes[i..], b'`');
+                let same = ticks.get(&run).map_or(&[][..], Vec::as_slice);
+                let next = same.get(same.partition_point(|&at| at <= i));
+                i += run;
+                if let Some(&close) = next.filter(|&&at| at < paragraph_end) {
+                    i = close + run;
+                }
+            }
+            b'{' => {
+                i += 1;
+                loop {
+                    let start = i + bytes[i..].len() - bytes[i..].trim_ascii_start().len();
+                    if !bytes[start..].starts_with(b"/*") {
+                        break;
+                    }
+                    let Some(length) = source[start + 2..].find("*/") else {
+                        // No later comment can be closed either.
+                        return String::from_utf8(out).expect("whole characters were replaced");
+                    };
+                    i = start + 2 + length + 2;
+                    let comment = &source[start + 2..i - 2];
+                    if comment.trim().starts_with('#')
+                        && !comment.trim().contains(char::is_whitespace)
+                    {
+                        // Docusaurus writes heading ids as `{/* #id */}`.
+                        out[start..start + 2].fill(b' ');
+                        out[i - 2..i].fill(b' ');
+                        continue;
+                    }
+                    // Keep the indentation and `>` that hold a list or quote open.
+                    let mut column = prefix;
+                    for byte in &mut out[start..i] {
+                        match *byte {
+                            b'\r' => {}
+                            b'\n' => column = 0,
+                            b' ' | b'\t' | b'>' if column < prefix => column += 1,
+                            _ => {
+                                *byte = b'.';
+                                column = prefix;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8(out).expect("whole characters were replaced")
+}
+
+fn run_length(bytes: &[u8], wanted: u8) -> usize {
+    bytes.iter().take_while(|&&b| b == wanted).count()
 }
 
 /// Extracts `http` and `https` links from reStructuredText, ignoring literal
@@ -266,14 +406,126 @@ fn destination_span(s: &str) -> Option<Range<usize>> {
     (parens == 0).then_some(0..i)
 }
 
-/// Finds quoted attribute values in an HTML fragment, skipping comments.
+/// Elements whose content HTML reads as text, whatever it looks like.
+const RAW_TEXT: [&str; 4] = ["script", "style", "textarea", "title"];
+
+/// Follows raw text elements through the HTML fragments of one document, whose
+/// tags may be in different fragments.
+pub(crate) struct RawText {
+    /// The element whose content is being passed over.
+    pub(crate) open: Option<&'static str>,
+    /// First raw text element with no reliable end. Renderers disagree on what
+    /// follows it: text for a browser, ordinary content if the tag is escaped.
+    unclosed: Option<usize>,
+    /// The last closing tag of each element.
+    last_close: [Option<usize>; 4],
+}
+
+impl RawText {
+    pub(crate) fn new(body: &str) -> Self {
+        let bytes = body.as_bytes();
+        Self {
+            open: None,
+            unclosed: None,
+            last_close: RAW_TEXT
+                .map(|name| (0..bytes.len()).rfind(|&at| closes(&bytes[at..], name))),
+        }
+    }
+
+    /// Notes an opening tag that ends at `end`.
+    fn enter(&mut self, tag: &[u8], end: usize, self_closing: bool) {
+        for (name, last) in RAW_TEXT.into_iter().zip(self.last_close) {
+            if !tag.eq_ignore_ascii_case(name.as_bytes()) {
+                continue;
+            }
+            // `/>` closes the element in JSX but not in HTML.
+            if !self_closing && last.is_some_and(|at| at > end) {
+                self.open = Some(name);
+            } else {
+                self.unclosed.get_or_insert(end);
+            }
+        }
+    }
+}
+
+/// Whether `bytes` start with the closing tag of `name`.
+fn closes(bytes: &[u8], name: &str) -> bool {
+    bytes.strip_prefix(b"</").is_some_and(|rest| {
+        rest.get(..name.len())
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(name.as_bytes()))
+            && rest.get(name.len()).is_some_and(|&b| tag_separator(b))
+    })
+}
+
+/// Decodes the character references of an HTML attribute value. The flag tells
+/// that parsers may disagree on the result.
+fn decode_references(value: &str) -> (String, bool) {
+    let mut out = String::with_capacity(value.len());
+    let mut ambiguous = false;
+    let mut rest = value;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let alphanumeric = |s: &str| s.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        if let Some(number) = rest.strip_prefix("&#") {
+            let (radix, digits) = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => (16, hex),
+                None => (10, number),
+            };
+            let length = digits.chars().take_while(|c| c.is_digit(radix)).count();
+            if length > 0 {
+                let code = u32::from_str_radix(&digits[..length], radix).unwrap_or(u32::MAX);
+                // HTML reads these as Windows-1252, Markdown does not.
+                ambiguous |= (0x80..0xa0).contains(&code);
+                out.push(
+                    char::from_u32(code)
+                        .filter(|&c| c != '\0')
+                        .unwrap_or(char::REPLACEMENT_CHARACTER),
+                );
+                // The semicolon is optional.
+                rest = &digits[length..];
+                rest = rest.strip_prefix(';').unwrap_or(rest);
+                continue;
+            }
+        } else {
+            let end = 1 + alphanumeric(&rest[1..]);
+            // The Markdown parser knows the names.
+            let name = format!("{};", &rest[..end]);
+            let known: String = Parser::new(&name)
+                .filter_map(|event| match event {
+                    Event::Text(text) => Some(text.into_string()),
+                    _ => None,
+                })
+                .collect();
+            if end > 1 && known != name {
+                if rest[end..].starts_with(';') {
+                    out.push_str(&known);
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+                // Some names work without the semicolon, but never before `=`.
+                ambiguous |= !rest[end..].starts_with('=');
+            }
+        }
+        out.push('&');
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    (out, ambiguous)
+}
+
+/// Finds attribute values in an HTML fragment, skipping comments and, when
+/// `raw` is given, the content of raw text elements. Unquoted values are never
+/// editable. Returns whether the value of a wanted attribute is ambiguous.
 pub(crate) fn html_attributes(
     body: &str,
     range: Range<usize>,
     quotes: usize,
     names: &[&str],
+    mut raw: Option<&mut RawText>,
     out: &mut Vec<Link>,
-) {
+) -> bool {
+    let mut ambiguous = false;
     let html = &body[range.clone()];
     // Blank the blockquote markers of continuation lines: their `>` closes no tag.
     // Offsets are unchanged and values are still read from the original.
@@ -292,6 +544,15 @@ pub(crate) fn html_attributes(
     }
     let mut i = 0;
     while i < bytes.len() {
+        if let Some(raw) = &mut raw
+            && let Some(name) = raw.open
+        {
+            if closes(&bytes[i..], name) {
+                raw.open = None;
+            }
+            i += 1;
+            continue;
+        }
         if bytes[i..].starts_with(b"<!--") {
             match bytes[i + 4..].windows(3).position(|w| w == b"-->") {
                 Some(end) => i += 4 + end + 3,
@@ -303,10 +564,12 @@ pub(crate) fn html_attributes(
             i += 1;
             continue;
         }
+        let tag = i + 1;
         i += 2;
         while i < bytes.len() && !tag_separator(bytes[i]) {
             i += 1;
         }
+        let tag = tag..i;
 
         while i < bytes.len() && bytes[i] != b'>' {
             if bytes[i].is_ascii_whitespace() || bytes[i] == b'/' {
@@ -329,33 +592,49 @@ pub(crate) fn html_attributes(
             while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
                 i += 1;
             }
-            let Some(&quote @ (b'"' | b'\'')) = bytes.get(i) else {
-                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
-                    i += 1;
-                }
-                continue;
-            };
             // Consume the entire value even when the attribute is not requested.
-            let start = i + 1;
-            let Some(len) = bytes[start..].iter().position(|&b| b == quote) else {
-                return;
+            let quote = bytes.get(i).filter(|b| matches!(b, b'"' | b'\''));
+            let start = i + usize::from(quote.is_some());
+            let length = bytes[start..].iter().position(|b| match quote {
+                Some(quote) => b == quote,
+                None => b.is_ascii_whitespace() || *b == b'>',
+            });
+            let end = match (length, quote) {
+                (Some(length), _) => start + length,
+                (None, None) => bytes.len(),
+                // The quote never ends, so neither does the tag.
+                (None, Some(_)) => return true,
             };
-            let end = start + len;
-            i = end + 1;
-            if names
+            i = end + usize::from(quote.is_some());
+            if !names
                 .iter()
                 .any(|key| name.eq_ignore_ascii_case(key.as_bytes()))
             {
-                let value = &html[start..end];
-                let decoded = value.replace("&amp;", "&");
-                out.push(Link {
-                    editable: decoded == value,
-                    range: range.start + start..range.start + end,
-                    url: decoded,
-                });
+                continue;
             }
+            let value = &html[start..end];
+            // JSX expressions, and characters HTML calls an error here.
+            if quote.is_none()
+                && (value.starts_with('{') || value.contains(['"', '\'', '`', '=', '<']))
+            {
+                ambiguous = true;
+                continue;
+            }
+            let (url, unclear) = decode_references(value);
+            ambiguous |= unclear;
+            out.push(Link {
+                editable: quote.is_some() && !unclear && url == value,
+                range: range.start + start..range.start + end,
+                url,
+            });
+        }
+        if let Some(raw) = &mut raw
+            && i < bytes.len()
+        {
+            raw.enter(&bytes[tag], range.start + i, bytes[i - 1] == b'/');
         }
     }
+    ambiguous
 }
 
 fn tag_separator(byte: u8) -> bool {
