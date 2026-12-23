@@ -1,0 +1,15 @@
+{
+  "about": "The heading that proves the repair is removed after the check and before the write.",
+  "issues": [
+    32
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "guide.md#Getting_Started",
+      "kind": "relative",
+      "answer": "broken"
+    }
+  ]
+}

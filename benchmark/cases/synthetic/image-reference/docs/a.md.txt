@@ -1,0 +1,5 @@
+# Getting Started
+
+![photo][image]
+
+[image]: #Getting_Started

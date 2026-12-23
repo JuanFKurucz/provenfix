@@ -1,0 +1,37 @@
+{
+  "about": "L2 and L2-L8 name lines. The other two are ordinary anchors.",
+  "issues": [
+    33
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#L2",
+      "kind": "heading",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#L2-L8",
+      "kind": "heading",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#L2_cache",
+      "kind": "heading",
+      "answer": "repair",
+      "to": "#l2-cache"
+    },
+    {
+      "file": "a.md",
+      "line": 6,
+      "url": "#L2-missing",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

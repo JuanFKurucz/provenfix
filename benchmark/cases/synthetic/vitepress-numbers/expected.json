@@ -1,0 +1,20 @@
+{
+  "about": "VitePress turns the dot into a hyphen and puts an underscore before a first digit.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#v1-12",
+      "kind": "heading",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#_1-intro",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

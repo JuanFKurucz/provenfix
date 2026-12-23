@@ -1,0 +1,3 @@
+export const tip = "[go](#Getting_Started)"
+
+# Getting Started

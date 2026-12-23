@@ -1,0 +1,16 @@
+{
+  "about": "MkDocs keeps the script, so the string in it is code, not a link. The link below it is real.",
+  "issues": [
+    45
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 7,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "repair",
+      "to": "#getting-started"
+    }
+  ]
+}

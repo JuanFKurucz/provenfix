@@ -1,0 +1,15 @@
+{
+  "about": "The id is written with a character reference. A browser reads it as Getting_Started.",
+  "issues": [
+    45
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

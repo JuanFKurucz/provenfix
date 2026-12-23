@@ -1,0 +1,16 @@
+{
+  "about": "The first link is inside an MDX comment and is never shown.",
+  "issues": [
+    41
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "repair",
+      "to": "#getting-started"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "about": "The glob in the frontmatter and the one in the code are not a comment.",
+  "issues": [
+    41
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 7,
+      "url": "gone.md",
+      "kind": "relative",
+      "answer": "broken"
+    },
+    {
+      "file": "a.mdx",
+      "line": 13,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

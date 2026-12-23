@@ -1,0 +1,15 @@
+{
+  "about": "Thai tone marks belong to the word. GitHub's published filter keeps them.",
+  "issues": [
+    40
+  ],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#ที่ตั้ง",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

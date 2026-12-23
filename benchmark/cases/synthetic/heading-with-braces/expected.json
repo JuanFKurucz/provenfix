@@ -1,0 +1,13 @@
+{
+  "about": "The braces are text on GitHub. The anchor is get-user-id, which has other letters.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Get_User",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

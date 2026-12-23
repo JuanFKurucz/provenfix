@@ -1,0 +1,13 @@
+{
+  "about": "A file with the same name exists in another folder. That does not prove that it moved.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "old/b.md",
+      "kind": "relative",
+      "answer": "broken"
+    }
+  ]
+}

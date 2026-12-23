@@ -1,0 +1,13 @@
+{
+  "about": "HTML keeps the first of two id attributes, so install-steps does not exist.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Install_Steps",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

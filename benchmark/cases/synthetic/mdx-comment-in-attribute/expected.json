@@ -1,0 +1,22 @@
+{
+  "about": "The comment signs are inside quoted attributes, so nothing here is a comment.",
+  "issues": [
+    41
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 5,
+      "url": "gone.md",
+      "kind": "relative",
+      "answer": "broken"
+    },
+    {
+      "file": "a.mdx",
+      "line": 11,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

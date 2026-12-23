@@ -1,0 +1,13 @@
+{
+  "about": "The footnote number is part of the anchor on GitHub, so release-notes does not exist.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Release_Notes",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

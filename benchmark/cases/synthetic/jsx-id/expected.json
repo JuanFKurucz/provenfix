@@ -1,0 +1,16 @@
+{
+  "about": "The id is a JSX string. MDX renders it as Getting_Started.",
+  "issues": [
+    45,
+    48
+  ],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 6,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

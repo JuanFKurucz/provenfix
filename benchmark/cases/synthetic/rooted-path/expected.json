@@ -1,0 +1,14 @@
+{
+  "about": "Only docs is scanned. On GitHub the path starts at the repository, so the link goes to the other guide.md.",
+  "issues": [],
+  "root": "docs",
+  "links": [
+    {
+      "file": "docs/a.md",
+      "line": 1,
+      "url": "/guide.md#getting_started",
+      "kind": "relative",
+      "answer": "fine"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{/*
+# Getting Started
+*/}
+
+[go](#Getting_Started)

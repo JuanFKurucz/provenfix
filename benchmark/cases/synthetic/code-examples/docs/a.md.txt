@@ -1,0 +1,9 @@
+# Getting Started
+
+```md
+[x](#Getting_Started)
+```
+
+Write `[x](#Getting_Started)`.
+
+<!-- [x](#Getting_Started) -->

@@ -1,0 +1,13 @@
+{
+  "about": "GitHub gives the HTML heading its own anchor, and the link points to it.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#getting_started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

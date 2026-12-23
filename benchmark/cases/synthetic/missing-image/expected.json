@@ -1,0 +1,13 @@
+{
+  "about": "The image file does not exist.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "img/no.png",
+      "kind": "image",
+      "answer": "broken"
+    }
+  ]
+}

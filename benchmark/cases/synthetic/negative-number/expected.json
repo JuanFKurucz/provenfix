@@ -1,0 +1,13 @@
+{
+  "about": "Exit code 1 and exit code -1 are not the same.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Exit_code_1",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

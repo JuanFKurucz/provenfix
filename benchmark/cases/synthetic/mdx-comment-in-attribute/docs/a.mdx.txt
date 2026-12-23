@@ -1,0 +1,11 @@
+<Code open="{/*" />
+
+<a id="Getting_Started"></a>
+
+[gone](gone.md)
+
+<Code close="*/}" />
+
+# Getting Started
+
+[go](#Getting_Started)
