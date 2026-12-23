@@ -11,6 +11,9 @@ pub struct Anchors {
     canonical: BTreeSet<String>,
     /// Spellings other renderers generate; accepted, never proposed.
     variants: HashSet<String>,
+    /// Anchors that may exist, such as those in what looks like a comment. They
+    /// prove nothing, but one that is similar to a repair makes it uncertain.
+    rivals: HashSet<String>,
     /// An `id` or `name` could not be read, so any link may be valid.
     unreadable: bool,
 }
@@ -18,7 +21,13 @@ pub struct Anchors {
 impl Anchors {
     /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
-        Self::collect(&Scan::new(source, true), true)
+        let mut anchors = Self::collect(&Scan::new(source, true), true);
+        // What was taken for a comment may be text on the page.
+        let all = Self::of(source);
+        anchors.rivals.extend(all.canonical);
+        anchors.rivals.extend(all.rivals);
+        anchors.unreadable |= all.unreadable;
+        anchors
     }
 
     /// Collects heading slugs, explicit heading ids and HTML `id`/`name` values.
@@ -65,7 +74,9 @@ impl Anchors {
                     // GitHub escapes raw text tags, which makes their content real.
                     html_attributes(body, range.clone(), quotes, names, None, &mut found);
                     read.extend(found.iter().map(|l| l.range.start + bom));
-                    anchors.variants.extend(found.drain(..).map(|l| l.url));
+                    for link in found.drain(..) {
+                        anchors.add(link.url, true);
+                    }
                     anchors.unreadable |=
                         html_attributes(body, range, quotes, names, Some(&mut raw), &mut found);
                     for link in found {
@@ -85,6 +96,7 @@ impl Anchors {
 
     fn add(&mut self, anchor: String, hidden: bool) {
         if hidden {
+            self.rivals.insert(anchor.clone());
             self.variants.insert(anchor);
         } else {
             self.canonical.insert(anchor);
@@ -121,8 +133,8 @@ impl Anchors {
     }
 
     /// The only anchor spelling the same letters and digits as `fragment`,
-    /// ignoring case and punctuation. `None` when there are zero or several, or
-    /// when the document has an `id` or `name` that could not be read.
+    /// ignoring case and punctuation. `None` when there are zero or several,
+    /// also counting those that only may exist, or when the document has an `id` or `name` that could not be read.
     pub fn candidate(&self, fragment: &str) -> Option<&str> {
         if self.unreadable {
             return None;
@@ -130,7 +142,10 @@ impl Anchors {
         let wanted = letters(fragment);
         let mut matches = self.canonical.iter().filter(|a| letters(a) == wanted);
         match (wanted.is_empty(), matches.next(), matches.next()) {
-            (false, Some(only), None) => Some(only),
+            (false, Some(only), None) => {
+                let mut rivals = self.rivals.iter().filter(|a| *a != only);
+                (!rivals.any(|a| letters(a) == wanted)).then_some(only)
+            }
             _ => None,
         }
     }

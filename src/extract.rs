@@ -232,31 +232,18 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
     let last_close = source.rfind("*/").unwrap_or(0);
     let mut doubtful = 0;
     let first = strip_bom(source).0;
-    // Start of the line, and the end of the frontmatter or module code around it.
-    let mut line_start = first;
-    // The quote that is open on the line, and how far the line was read for it.
-    let mut string = (first, None);
-    let mut code_end = if mdx {
+    let frontmatter = if mdx {
         frontmatter_end(source, first)
     } else {
         first
     };
+    let mut quoting = Quoting::new(first);
     i = first;
     while i < bytes.len() {
         if i == first || bytes[i - 1] == b'\n' {
             let line = source[i..].split_inclusive('\n').next().unwrap_or_default();
-            line_start = i;
-            string = (i, None);
-            if mdx
-                && i >= code_end
-                && (line.starts_with("import ") || line.starts_with("export "))
-                && (i == code_end || source[first..i].lines().next_back().is_none_or(is_blank))
-            {
-                let lines = source[i..].split_inclusive('\n');
-                code_end = i + lines
-                    .take_while(|l| !is_blank(l))
-                    .map(str::len)
-                    .sum::<usize>();
+            if i == frontmatter || is_blank(line) {
+                quoting = Quoting::new(i);
             }
             let quoted = line.trim_start_matches([' ', '\t', '>']);
             let quotes = line[..line.len() - quoted.len()].matches('>').count();
@@ -268,6 +255,7 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                     fence = None;
                 }
                 i += line.len();
+                quoting = Quoting::new(i);
                 continue;
             }
             fence = None;
@@ -289,7 +277,7 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 if i >= paragraph_end {
                     paragraph_end = i;
                     for line in source[i..].split_inclusive('\n') {
-                        if line.trim_start_matches([' ', '\t', '>']).trim().is_empty() {
+                        if is_blank(line) {
                             break;
                         }
                         paragraph_end += line.len();
@@ -298,20 +286,21 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 let run = run_length(&bytes[i..], b'`');
                 let same = ticks.get(&run).map_or(&[][..], Vec::as_slice);
                 let next = same.get(same.partition_point(|&at| at <= i));
+                quoting.read(bytes, i);
                 i += run;
                 if let Some(&close) = next.filter(|&&at| at < paragraph_end) {
-                    // The backticks may be in different list items, so a string
-                    // is looked for again from the start of the new line.
-                    if let Some(newline) = source[i..close].rfind('\n') {
-                        line_start = i + newline + 1;
-                        string = (line_start, None);
-                    }
+                    // The two may be in different list items or table cells.
+                    quoting.unclear |= source[i..close].contains(['\n', '|']);
                     i = close + run;
+                } else {
+                    quoting.unclear = true;
                 }
+                quoting.at = i;
             }
             b'{' if mdx => {
                 // In a string or in code, `{/*` may not start a comment.
-                let certain = i >= code_end && !in_string(bytes, &mut string, i);
+                quoting.read(bytes, i);
+                let certain = i >= frontmatter && !quoting.open();
                 i += 1;
                 depth += 1;
                 loop {
@@ -337,7 +326,7 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                         break;
                     }
                     // Quotes inside the comment open no string after it.
-                    string = (i, None);
+                    quoting = Quoting::new(i);
                     let comment = source[start + 2..i].trim_end_matches("*/").trim();
                     let id = comment.strip_prefix('#').is_some_and(|id| {
                         id.chars()
@@ -366,8 +355,9 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
             }
             b'<' if mdx => {
                 // `[x](<Style/a.md>)` and `[x]: <Style/a.md>` are not tags.
-                let before = source[line_start..i].trim_end();
-                let destination = before.ends_with("](") || before.ends_with("]:");
+                let before = source[..i].trim_end();
+                let destination = (before.ends_with("](") || before.ends_with("]:"))
+                    && source[before.len()..i].matches('\n').count() < 2;
                 i += 1 + usize::from(bytes.get(i + 1) == Some(&b'/'));
                 // In MDX a capital makes the name a component.
                 if !destination
@@ -421,28 +411,52 @@ fn frontmatter_end(source: &str, first: usize) -> usize {
 }
 
 fn is_blank(line: &str) -> bool {
-    line.trim().is_empty()
+    line.trim_start_matches([' ', '\t', '>']).trim().is_empty()
 }
 
-/// Whether a string or code span is open at `to`. Continues from the position
-/// in `state`, on the same line. An apostrophe counts only where a string can
-/// start.
-fn in_string(bytes: &[u8], state: &mut (usize, Option<u8>), to: usize) -> bool {
-    let (from, open) = state;
-    for at in *from..to {
-        let byte = bytes[at];
-        match *open {
-            Some(quote) if byte == quote => *open = None,
-            Some(_) => {}
-            None if matches!(byte, b'"' | b'`') => *open = Some(byte),
-            None if byte == b'\'' && at > 0 && b"=([{,:".contains(&bytes[at - 1]) => {
-                *open = Some(byte);
-            }
-            None => {}
+/// Quotes since the last blank line or comment. An odd number may mean that a
+/// string is open, on this line or an earlier one.
+struct Quoting {
+    /// How far the text was read.
+    at: usize,
+    double: bool,
+    single: bool,
+    /// A backtick has no pair, or maybe not the one that was found.
+    unclear: bool,
+}
+
+impl Quoting {
+    fn new(at: usize) -> Self {
+        Self {
+            at,
+            double: false,
+            single: false,
+            unclear: false,
         }
     }
-    *from = to.max(*from);
-    open.is_some()
+
+    fn read(&mut self, bytes: &[u8], to: usize) {
+        for at in self.at..to {
+            let before = at.checked_sub(1).map_or(b' ', |i| bytes[i]);
+            match bytes[at] {
+                b'"' | b'\'' if before == b'\\' => {}
+                b'"' => self.double ^= true,
+                // Not the apostrophe inside a word.
+                b'\''
+                    if !(before.is_ascii_alphanumeric()
+                        && bytes.get(at + 1).is_some_and(u8::is_ascii_alphanumeric)) =>
+                {
+                    self.single ^= true;
+                }
+                _ => {}
+            }
+        }
+        self.at = to.max(self.at);
+    }
+
+    fn open(&self) -> bool {
+        self.double || self.single || self.unclear
+    }
 }
 
 fn run_length(bytes: &[u8], wanted: u8) -> usize {

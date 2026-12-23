@@ -293,12 +293,61 @@ async fn comment_signs_in_strings_and_code_hide_nothing() {
     }
 }
 
+/// Text that looks like the start of a comment, with a real comment after it.
+#[tokio::test]
+async fn a_false_comment_start_gives_no_edit() {
+    for open in [
+        "<Files globs={['a', '{/*.md,x}']} />",
+        "<Files options={{ glob: '{/*.md,x}' }} />",
+        "<Files options={{\n  glob: '{/*.md,x}'\n}} />",
+        "<Files glob={all ? '{/*.md,x}' : 'a'} />",
+        "export const globs = [\n  'a',\n\n  '{/*.md,x}',\n]",
+        "## Pages\nexport const pages = '{/*.md,x}'",
+        "{/* c */}\nexport const pages = '{/*.md,x}'",
+        "<Code code=\"\nsrc/{/*.md,x}\n\" />",
+        "<Files glob={\"\\\"{/*.md,x}\\\"\"} />",
+        "- Press `` to open.\n- Then ``{/*``",
+        "| Key | Use |\n|---|---|\n| `` | ``{/*`` |",
+        "- Press ` to open.\n- Then `{/*` and `a\n  b`",
+    ] {
+        let page = format!(
+            "{open}\n\n<a id=\"Getting_Started\"></a>\n\n[gone](gone.md)\n\n{{/* real */}}\n\n{HEADING}"
+        );
+        let (found, diff) = outcome("a.mdx", &format!("{page}{LINK}")).await;
+        assert_eq!(found.len(), 1, "{open}: {found:?}");
+        assert!(found[0].ends_with(" gone.md"), "{open}: {found:?}");
+        assert_eq!(diff, "", "{open}");
+        // The same page, seen from another file.
+        let report = scan(&[("a.mdx", &page), ("b.md", "[x](a.mdx#Getting_Started)\n")]).await;
+        assert_eq!(report.findings.len(), 1, "{open}: {}", report.render());
+        assert!(fix::changes(&report).is_empty(), "{open}");
+    }
+}
+
+/// Even where a string is not recognised, no valid link is edited.
+#[tokio::test]
+async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {
+    let id = "<a id=\"Getting_Started\"></a>";
+    for before in [
+        format!("<Code open=\"{{/*\" />\n\n{id}\n\n{{/* real */}}"),
+        format!("<Code code=\"\n\n{{/*.md,x}}\n\" />\n\n{id}\n\n{{/* real */}}"),
+        format!("{{/* {id} */}}"),
+        format!("---\nglob: \"{{/*.md,x}}\"\n---\n\n{id}\n\n{{/* real */}}"),
+    ] {
+        for link in ["#GettingStarted", "#getting_started"] {
+            let source = format!("{before}\n\n{HEADING}[go]({link})\n");
+            let line = source.lines().count();
+            assert_unedited("a.mdx", &source, &[&format!("BROKEN {line} {link}")]).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_link_to_a_folder_named_like_a_tag_is_no_tag() {
     let dir = TempDir::new().unwrap();
     fs::create_dir(dir.path().join("Style")).unwrap();
     fs::write(dir.path().join("Style/a b.md"), "").unwrap();
-    let source = "[x](<Style/a b.md>) [y][z]\n\n[z]: <Style/a b.md>\n";
+    let source = "[x](<Style/a b.md>) [y][z] [u][v]\n\n[z]: <Style/a b.md>\n[v]:\n<Style/a b.md>\n";
     fs::write(dir.path().join("a.mdx"), source).unwrap();
     let report = run(dir.path(), provenfix::Options::default())
         .await
