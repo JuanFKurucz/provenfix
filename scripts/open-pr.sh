@@ -15,6 +15,10 @@ case "$GITHUB_EVENT_NAME" in
   schedule | workflow_dispatch | push) ;;
   *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
+case "$INPUT_DRY_RUN" in
+  true | false) ;;
+  *) die "dry-run must be true or false" ;;
+esac
 
 workspace=$(realpath -- "$GITHUB_WORKSPACE")
 root=$(realpath -- "$workspace/$INPUT_PATH")
@@ -38,46 +42,63 @@ while IFS= read -r prefix; do
 done <<<"$INPUT_ALLOW"
 
 # Everything printed from the repository goes into indented Markdown blocks, not
-# into the log, where a crafted line could act as a workflow command.
+# into the log, where a crafted line could act as a workflow command. Markdown
+# treats a bare CR as a newline, so replace it before indenting. Count bytes.
 quote() {
-  awk -v limit="$2" '{ n += length($0) + 5 }
-    n > limit { print "    (truncated)"; exit }
-    { print "    " $0 }' "$1"
+  LC_ALL=C awk -v limit="$2" -v mode="${3:-summary}" '
+    function emit() {
+      if (block == "") return
+      if (finding) total++
+      if (!truncated && length(block) <= limit - used) {
+        used += length(block)
+        output[++blocks] = block
+        if (finding) shown++
+      } else {
+        truncated = 1
+        if (mode == "pr" && repair) failed = 1
+      }
+      block = ""
+    }
+    { gsub(/\r/, " ") }
+    mode != "diff" && /^[0-9]+ files, [0-9]+ links, / { summary = $0; next }
+    mode == "diff" || /^[^ ]/ {
+      emit()
+      finding = mode != "diff" && /^(FIX|BROKEN|UNVERIFIED|BLOCKED|NOTE|SKIPPED) /
+      repair = finding && $1 == "FIX"
+    }
+    { block = block "    " $0 "\n" }
+    END {
+      emit()
+      if (failed) exit 1
+      if (summary != "") {
+        print "    " summary
+        printf "    Showing %d of %d findings.\n", shown, total
+      }
+      if (truncated)
+        print "    (truncated) Run provenfix fix --dry-run with the same inputs for full output."
+      for (i = 1; i <= blocks; i++) printf "%s", output[i]
+    }' "$1"
 }
 
 report="$RUNNER_TEMP/provenfix-report.txt"
 if [ "$INPUT_DRY_RUN" = "true" ]; then
   diff="$RUNNER_TEMP/provenfix.diff"
-  GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "${args[@]}" >"$diff" 2>"$report"
+  status=0
+  GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "${args[@]}" >"$diff" 2>"$report" || status=$?
   {
     printf '### provenfix dry run\n\n'
     quote "$report" 400000
     printf '\n'
-    quote "$diff" 400000
+    quote "$diff" 400000 diff
   } >>"$GITHUB_STEP_SUMMARY"
+  [ "$status" -eq 0 ] || die "preview failed with exit code $status; see the job summary"
   echo "provenfix: dry run written to the job summary"
   exit 0
 fi
 
 branch="provenfix/fixes"
-base=$(git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
+base=$(safe_git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
 [ "$base" != "$branch" ] || die "run on a branch other than $branch"
-
-GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report"
-{
-  printf '### provenfix\n\n'
-  quote "$report" 800000
-} >>"$GITHUB_STEP_SUMMARY"
-
-if safe_git diff --quiet; then
-  echo "provenfix: nothing to fix"
-  exit 0
-fi
-
-safe_git checkout --quiet -B "$branch"
-safe_git add --update
-safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
-  commit --quiet --message "docs: fix broken links"
 
 # The credential travels in the environment, never on a command line or on disk.
 header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
@@ -87,27 +108,83 @@ authed_git() {
   GIT_CONFIG_COUNT=2 \
     GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="" \
     GIT_CONFIG_KEY_1="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_1="$header" \
-    git -c core.hooksPath=/dev/null "$@"
+    safe_git "$@"
 }
 
-# The branch belongs to provenfix and is rebuilt from the base every time.
-if authed_git fetch --quiet --depth=1 "$remote" "$branch" 2>/dev/null &&
-  safe_git diff --quiet FETCH_HEAD HEAD; then
-  echo "provenfix: $branch is already up to date"
-else
-  authed_git push --quiet --force "$remote" "HEAD:refs/heads/$branch"
-fi
+# Snapshot the remote before inspecting its PR. An empty expectation on the
+# first push means the branch must still be absent.
+remote_head() {
+  local ref
+  ref=$(authed_git ls-remote --refs "$remote" "refs/heads/$branch") || return 1
+  printf '%s' "${ref%%[[:space:]]*}"
+}
+expected=$(remote_head) || die "cannot read the managed branch"
 
+# Look across all bases before fixing files or writing to the remote. The
+# owner filter can also match forks owned by the same owner, so check the repo.
+pulls=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/pulls" \
+  -f state=open -f "head=${GITHUB_REPOSITORY%%/*}:$branch" \
+  --jq '.[] | [.number, .base.ref, .head.ref, .head.repo.full_name] | @tsv') ||
+  die "could not look up open pull requests for $branch"
+number=
+while IFS=$'\t' read -r pr_number pr_base pr_head pr_repo; do
+  [[ "$pr_head" == "$branch" && "${pr_repo,,}" == "${GITHUB_REPOSITORY,,}" ]] || continue
+  [ "$pr_base" = "$base" ] ||
+    die "$branch pull request #$pr_number targets '$pr_base', but this run targets '$base'"
+  number=$pr_number
+done <<<"$pulls"
+
+status=0
+GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status=$?
+{
+  printf '### provenfix\n\n'
+  quote "$report" 800000
+} >>"$GITHUB_STEP_SUMMARY"
+[ "$status" -eq 0 ] || die "repair failed with exit code $status; see the job summary"
+
+diff_status=0
+safe_git diff --quiet || diff_status=$?
+if [ "$diff_status" -eq 0 ]; then
+  echo "provenfix: nothing to fix"
+  if [ -n "$number" ]; then
+    [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
+      die "managed branch changed during the run; retry"
+    gh pr close "$number" --repo "$GITHUB_REPOSITORY"
+  fi
+  exit 0
+fi
+[ "$diff_status" -eq 1 ] || die "cannot compare the checkout"
+
+# Report::render groups each FIX with its indented evidence. Reserve room for
+# the introduction and truncation marker. Reject any loss of repair evidence
+# before changing the branch or writing to GitHub.
 body="$RUNNER_TEMP/provenfix-body.md"
 {
   printf 'Links replaced by provenfix, each with the evidence for the replacement. '
   printf 'Other findings are listed for information; nothing was changed for them.\n\n'
-  quote "$report" 60000
 } >"$body"
+if ! quote "$report" 59000 pr >>"$body"; then
+  rm -f "$body"
+  die "cannot fit every repair and its evidence in the 60000-byte PR body; narrow the path input"
+fi
 
-number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open \
-  --json number,isCrossRepository \
-  --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
+safe_git checkout --quiet -B "$branch"
+safe_git add --update
+safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
+  commit --quiet --message "docs: fix broken links"
+
+if [ -n "$expected" ]; then
+  authed_git fetch --quiet --depth=1 "$remote" "$branch"
+  [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
+    die "managed branch changed during the run; retry"
+fi
+if [ -n "$expected" ] && safe_git diff --quiet FETCH_HEAD HEAD; then
+  echo "provenfix: $branch is already up to date"
+else
+  authed_git push --quiet "--force-with-lease=refs/heads/$branch:$expected" \
+    "$remote" "HEAD:refs/heads/$branch" || die "managed branch push rejected; retry"
+fi
+
 if [ -n "$number" ]; then
   gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
 else

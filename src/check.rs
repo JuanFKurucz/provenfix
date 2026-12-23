@@ -47,7 +47,8 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         for link in links {
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
-            if options.allow.iter().any(|p| link.url.starts_with(p)) {
+            let written = &source[link.range.clone()];
+            if options.allow.iter().any(|p| written.starts_with(p)) {
                 continue;
             }
             if is_web(&link.url) {
@@ -214,8 +215,13 @@ fn local(
         };
         match join_inside(root, base, path.trim_start_matches('/')) {
             Some(target) => target,
-            // Outside the root nothing is looked at.
-            None => return Verdict::Ok,
+            // Outside the root nothing is looked at; it may be a sibling book
+            // that only resolves on the published site.
+            None => {
+                return Verdict::Unverified(
+                    "the link leaves the scanned root, so it was not checked".into(),
+                );
+            }
         }
     };
 

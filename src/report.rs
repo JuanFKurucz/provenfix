@@ -83,6 +83,22 @@ impl Report {
             .any(|f| matches!(f.verdict, Verdict::Fix { .. } | Verdict::Broken(_)))
     }
 
+    /// Summarizes skipped documents and inconclusive or blocked checks, if any.
+    pub fn incomplete(&self) -> Option<String> {
+        let mut unverified = 0;
+        let mut blocked = 0;
+        for finding in &self.findings {
+            match finding.verdict {
+                Verdict::Unverified(_) => unverified += 1,
+                Verdict::Blocked(_) => blocked += 1,
+                _ => {}
+            }
+        }
+        let skipped = self.skipped.len();
+        (unverified > 0 || blocked > 0 || skipped > 0)
+            .then(|| format!("{unverified} unverified, {blocked} blocked, {skipped} skipped"))
+    }
+
     /// The report as plain text, fixes first.
     pub fn render(&self) -> String {
         let mut out = String::new();
