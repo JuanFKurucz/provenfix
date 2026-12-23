@@ -274,7 +274,7 @@ async fn ask(net: &Net, path: &str) -> ApiAnswer {
     let base = &net.options().github_api;
     let url = base.join(path).map_err(|e| e.to_string())?;
     let chain = net
-        .follow(Method::GET, &url)
+        .look_up(&url)
         .await
         .map_err(|e| format!("GitHub API: {e}"))?;
     match chain.status() {

@@ -31,11 +31,12 @@ case "$root/" in
 esac
 
 cd "$workspace"
+# Git messages can quote names from the repository, so they never go to the log.
+git_log="$RUNNER_TEMP/provenfix-git.txt"
+: >"$git_log"
 safe_git() {
-  git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@" 2>>"$git_log"
 }
-changes=$(safe_git status --porcelain)
-[ -z "$changes" ] || die "the checkout has local changes"
 
 args=("$root")
 while IFS= read -r prefix; do
@@ -83,6 +84,29 @@ quote() {
     }' "$1"
 }
 
+# The credential travels in the environment, never on a command line or on disk.
+header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+echo "::add-mask::${header##* }"
+
+# From here on no output is a workflow command until the last line of the step.
+resume="provenfix-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+finish() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ -s "$git_log" ]; then
+    {
+      printf '\n### Git messages\n\n'
+      quote "$git_log" 20000 diff
+    } >>"$GITHUB_STEP_SUMMARY" || true
+    echo "provenfix: Git messages are in the job summary" >&2
+  fi
+  echo "::$resume::"
+}
+trap finish EXIT
+echo "::stop-commands::$resume"
+
+changes=$(safe_git status --porcelain)
+[ -z "$changes" ] || die "the checkout has local changes"
+
 report="$RUNNER_TEMP/provenfix-report.txt"
 if [ "$dry_run" = "true" ]; then
   diff="$RUNNER_TEMP/provenfix.diff"
@@ -106,9 +130,6 @@ branch="provenfix/fixes"
 base=$(safe_git symbolic-ref --quiet --short HEAD) || die "check out a branch, not a commit"
 [ "$base" != "$branch" ] || die "run on a branch other than $branch"
 
-# The credential travels in the environment, never on a command line or on disk.
-header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-echo "::add-mask::${header##* }"
 remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
 authed_git() {
   GIT_CONFIG_COUNT=2 \
@@ -202,8 +223,29 @@ if ! quote "$report" 59000 pr >>"$body"; then
   die "cannot fit every repair and its evidence in the 60000-byte PR body; narrow the path input"
 fi
 
+# Git can convert a file when it is added. The commit must hold the repairs and
+# nothing else, so refuse filters and encodings, and then count the lines.
+attributes="$RUNNER_TEMP/provenfix-attributes"
+safe_git diff --name-only -z |
+  safe_git check-attr -z --stdin filter working-tree-encoding >"$attributes"
+while IFS= read -r -d '' _ && IFS= read -r -d '' _ && IFS= read -r -d '' value; do
+  case "$value" in
+    unspecified | unset) ;;
+    *) die "a repaired document uses a Git filter or encoding, such as Git LFS; leave it out of the path input" ;;
+  esac
+done <"$attributes"
+
 safe_git checkout --quiet -B "$branch"
 safe_git add --update
+repaired=$(awk '
+  /^FIX / { place = $0 }
+  /^  - / { old = substr($0, 5) }
+  /^  \+ / && substr($0, 5) != old { lines[place] }
+  END { n = 0; for (line in lines) n++; print n }' "$report")
+changed=$(safe_git diff --cached --numstat --minimal --text --no-renames --no-ext-diff --no-textconv |
+  awk '{ n += ($1 > $2 ? $1 : $2) } END { print n + 0 }')
+[ "$changed" -le "$repaired" ] ||
+  die "the commit would change $changed lines for $repaired repaired lines. Commit the line ending changes first, for example with git add --renormalize."
 safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
   commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope"
 

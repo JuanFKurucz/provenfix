@@ -305,7 +305,7 @@ impl Net {
 
     /// One request without following redirects, retried with backoff on
     /// rate limiting, gateway errors, timeouts and connection failures.
-    async fn once(&self, method: &Method, url: &Url) -> Result<Response, Failure> {
+    async fn once(&self, method: &Method, url: &Url, lookup: bool) -> Result<Response, Failure> {
         self.guard(url)?;
         let gate = self.gate(url);
         let mut attempt = 0;
@@ -329,7 +329,7 @@ impl Net {
                     .client
                     .request(method.clone(), url.clone())
                     .header(ACCEPT, "text/html,application/json;q=0.9,*/*;q=0.8");
-                if let Some(value) = self.authorization(url) {
+                if lookup && let Some(value) = self.authorization(url) {
                     request = request.header(AUTHORIZATION, value);
                 }
                 request.send().await.map_err(|e| classify(&e))
@@ -376,12 +376,23 @@ impl Net {
     }
 
     /// Sends `method` to `url` and follows redirects by hand, guarding each hop.
+    /// Never sends the token.
     pub async fn follow(&self, method: Method, url: &Url) -> Result<Chain, Failure> {
+        self.chain(method, url, false).await
+    }
+
+    /// Follows a GitHub API lookup made by provenfix itself. Only these carry
+    /// the token; links from documents go through [`Net::follow`].
+    pub(crate) async fn look_up(&self, url: &Url) -> Result<Chain, Failure> {
+        self.chain(Method::GET, url, true).await
+    }
+
+    async fn chain(&self, method: Method, url: &Url, lookup: bool) -> Result<Chain, Failure> {
         let mut url = url.clone();
         url.set_fragment(None);
         let mut hops = Vec::new();
         loop {
-            let response = self.once(&method, &url).await?;
+            let response = self.once(&method, &url, lookup).await?;
             let status = response.status();
             if !matches!(
                 status,

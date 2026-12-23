@@ -403,6 +403,31 @@ async fn token_does_not_follow_a_redirect_away_from_the_api() {
 }
 
 #[tokio::test]
+async fn links_in_documents_are_checked_without_the_token() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    reply(&api, "/direct", ok()).await;
+    reply(&api, "/target", ok()).await;
+    reply(&web, "/page", moved(302, &format!("{}/target", api.uri()))).await;
+    let options = Options {
+        github_api: Url::parse(&api.uri()).unwrap(),
+        github_token: Some("test-token".into()),
+        ..options()
+    };
+    for url in [
+        format!("{}/direct", api.uri()),
+        format!("{}/page", web.uri()),
+    ] {
+        assert_eq!(check_one(options.clone(), &url).await, Verdict::Ok, "{url}");
+    }
+    let seen = api.received_requests().await.unwrap();
+    assert!(seen.len() >= 2);
+    assert!(
+        seen.iter()
+            .all(|r| !r.headers.contains_key("authorization"))
+    );
+}
+
+#[tokio::test]
 async fn same_page_needs_identical_direct_answers() {
     let s = MockServer::start().await;
     reply(&s, "/a", ok()).await;
