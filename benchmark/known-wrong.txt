@@ -3,7 +3,6 @@
 synthetic/address-in-heading 1
 synthetic/address-with-apostrophe 1
 synthetic/address-with-bar 1
-synthetic/clone-address 1
 synthetic/combining-accent 1
 synthetic/emoji-variation-selector 1
 synthetic/entity-id 1
@@ -29,8 +28,6 @@ synthetic/meta-name 1
 synthetic/mkdocs-option-heading 1
 synthetic/mkdocs-repeated-heading 1
 synthetic/negative-number 1
-synthetic/redirect-landing-page 1
-synthetic/redirect-other-page 1
 synthetic/repeated-heading-number 1
 synthetic/repeated-id-attribute 1
 synthetic/rooted-path 1

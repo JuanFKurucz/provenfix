@@ -103,7 +103,32 @@ pub fn judge_target<'a>(
     {
         return Err("it redirects to what looks like a login or error page");
     }
-    unchanged_query(original, target)
+    unchanged_query(original, target)?;
+    if !same_path(original, target) {
+        return Err("the new address is not shown to be the same page");
+    }
+    Ok(())
+}
+
+/// Whether two addresses name the same page: the same path, apart from letter
+/// case, slashes at the ends, `index.html` and `.html`. A site root says
+/// nothing, so there the host must be the same too, apart from `www.`.
+fn same_path(a: &Url, b: &Url) -> bool {
+    fn page(url: &Url) -> String {
+        let path = trimmed_path(url).to_ascii_lowercase();
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        if matches!(name, "index.html" | "index.htm") {
+            return folder.to_owned();
+        }
+        let page = path.strip_suffix(".html").or(path.strip_suffix(".htm"));
+        page.unwrap_or(&path).to_owned()
+    }
+    let host = |url: &Url| {
+        let host = url.host_str().unwrap_or_default();
+        host.strip_prefix("www.").unwrap_or(host).to_owned()
+    };
+    let page_a = page(a);
+    page_a == page(b) && (!page_a.is_empty() || host(a) == host(b))
 }
 
 fn unchanged_query(original: &Url, target: &Url) -> Result<(), &'static str> {
@@ -184,7 +209,10 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     };
     match status {
         200..=299 => match rejected {
-            Some(why) => Verdict::Notice(noted(format!("moved permanently, not rewritten: {why}"))),
+            Some(why) => Verdict::Notice(noted(format!(
+                "moved permanently, not rewritten: {why}: {}",
+                chain.trace(raw)
+            ))),
             // A rename that could not be looked up must not pass silently.
             None if api_note.is_some() => Verdict::Notice(noted("redirects elsewhere".into())),
             None => Verdict::Ok,

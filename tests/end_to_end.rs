@@ -58,10 +58,15 @@ async fn check_one(options: Options, url: &str) -> Verdict {
 #[tokio::test]
 async fn permanent_redirects() {
     let s = MockServer::start().await;
-    reply(&s, "/old", moved(301, "/middle")).await;
-    reply(&s, "/middle", moved(308, "/new")).await;
-    reply(&s, "/new", ok()).await;
-    reply(&s, "/temp", moved(302, "/new")).await;
+    reply(&s, "/new", moved(301, "/New/index.html")).await;
+    reply(&s, "/New/index.html", moved(308, "/new.html")).await;
+    reply(&s, "/new.html", ok()).await;
+    reply(&s, "/old", moved(301, "/new.html")).await;
+    reply(&s, "/standard/1619", moved(301, "/standard/2030")).await;
+    reply(&s, "/standard/2030", ok()).await;
+    reply(&s, "/guide/x", moved(301, "/en/")).await;
+    reply(&s, "/en/", ok()).await;
+    reply(&s, "/temp", moved(302, "/new.html")).await;
     reply(&s, "/mixed", moved(301, "/temp")).await;
     reply(&s, "/to-root", moved(301, "/")).await;
     reply(&s, "/", ok()).await;
@@ -69,19 +74,19 @@ async fn permanent_redirects() {
     reply(&s, "/docs", ok()).await;
     reply(&s, "/private", moved(301, "/login?next=private")).await;
     reply(&s, "/login", ok()).await;
-    reply(&s, "/tracked", moved(301, "/new?session=1")).await;
+    reply(&s, "/tracked", moved(301, "/new.html?session=1")).await;
     reply(&s, "/dead", moved(301, "/nowhere")).await;
     reply(&s, "/inject", moved(301, "/new)%20[x](javascript:1")).await;
     let base = s.uri();
 
-    match check_one(options(), &format!("{base}/old")).await {
+    match check_one(options(), &format!("{base}/new")).await {
         Verdict::Fix { new, evidence } => {
-            assert_eq!(new, format!("{base}/new"));
+            assert_eq!(new, format!("{base}/new.html"));
             assert!(evidence.contains("301") && evidence.contains("308"));
         }
         other => panic!("{other:?}"),
     }
-    for fine in ["/new", "/temp", "/mixed"] {
+    for fine in ["/new.html", "/temp", "/mixed"] {
         assert_eq!(
             check_one(options(), &format!("{base}{fine}")).await,
             Verdict::Ok,
@@ -93,7 +98,10 @@ async fn permanent_redirects() {
         "/docs/gone",
         "/private",
         "/tracked",
-        "/old#part",
+        "/new#part",
+        "/old",
+        "/standard/1619",
+        "/guide/x",
     ] {
         let verdict = check_one(options(), &format!("{base}{refused}")).await;
         assert!(
@@ -112,18 +120,25 @@ async fn permanent_redirect_fragment_yields_no_patch() {
     let server = MockServer::start().await;
     Mock::given(method("HEAD"))
         .and(path("/with-fragment"))
-        .respond_with(moved(301, "/new"))
+        .respond_with(moved(301, "/with-fragment.html"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/with-fragment"))
-        .respond_with(moved(301, "/new#section"))
+        .respond_with(moved(301, "/with-fragment.html#section"))
         .mount(&server)
         .await;
-    reply(&server, "/without-fragment", moved(301, "/new")).await;
+    reply(
+        &server,
+        "/without-fragment",
+        moved(301, "/without-fragment/"),
+    )
+    .await;
+    reply(&server, "/without-fragment/", ok()).await;
     reply(&server, "/via-fragment", moved(308, "/middle#section")).await;
-    reply(&server, "/middle", moved(301, "/new")).await;
-    reply(&server, "/new", ok()).await;
+    reply(&server, "/middle", moved(301, "/via-fragment.html")).await;
+    reply(&server, "/via-fragment.html", ok()).await;
+    reply(&server, "/with-fragment.html", ok()).await;
     let base = server.uri();
 
     for path in ["/with-fragment", "/via-fragment"] {
@@ -140,7 +155,10 @@ async fn permanent_redirect_fragment_yields_no_patch() {
     let dir = tree(&[("a.md", &format!("[x]({base}/without-fragment)\n"))]);
     let report = run(dir.path(), options()).await.unwrap();
     let patch = fix::diff(&fix::changes(&report));
-    assert!(patch.contains(&format!("+[x]({base}/new)")), "{patch}");
+    assert!(
+        patch.contains(&format!("+[x]({base}/without-fragment/)")),
+        "{patch}"
+    );
 }
 
 #[test]
@@ -152,8 +170,8 @@ fn redirect_destinations() {
     assert!(judge("https://a.test/x", "http://a.test/y").is_err());
     assert!(judge("https://a.test/x", "https://login.a.test/x").is_err());
     assert!(judge("https://a.test/x", "https://a.test/errors/404.html").is_err());
-    assert!(judge("https://a.test/auth/x", "https://a.test/auth/y").is_ok());
-    assert!(judge("http://a.test/x", "https://b.test/y").is_ok());
+    assert!(judge("https://a.test/auth/x", "https://a.test/auth/x/").is_ok());
+    assert!(judge("http://a.test/x", "https://b.test/x").is_ok());
     assert!(judge("https://a.test/x", "https://a.test/y#section").is_err());
     assert_eq!(
         judge("https://a.test/x", "https://a.test/y?a=1"),
@@ -167,7 +185,35 @@ fn redirect_destinations() {
         judge("https://a.test/x?a=1", "https://a.test/y?a=2"),
         Err("the redirect changes query parameters")
     );
-    assert!(judge("https://a.test/x?a=1", "https://a.test/y?a=1").is_ok());
+    assert!(judge("https://a.test/x?a=1", "https://a.test/x/?a=1").is_ok());
+
+    for (from, to) in [
+        ("https://a.test/x", "https://a.test/x.html"),
+        ("https://a.test/x.htm", "https://a.test/x/"),
+        ("https://a.test/x/", "https://a.test/x/index.html"),
+        ("https://a.test/Docs/X", "https://a.test/docs/x"),
+        ("https://a.test/", "https://www.a.test/index.html"),
+    ] {
+        assert_eq!(judge(from, to), Ok(()), "{from} {to}");
+    }
+    for (from, to) in [
+        (
+            "https://a.test/standard/1619",
+            "https://a.test/standard/2030",
+        ),
+        ("https://a.test/guide/x", "https://a.test/en/"),
+        ("https://a.test/x", "https://a.test/en/x"),
+        ("https://a.test/latest/x", "https://a.test/v2/x"),
+        ("https://a.test/o/r.git", "https://a.test/o/r"),
+        ("https://a.test/my-index.html", "https://a.test/my-"),
+        ("https://a.test/", "https://b.test/"),
+    ] {
+        assert_eq!(
+            judge(from, to),
+            Err("the new address is not shown to be the same page"),
+            "{from} {to}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -176,7 +222,8 @@ async fn permanent_redirects_that_drop_query_are_refused() {
     reply(&s, "/drop-301", moved(301, "/new")).await;
     reply(&s, "/drop-308", moved(308, "/new")).await;
     reply(&s, "/changed", moved(301, "/new?a=2")).await;
-    reply(&s, "/keep", moved(301, "/new?a=1")).await;
+    reply(&s, "/keep", moved(301, "/keep.html?a=1")).await;
+    reply(&s, "/keep.html", ok()).await;
     reply(&s, "/new", ok()).await;
     let base = s.uri();
 
@@ -207,7 +254,7 @@ async fn permanent_redirects_that_drop_query_are_refused() {
     assert_eq!(report.findings.len(), 1);
     match &report.findings[0].verdict {
         Verdict::Fix { new, evidence } => {
-            assert_eq!(*new, format!("{base}/new?a=1"));
+            assert_eq!(*new, format!("{base}/keep.html?a=1"));
             assert!(evidence.contains("301"), "{evidence}");
         }
         other => panic!("{other:?}"),
@@ -215,7 +262,7 @@ async fn permanent_redirects_that_drop_query_are_refused() {
     let changes = fix::changes(&report);
     assert_eq!(changes.len(), 1);
     let diff = fix::diff(&changes);
-    let expected = format!("+[x]({base}/new?a=1)");
+    let expected = format!("+[x]({base}/keep.html?a=1)");
     assert!(diff.contains(&expected), "{diff}");
 }
 

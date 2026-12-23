@@ -44,7 +44,8 @@ Only the latest release and the `main` branch receive fixes.
 ### Residual risks
 
 - **A linked domain can change hands.** Its new owner can answer with a
-  permanent redirect to a page of their choice, and that is, formally, proof.
+  permanent redirect to the same path on a host of their choice, and that is,
+  formally, proof.
   Review the pull request before merging; every change shows its redirect
   chain.
 - provenfix does not judge page content. A server that answers 200 for a
