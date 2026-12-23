@@ -42,6 +42,8 @@ pub fn markdown(source: &str) -> Vec<Link> {
     let (bom, body) = strip_bom(source);
     let parser = Parser::new_ext(body, markdown_options());
     let mut links = Vec::new();
+    // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
+    let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
         let span = def.span.clone();
         let after = after_ref_label(body, &span);
@@ -119,8 +121,10 @@ pub fn markdown(source: &str) -> Vec<Link> {
                 quiet = quiet.saturating_sub(1);
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
-                html_attributes(body, range, &["href", "src"], &mut links);
+                html_attributes(body, range, quotes, &["href", "src"], &mut links);
             }
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
             _ => {}
         }
     }
@@ -266,11 +270,26 @@ fn destination_span(s: &str) -> Option<Range<usize>> {
 pub(crate) fn html_attributes(
     body: &str,
     range: Range<usize>,
+    quotes: usize,
     names: &[&str],
     out: &mut Vec<Link>,
 ) {
     let html = &body[range.clone()];
-    let bytes = html.as_bytes();
+    // Blank the blockquote markers of continuation lines: their `>` closes no tag.
+    // Offsets are unchanged and values are still read from the original.
+    let mut bytes = html.as_bytes().to_vec();
+    let mut markers = 0;
+    for byte in &mut bytes {
+        match *byte {
+            b'\n' | b'\r' => markers = quotes,
+            b' ' | b'\t' => {}
+            b'>' if markers > 0 => {
+                *byte = b' ';
+                markers -= 1;
+            }
+            _ => markers = 0,
+        }
+    }
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i..].starts_with(b"<!--") {
