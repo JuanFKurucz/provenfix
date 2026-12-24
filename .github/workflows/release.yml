@@ -1,7 +1,8 @@
 name: Release
 on:
   push:
-    tags: ["v*"]
+    # Not the moving tags v0 or v1.
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 permissions: {}
 jobs:
   # Compiles third-party code, so it can read the repository and nothing else.
@@ -13,6 +14,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The tag must be the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || {
+            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml has version $version"
+            exit 1
+          }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked
       - run: cargo build --locked --release
@@ -41,6 +49,7 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      # A draft, so that a person reads it and publishes it, also in the Marketplace.
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

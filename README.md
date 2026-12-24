@@ -136,8 +136,7 @@ NOTE guide.md:6
 
 ## Git pre-commit hook
 
-Install the CLI from a checkout containing this feature with
-`cargo install --locked --path .`. In the repository you want to check, run
+[Install](#install) the CLI. In the repository you want to check, run
 
 ```sh
 provenfix check --staged
@@ -278,10 +277,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JuanFKurucz/provenfix@<full commit SHA> # pin the commit you reviewed
+      - uses: JuanFKurucz/provenfix@v0.1.0
         with:
           dry-run: "true"
 ```
+
+`v0.1.0` works once that release exists; see [Releases](#releases). A tag can be
+moved. To run only the code that you reviewed, replace it with the full SHA of
+the commit that the release page shows.
 
 To maintain a repair PR, set `dry-run: "false"`, change `contents` to
 `write` and add `pull-requests: write` under `permissions`. Keep the same
@@ -402,9 +405,11 @@ servers answer; rate limits never turn into changes.
 
 No release has been published yet; [install from source](#install).
 
-The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
-publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run, because GitHub Actions is disabled for this repository.
+The release workflow runs on a tag such as `v0.1.0`, which must be the version in
+`Cargo.toml`. It is set up to build the Linux x86_64 binary and add it to a draft
+release with `SHA256SUMS` and a signed GitHub build provenance attestation. A
+person publishes the draft. The workflow has not run, because GitHub Actions is
+disabled for this repository.
 
 ## Roadmap
 
@@ -453,6 +458,17 @@ For documentation that links to internal services, for instance over a VPN.
 [lychee](https://github.com/lycheeverse/lychee) is the established fast link
 checker; use it if you want broad checking. Its habit of sending an `Accept`
 header so that crates.io answers correctly is borrowed here.
+
+Two other tools also repair links, and may suit you better:
+
+- [textlint-rule-no-dead-link](https://github.com/textlint-rule/textlint-rule-no-dead-link)
+  replaces a link that redirects with the address it leads to. Use it if you
+  already run textlint, or want every redirect replaced. provenfix replaces fewer
+  links: it asks for a permanent redirect that keeps the path.
+- [markdownlint](https://github.com/DavidAnson/markdownlint/blob/main/doc/md051.md),
+  rule MD051, checks links to headings of the same file by the rules of GitHub,
+  and can fix some of them. Use it if you want a full Markdown linter or a check
+  in your editor. provenfix also checks links to other files and web addresses.
 
 provenfix does not build on `lychee-lib`: it needs the private-address guard
 applied at DNS resolution and on every redirect hop, and the byte range of each
