@@ -362,19 +362,29 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
 }
 
-/// A web address that stands for another one: it has braces, as in
-/// `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC 6761).
+/// A web address that stands for another one: it has braces or angle brackets,
+/// as in `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC
+/// 6761). It may not parse, as in `http://localhost:PORT/`.
 fn is_placeholder(url: &str) -> bool {
     if !is_web(url) {
         return false;
     }
-    if url.contains(['{', '}']) {
+    let encoded = url.to_ascii_lowercase();
+    // A query may hold data in braces, as in the links of some dashboards.
+    let path = encoded.split('?').next().unwrap_or_default();
+    if url.contains(['{', '}', '<', '>']) || ["%7b", "%7d"].iter().any(|b| path.contains(b)) {
         return true;
     }
-    let Ok(url) = Url::parse(url) else {
-        return false;
+    let host = match Url::parse(url) {
+        Ok(url) => url.host_str().unwrap_or_default().to_owned(),
+        Err(_) => {
+            let rest = encoded.split_once("://").map_or("", |(_, rest)| rest);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            let name = authority.rsplit('@').next().unwrap_or_default();
+            name.split(':').next().unwrap_or_default().to_owned()
+        }
     };
-    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let host = host.trim_end_matches('.');
     [
         "localhost",
         "test",
