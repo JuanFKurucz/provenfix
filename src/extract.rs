@@ -31,6 +31,13 @@ pub(crate) fn markdown_options() -> Options {
         | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
 }
 
+/// The options for text whose frontmatter was split off by [`strip_front`].
+pub(crate) fn body_options() -> Options {
+    markdown_options()
+        - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        - Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+}
+
 /// Splits off a UTF-8 byte order mark, returning its length and the rest.
 pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
     match source.strip_prefix('\u{feff}') {
@@ -39,10 +46,19 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
     }
 }
 
-/// Extracts links from MDX: like [`markdown`], without comments in braces.
+/// Splits off the byte order mark and the frontmatter. The Markdown parser
+/// would take two rules in the middle of a page for frontmatter too.
+pub(crate) fn strip_front(source: &str) -> (usize, &str) {
+    let at = frontmatter_end(source, strip_bom(source).0);
+    (at, &source[at..])
+}
+
+/// Extracts links from MDX: like [`markdown`], without comments in braces and
+/// without the strings of `import` and `export` statements.
 pub fn mdx(source: &str) -> Vec<Link> {
     let scan = Scan::new(source, true);
     let mut found = links(&scan.text, true, true);
+    found.retain(|link| !holds(&scan.samples, link.range.start));
     for link in &mut found {
         link.editable &= !scan.in_doubt(link.range.start);
     }
@@ -54,6 +70,24 @@ pub fn mdx(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, true, false));
     }
+    let mut code = Vec::new();
+    let (mut at, body) = strip_front(source);
+    let (mut start, mut statement) = (true, false);
+    for line in body.split_inclusive('\n') {
+        let blank = is_blank(line);
+        let opens = line.starts_with("import ") || line.starts_with("export ");
+        statement = !blank && (statement || (start && opens));
+        if statement {
+            code.push(at..at + line.len());
+        }
+        start = blank;
+        at += line.len();
+    }
+    found.retain(|link| {
+        let next = code.partition_point(|range| range.end <= link.range.start);
+        code.get(next)
+            .is_none_or(|range| link.range.start < range.start)
+    });
     found
 }
 
@@ -87,8 +121,8 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
 
 /// With `skip_raw`, the content of raw text elements is not read.
 fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
-    let (bom, body) = strip_bom(source);
-    let parser = Parser::new_ext(body, markdown_options());
+    let (bom, body) = strip_front(source);
+    let parser = Parser::new_ext(body, body_options());
     let mut links = Vec::new();
     let mut raw = if skip_raw {
         RawText::new(body, mdx)
@@ -102,12 +136,14 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let (mut code_block, mut code_inline) = (0usize, 0usize);
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
-    for (_, def) in parser.reference_definitions().iter() {
+    let mut definitions = Vec::new();
+    for (name, def) in parser.reference_definitions().iter() {
         let span = def.span.clone();
         let after = after_ref_label(body, &span);
-        links.push(destination(body, span, after, &def.dest));
+        definitions.push((label(name), destination(body, span, after, &def.dest)));
     }
-    let definitions = std::mem::take(&mut links);
+    // Labels used by links, not only by images.
+    let (mut used, mut used_by_image) = (HashSet::new(), HashSet::new());
     // Raw text elements, whose content holds no definitions either.
     let mut skipped: Vec<Range<usize>> = Vec::new();
 
@@ -157,14 +193,21 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 Tag::Link {
                     link_type,
                     dest_url,
+                    id,
                     ..
                 }
                 | Tag::Image {
                     link_type,
                     dest_url,
+                    id,
                     ..
                 },
             ) => {
+                let image = body[range.clone()].starts_with('!');
+                if !id.is_empty() {
+                    let of = if image { &mut used_by_image } else { &mut used };
+                    of.insert(label(&id));
+                }
                 quiet += 1;
                 // Reference uses are checked once, at their definition.
                 let real = range.start >= raw.until;
@@ -175,10 +218,10 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 }
                 // The link text ends at its last child; until a child is seen
                 // it ends right after the opening `[` (or `![`).
-                last_end = range.start + 1 + usize::from(body[range.clone()].starts_with('!'));
+                last_end = range.start + 1 + usize::from(image);
                 open.push((real && link_type == LinkType::Inline).then_some((range, dest_url)));
             }
-            Event::End(TagEnd::Link | TagEnd::Image) => {
+            Event::End(end @ (TagEnd::Link | TagEnd::Image)) => {
                 quiet = quiet.saturating_sub(1);
                 if let Some(Some((element, dest))) = open.pop() {
                     // The destination follows the `](` that closes the text, not
@@ -187,11 +230,13 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                         .get(previous_end..element.end)
                         .is_some_and(|rest| rest.starts_with("]("))
                         .then_some(previous_end + 2);
-                    links.push(destination(body, element, after, &dest));
+                    let mut link = destination(body, element, after, &dest);
+                    link.editable &= end == TagEnd::Link || !names_a_heading(&link.url);
+                    links.push(link);
                 }
             }
-            Event::Start(Tag::CodeBlock(_) | Tag::MetadataBlock(_)) => quiet += 1,
-            Event::End(TagEnd::CodeBlock | TagEnd::MetadataBlock(_)) => {
+            Event::Start(Tag::CodeBlock(_)) => quiet += 1,
+            Event::End(TagEnd::CodeBlock) => {
                 quiet = quiet.saturating_sub(1);
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
@@ -213,17 +258,83 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let editable = !heading && code_block + code_inline == 0;
         bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
     }
-    links.extend(definitions.into_iter().filter(|link| {
+    links.extend(definitions.into_iter().filter_map(|(name, mut link)| {
+        // An image shows no heading, and without a use nothing is broken.
+        if names_a_heading(&link.url) {
+            link.editable &= used.contains(&name);
+            if !used.contains(&name) && !used_by_image.contains(&name) {
+                return None;
+            }
+        }
         let at = link.range.start;
         let next = skipped.partition_point(|range| range.end <= at);
-        skipped.get(next).is_none_or(|range| at < range.start)
+        let shown = skipped.get(next).is_none_or(|range| at < range.start);
+        shown.then_some(link)
     }));
+    let (code, unclosed) = highlighted(body);
+    if !code.is_empty() {
+        links.retain(|link| !code.iter().any(|block| block.contains(&link.range.start)));
+    }
+    // Nobody can tell what follows, so it is reported and not edited.
+    if let Some(from) = unclosed {
+        for link in links.iter_mut().filter(|l| l.range.start >= from) {
+            link.editable = false;
+        }
+    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
         }
     }
     finish(links, bom)
+}
+
+/// The blocks that Jekyll and Hugo show as code, and where one starts that has
+/// no end. A tag starts its line, because prose may only mention it.
+fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
+    let tag = |text: &str| {
+        let text = text.trim_start_matches(['-', '<', '%']).trim_start();
+        let (text, end) = match text.strip_prefix('/') {
+            Some(rest) => (rest.trim_start(), true),
+            None => (
+                text.strip_prefix("end").unwrap_or(text),
+                text.starts_with("end"),
+            ),
+        };
+        let rest = text.strip_prefix("highlight")?;
+        rest.starts_with(|c: char| c.is_whitespace() || "%->".contains(c))
+            .then_some(end)
+    };
+    let mut blocks = Vec::new();
+    let mut open = None;
+    let mut last = 0;
+    for (at, _) in body.match_indices('{') {
+        // `{{<` and `{{%` are one tag.
+        if at < last {
+            continue;
+        }
+        let rest = &body[at + 1..];
+        let inner = ["{<", "{%", "%"]
+            .iter()
+            .find_map(|start| rest.strip_prefix(start));
+        let Some(end) = inner.and_then(tag) else {
+            continue;
+        };
+        last = at + 2;
+        let line = body[..at].rsplit('\n').next().unwrap_or_default();
+        let first = line
+            .chars()
+            .all(|c| c.is_whitespace() || ">-*+".contains(c));
+        match (open, end) {
+            (None, false) if first => open = Some(at),
+            (Some(from), true) => {
+                blocks.push(from..at);
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    (blocks, open)
 }
 
 /// What a pass over the text outside code finds before Markdown is parsed.
@@ -239,20 +350,33 @@ pub(crate) struct Scan {
     pub(crate) ids: Vec<usize>,
     /// Text that may be a comment in an expression.
     doubt: Vec<Range<usize>>,
+    /// Lines of MDX code samples, outside expressions.
+    samples: Vec<Range<usize>>,
 }
 
 impl Scan {
     pub(crate) fn new(source: &str, mdx: bool) -> Self {
         let mut ids = Vec::new();
         let mut doubt = Vec::new();
-        let text = scan(source, mdx, &mut ids, &mut doubt);
-        Self { text, ids, doubt }
+        let mut samples = Vec::new();
+        let text = scan(source, mdx, &mut ids, &mut doubt, &mut samples);
+        Self {
+            text,
+            ids,
+            doubt,
+            samples,
+        }
     }
 
     pub(crate) fn in_doubt(&self, at: usize) -> bool {
-        let next = self.doubt.partition_point(|range| range.end <= at);
-        self.doubt.get(next).is_some_and(|range| range.start <= at)
+        holds(&self.doubt, at)
     }
+}
+
+/// Whether one of the sorted ranges contains the position.
+fn holds(ranges: &[Range<usize>], at: usize) -> bool {
+    let next = ranges.partition_point(|range| range.end <= at);
+    ranges.get(next).is_some_and(|range| range.start <= at)
 }
 
 /// The length of the MyST directive at the start of `source` that shows its text
@@ -297,7 +421,13 @@ fn id_value(bytes: &[u8], at: usize) -> Option<usize> {
         .then(|| bytes.len() - value.len() + usize::from(quote))
 }
 
-fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usize>>) -> String {
+fn scan(
+    source: &str,
+    mdx: bool,
+    ids: &mut Vec<usize>,
+    doubt: &mut Vec<Range<usize>>,
+    samples: &mut Vec<Range<usize>>,
+) -> String {
     let bytes = source.as_bytes();
     let mut out = bytes.to_vec();
     // Starts of the backtick runs of each length, to pair code spans.
@@ -338,6 +468,7 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
             }
             let quoted = line.trim_start_matches([' ', '\t', '>']);
             let quotes = line[..line.len() - quoted.len()].matches('>').count();
+            let open = depth;
             if let Some((marker, length, depth)) = fence
                 && quotes >= depth
             {
@@ -347,6 +478,9 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 }
                 let end = i + line.len();
                 // Below a tag, Markdown takes this for HTML and MDX for code.
+                if mdx && i >= doubtful && open == 0 {
+                    samples.push(i..end);
+                }
                 if mdx && end > doubtful {
                     doubt.push(i.max(doubtful)..end);
                     doubtful = end;
@@ -521,16 +655,32 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
 /// The end of the YAML or TOML frontmatter, or `first` if there is none.
 fn frontmatter_end(source: &str, first: usize) -> usize {
     let mut lines = source[first..].split_inclusive('\n');
+    // Hugo also reads JSON.
+    if source[first..].starts_with("{\n") || source[first..].starts_with("{\r\n") {
+        let mut end = first;
+        for line in lines.by_ref() {
+            end += line.len();
+            if line.trim_end() == "}" {
+                return end;
+            }
+        }
+        return first;
+    }
     let Some(open) = lines
         .next()
         .filter(|l| matches!(l.trim_end(), "---" | "+++"))
     else {
         return first;
     };
+    // A rule is followed by an empty line, frontmatter is not.
+    if lines.clone().next().is_none_or(is_blank) {
+        return first;
+    }
     let mut end = first + open.len();
     for line in lines {
         end += line.len();
-        if line.trim_end() == open.trim_end() {
+        let line = line.trim_end();
+        if line == open.trim_end() || (line == "..." && open.starts_with('-')) {
             return end;
         }
     }
@@ -842,6 +992,17 @@ fn finish(mut links: Vec<Link>, bom: usize) -> Vec<Link> {
     links
 }
 
+/// Whether a repair of this address could only change its anchor.
+fn names_a_heading(url: &str) -> bool {
+    url.contains('#') && !url.starts_with("http")
+}
+
+/// The form in which labels of references are compared.
+fn label(name: &str) -> String {
+    let words: Vec<_> = name.split_whitespace().map(str::to_lowercase).collect();
+    words.join(" ")
+}
+
 /// Finds the byte right after the unescaped `]:` of a reference definition.
 fn after_ref_label(body: &str, span: &Range<usize>) -> Option<usize> {
     let bytes = body.get(span.clone())?.as_bytes();
@@ -1002,7 +1163,7 @@ impl RawText {
         if !tags.is_empty() {
             let mut tags = tags.into_iter().peekable();
             let mut block = 0;
-            for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
+            for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
                 match event {
                     Event::Start(Tag::HtmlBlock) => block = range.start,
                     Event::InlineHtml(_) => {}
@@ -1072,7 +1233,7 @@ fn tag_name(bytes: &[u8], names: &[&str]) -> Option<usize> {
 
 /// Decodes the character references of an HTML attribute value. The flag tells
 /// that parsers may disagree on the result.
-fn decode_references(value: &str) -> (String, bool) {
+pub(crate) fn decode_references(value: &str) -> (String, bool) {
     let mut out = String::with_capacity(value.len());
     let mut ambiguous = false;
     // Names seen so far and what they decode to.

@@ -12,13 +12,15 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
+use url::Url;
 
 mod index;
 
 const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
-/// from ignore files of an enclosing repository, and nothing is written.
+/// from ignore files of an enclosing repository and the settings of a site
+/// generator between `root` and its top, and nothing is written.
 pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -117,9 +119,17 @@ fn left_as_written(
 fn lines_around(source: &str, range: &Range<usize>) -> Range<usize> {
     const REACH: usize = 4096;
     let text = |line: &&str| !line.trim().trim_start_matches(['>', ' ']).is_empty();
-    let before =
-        &source[source.floor_char_boundary(range.start.saturating_sub(REACH))..range.start];
-    let after = &source[range.end..source.ceil_char_boundary(range.end + REACH)];
+    // The nearest positions that split no character.
+    let mut from = range.start.saturating_sub(REACH);
+    while !source.is_char_boundary(from) {
+        from += 1;
+    }
+    let mut to = (range.end + REACH).min(source.len());
+    while !source.is_char_boundary(to) {
+        to -= 1;
+    }
+    let before = &source[from..range.start];
+    let after = &source[range.end..to];
     let (above, start) = before.split_at(before.rfind('\n').map_or(0, |n| n + 1));
     let (end, below) = after.split_at(after.find('\n').map_or(after.len(), |n| n + 1));
     let above = above.split_inclusive('\n').rev().take(2).take_while(text);
@@ -291,8 +301,8 @@ fn scan(
     baseline: Option<&Tree<'_>>,
 ) -> Result<Report, Error> {
     let mut report = Report::default();
-    let mut anchors = HashMap::new();
-    let mut old_anchors = HashMap::new();
+    let mut anchors = Cache::default();
+    let mut old_anchors = Cache::default();
     let root = tree.root();
 
     for path in paths {
@@ -321,7 +331,7 @@ fn scan(
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
             let written = &source[link.range.clone()];
-            if allow.iter().any(|p| written.starts_with(p)) {
+            if allow.iter().any(|p| written.starts_with(p)) || is_placeholder(&link.url) {
                 continue;
             }
             if is_web(&link.url) {
@@ -495,6 +505,45 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
 }
 
+/// A web address that stands for another one: it has braces or angle brackets,
+/// as in `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC
+/// 6761). It may not parse, as in `http://localhost:PORT/`.
+fn is_placeholder(url: &str) -> bool {
+    if !is_web(url) {
+        return false;
+    }
+    let encoded = url.to_ascii_lowercase();
+    // A query may hold data in braces, as in the links of some dashboards.
+    let path = encoded.split('?').next().unwrap_or_default();
+    if url.contains(['{', '}', '<', '>']) || ["%7b", "%7d"].iter().any(|b| path.contains(b)) {
+        return true;
+    }
+    let host = match Url::parse(url) {
+        Ok(url) => url.host_str().unwrap_or_default().to_owned(),
+        Err(_) => {
+            let rest = encoded.split_once("://").map_or("", |(_, rest)| rest);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            let name = authority.rsplit('@').next().unwrap_or_default();
+            name.split(':').next().unwrap_or_default().to_owned()
+        }
+    };
+    let host = host.trim_end_matches('.');
+    [
+        "localhost",
+        "test",
+        "example",
+        "invalid",
+        "example.com",
+        "example.net",
+        "example.org",
+    ]
+    .iter()
+    .any(|name| {
+        host.strip_suffix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
+}
+
 /// Whether the documents, as they are now, still give this repair to a local
 /// link of `file`. Web addresses are not requested again.
 pub(crate) fn still_proven(
@@ -502,7 +551,7 @@ pub(crate) fn still_proven(
     file: &Path,
     url: &str,
     new: &str,
-    cache: &mut HashMap<PathBuf, Option<Anchors>>,
+    cache: &mut Cache,
 ) -> bool {
     is_web(url)
         || matches!(local(&Tree::Disk(root), file, url, cache), Verdict::Fix { new: now, .. } if now == new)
@@ -538,13 +587,166 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+/// What was read once and is needed for many links.
+#[derive(Default)]
+pub(crate) struct Cache {
+    anchors: HashMap<PathBuf, Option<Anchors>>,
+    /// The settings found in each folder.
+    sites: HashMap<PathBuf, Site>,
+}
+
+/// What the settings of a site say about its anchors.
+#[derive(Clone, Copy, Default)]
+struct Site {
+    /// A generator with its own rules builds it.
+    other: bool,
+    /// The settings change the rules.
+    custom: bool,
+    /// An anchor may be defined in any page and used without its name.
+    sphinx: bool,
+}
+
+/// The settings that hold for a page. They are looked for from the page up to
+/// the top of the repository, and only searched for a few words.
+fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -> Site {
+    // This one has the anchors of GitHub, unless its settings change them.
+    const DOCUSAURUS: [&str; 4] = [
+        "docusaurus.config.js",
+        "docusaurus.config.ts",
+        "docusaurus.config.mjs",
+        "docusaurus.config.cjs",
+    ];
+    const CONFIG: [&str; 34] = [
+        ".vuepress/config.yml",
+        ".vuepress/config.yaml",
+        ".vuepress/config.toml",
+        "vuepress.config.js",
+        "vuepress.config.mjs",
+        "vuepress.config.ts",
+        ".vitepress/config/index.js",
+        ".vitepress/config/index.mjs",
+        ".vitepress/config/index.ts",
+        ".vitepress/config/index.mts",
+        ".vuepress/config.js",
+        ".vuepress/config.mjs",
+        ".vuepress/config.ts",
+        "hugo.json",
+        "config.toml",
+        "config.yaml",
+        "config/_default/hugo.toml",
+        "config/_default/hugo.yaml",
+        "config/_default/config.toml",
+        "config/_default/config.yaml",
+        "mkdocs.yml",
+        "mkdocs.yaml",
+        "_config.yml",
+        "_config.yaml",
+        "book.toml",
+        "conf.py",
+        "hugo.toml",
+        "hugo.yaml",
+        "antora.yml",
+        "_quarto.yml",
+        ".vitepress/config.js",
+        ".vitepress/config.mjs",
+        ".vitepress/config.ts",
+        ".vitepress/config.mts",
+    ];
+    let read = |folder: &Path| {
+        let mut site = Site::default();
+        for name in DOCUSAURUS.iter().chain(&CONFIG) {
+            let path = folder.join(name);
+            // A symbolic link could lead outside the root.
+            if !tree.is_file(&path) || tree.resolve(&path).as_ref() != Some(&path) {
+                continue;
+            }
+            let Ok(text) = tree.read(&path) else {
+                site.other |= CONFIG.contains(name);
+                continue;
+            };
+            // Many programs have a file with this name, and Hugo needs this key.
+            if (name.ends_with("config.toml")
+                || name.ends_with("/config.yaml")
+                || *name == "config.yaml")
+                && !name.starts_with('.')
+                && !text.to_ascii_lowercase().contains("baseurl")
+            {
+                continue;
+            }
+            site.other |= CONFIG.contains(name);
+            site.sphinx |= *name == "conf.py";
+            let mkdocs = name.starts_with("mkdocs");
+            site.custom |= text.lines().any(|line| changes_anchors(line, mkdocs));
+        }
+        site
+    };
+    let mut site = Site::default();
+    let mut add = |folder: &Path| {
+        let found = match sites.get(folder) {
+            Some(found) => *found,
+            None => {
+                let found = read(folder);
+                sites.insert(folder.to_owned(), found);
+                found
+            }
+        };
+        site.other |= found.other;
+        site.custom |= found.custom;
+        site.sphinx |= found.sphinx;
+    };
+    let root = tree.root();
+    for folder in file.ancestors().skip(1) {
+        if !folder.starts_with(root) {
+            break;
+        }
+        add(folder);
+    }
+    // The configuration is often above the scanned folder, as in `docs`. The
+    // repository is the limit, or one folder without a repository.
+    if matches!(tree, Tree::Disk(_)) {
+        let repository = root.ancestors().find(|f| f.join(".git").exists());
+        let limit = repository.or(root.parent());
+        for folder in root.ancestors().skip(1) {
+            if limit.is_none_or(|limit| !folder.starts_with(limit)) {
+                break;
+            }
+            add(folder);
+        }
+    }
+    site
+}
+
+/// Whether a line of a site's settings changes how anchors are written. A line
+/// with the default value changes nothing.
+fn changes_anchors(line: &str, mkdocs: bool) -> bool {
+    let line = line.trim_start().to_ascii_lowercase();
+    if line.starts_with('#') || line.starts_with("//") {
+        return false;
+    }
+    let settings = [
+        ("slugify", None),
+        ("slug_func", None),
+        ("maintaincase", Some("false")),
+        ("autoheadingid", Some("true")),
+        ("auto_id", Some("true")),
+        ("transliterated_header_ids", Some("false")),
+    ];
+    // MkDocs may take its settings from another file. The search of a theme has
+    // a separator too, with a pattern in brackets.
+    let separator = || {
+        line.match_indices("separator").any(|(at, word)| {
+            let whole = !line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+            let value = line[at + word.len()..].trim_start_matches(['"', '\'', ':', ' ']);
+            whole && !value.starts_with('[')
+        })
+    };
+    settings.iter().any(|(name, default)| {
+        line.contains(name) && default.is_none_or(|default| !line.contains(default))
+    }) || (mkdocs && (line.starts_with("inherit:") || separator()))
+}
+
 /// Checks a link to a file in the tree, including its heading anchor.
-fn local(
-    tree: &Tree<'_>,
-    file: &Path,
-    url: &str,
-    cache: &mut HashMap<PathBuf, Option<Anchors>>,
-) -> Verdict {
+fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict {
     let root = tree.root();
     let (before, fragment) = match url.split_once('#') {
         Some((before, fragment)) => (before, Some(fragment)),
@@ -583,7 +785,19 @@ fn local(
             candidates.push(target.with_extension(extension));
         }
     }
-    let Some(real) = candidates.iter().find_map(|c| tree.resolve(c)) else {
+    // An exact file name leaves no doubt.
+    let mut found: Vec<PathBuf> = Vec::new();
+    for candidate in &candidates {
+        if let Some(real) = tree.resolve(candidate)
+            && !found.contains(&real)
+        {
+            found.push(real);
+            if candidate == &target {
+                break;
+            }
+        }
+    }
+    let Some(real) = found.first().cloned() else {
         return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
@@ -598,31 +812,107 @@ fn local(
     let Some(fragment) = fragment else {
         return Verdict::Ok;
     };
+    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
+    if wanted.starts_with(['/', '!']) {
+        // A route of a page that runs as an application.
+        return Verdict::Ok;
+    }
     if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
-    let anchors = cache.entry(real.clone()).or_insert_with(|| {
+    let Cache { anchors, sites } = cache;
+    let anchors = anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
-        Some(if has_extension(&real, &["mdx"]) {
+        let mut anchors = if has_extension(&real, &["mdx"]) {
             Anchors::of_mdx(&source)
         } else {
             Anchors::of(&source)
-        })
+        };
+        let site = generator(tree, &real, sites);
+        anchors.other_generator = site.other;
+        anchors.custom = site.custom;
+        anchors.sphinx = site.sphinx;
+        Some(anchors)
     });
     let Some(anchors) = anchors else {
         return Verdict::Unverified("the target file cannot be read".into());
     };
-    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     if anchors.contains(&wanted) {
         return Verdict::Ok;
     }
-    let name = real.strip_prefix(root).unwrap_or(&real).to_string_lossy();
+    let name = |real: &Path| {
+        let name = real.strip_prefix(root).unwrap_or(real);
+        name.to_string_lossy().into_owned()
+    };
+    if let [first, second, ..] = &found[..] {
+        return Verdict::Broken(format!(
+            "no anchor #{wanted} in {}, and {} can also be the target",
+            name(first),
+            name(second)
+        ));
+    }
+    let name = name(&real);
     if anchors.may_contain(&wanted) {
         return Verdict::Unverified(format!(
             "#{wanted} is only in a part of {name} that may not be shown, such as a comment"
         ));
     }
+    if anchors.partial {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but it includes another document"
+        ));
+    }
+    // The page that includes such a part may have the anchor.
+    let part = real
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        // Hugo names the page of a section like this.
+        .is_some_and(|n| n.starts_with('_') && !n.starts_with("_index."));
+    if part && path.is_empty() {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, which is a part of other pages"
+        ));
+    }
+    // GitHub starts at the root of the repository, a site at its own root.
+    if rooted && tree.resolve(&root.join(".git")).is_none() && matches!(tree, Tree::Disk(_)) {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but the path may start at another folder"
+        ));
+    }
+    // A site gives a page a folder of its own, and an index page that of its
+    // folder. A path without an extension starts there, not at the file.
+    if !rooted && !path.is_empty() && real != target {
+        let page = file.with_extension("");
+        let index = page
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("index") || n.eq_ignore_ascii_case("readme"));
+        let folder = if index { file.parent() } else { Some(&*page) };
+        let start = if index {
+            folder.and_then(Path::parent)
+        } else {
+            folder
+        };
+        let other = start
+            .and_then(|start| join_inside(root, start, &path))
+            .into_iter()
+            .flat_map(|other| [other.with_extension("md"), other.with_extension("mdx")])
+            .find_map(|other| tree.resolve(&other).filter(|other| *other != real));
+        if other.is_some() {
+            return Verdict::Unverified(format!(
+                "no anchor #{wanted} in {name}, but a site may follow the path to another page"
+            ));
+        }
+    }
     match anchors.candidate(&wanted) {
+        // The text of a heading, or `^` and the name of a block.
+        candidate
+            if wanted.starts_with('^')
+                || (candidate.is_some() && wanted.contains(char::is_whitespace)) =>
+        {
+            Verdict::Unverified(format!(
+                "no anchor #{wanted} in {name}, but Obsidian writes links like this"
+            ))
+        }
         Some(anchor)
             if anchor
                 .chars()
@@ -636,6 +926,12 @@ fn local(
                 ),
             }
         }
-        _ => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+        _ => match anchors.doubt(&wanted) {
+            Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
+            None if anchors.sphinx && path.is_empty() => Verdict::Unverified(format!(
+                "no anchor #{wanted} in {name}, but Sphinx finds the targets of all pages"
+            )),
+            None => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+        },
     }
 }

@@ -15,7 +15,9 @@ const LINK: &str = "[go](#Getting_Started)\n";
 async fn scan(files: &[(&str, &str)]) -> Report {
     let dir = TempDir::new().unwrap();
     for (name, content) in files {
-        fs::write(dir.path().join(name), content).unwrap();
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
     }
     run(dir.path(), provenfix::Options::default())
         .await
@@ -30,6 +32,7 @@ async fn outcome(name: &str, source: &str) -> (Vec<String>, String) {
             Verdict::Fix { .. } => "FIX",
             Verdict::Broken(_) => "BROKEN",
             Verdict::Notice(_) => "NOTE",
+            Verdict::Unverified(_) => "UNVERIFIED",
             _ => "OTHER",
         };
         format!("{label} {} {}", f.line, f.url)
@@ -119,7 +122,7 @@ async fn ambiguous_ids_give_no_edit() {
         "id=\"a&#150;b\"",
     ] {
         let source = format!("{HEADING}<div {id}></div>\n\n{LINK}");
-        assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
+        assert_unedited("a.md", &source, &["UNVERIFIED 5 #Getting_Started"]).await;
     }
     // Other attributes, and an `&` that starts no reference, are no obstacle.
     for tag in ["<div class={x}></div>", "<a name=\"Q&A\"></a>"] {
@@ -419,6 +422,68 @@ async fn code_between_colons_is_not_edited() {
     assert_eq!(diff, "", "{source}");
 }
 
+/// Obsidian finds a heading by its text and a block by its name:
+/// <https://obsidian.md/help/links>.
+#[tokio::test]
+async fn links_of_obsidian_are_not_edited() {
+    let source = format!(
+        "{HEADING}Text. ^getting-started\n\n[a](#Getting%20Started) [b](#^getting-started)\n\n\
+         [c](#Gone%20Part) [d](#Getting_Started)\n"
+    );
+    let (found, diff) = outcome("a.md", &source).await;
+    let expected = [
+        "UNVERIFIED 5 #Getting%20Started",
+        "UNVERIFIED 5 #^getting-started",
+        "BROKEN 7 #Gone%20Part",
+        "FIX 7 #Getting_Started",
+    ];
+    assert_eq!(found, expected);
+    assert!(!diff.contains("+[a]"), "{diff}");
+}
+
+/// Docusaurus reads a path without an extension from the address of the page, not
+/// from its folder: <https://docusaurus.io/docs/markdown-features/links>.
+#[tokio::test]
+async fn a_route_of_a_site_is_not_taken_for_a_file() {
+    for (page, link, other, label) in [
+        ("docs/a/x.md", "../b#Foo_Bar", "docs/a/b.md", "UNVERIFIED"),
+        ("docs/a/x.mdx", "../b#Foo_Bar", "docs/a/b.mdx", "UNVERIFIED"),
+        ("docs/a/README.md", "../b#Foo_Bar", "b.md", "UNVERIFIED"),
+        ("docs/a/x.md", "../b.md#Foo_Bar", "docs/a/b.md", "FIX"),
+        ("docs/a/x.md", "../b#Foo_Bar", "docs/a/c.md", "FIX"),
+    ] {
+        let source = format!("[x]({link})\n");
+        let files = [
+            (page, &*source),
+            ("docs/b.md", "# Foo Bar\n"),
+            (other, "Text.\n"),
+        ];
+        let report = scan(&files).await;
+        let [finding] = &report.findings[..] else {
+            panic!("{page} {link}: {:?}", report.findings)
+        };
+        let found = match finding.verdict {
+            Verdict::Fix { .. } => "FIX",
+            Verdict::Unverified(_) => "UNVERIFIED",
+            _ => "wrong",
+        };
+        assert_eq!(found, label, "{page} {link}");
+    }
+}
+
+/// The second of two headings with one anchor gets a number.
+#[tokio::test]
+async fn different_headings_with_one_anchor_prove_nothing() {
+    for (first, second, link) in [("foo", "foo()", "#foo()"), ("-f", "-F", "#-F")] {
+        let source = format!("### `{first}`\n\n### `{second}`\n\n[x]({link})\n");
+        assert_unedited("a.md", &source, &[&format!("BROKEN 5 {link}")]).await;
+    }
+    // The same heading twice is one text, and a link means the first.
+    let source = "## Part One\n\n## Part One\n\n[x](#Part_One)\n";
+    let (found, _) = outcome("a.md", source).await;
+    assert_eq!(found, ["FIX 5 #Part_One"]);
+}
+
 /// A heading or id that only a code sample holds is no proof.
 #[tokio::test]
 async fn anchors_in_mdx_code_samples_are_never_proposed() {
@@ -483,7 +548,7 @@ async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
         for file in ["a.md", "a.mdx"] {
             assert_unedited(file, &source, &[]).await;
         }
-        let after = format!("{source}\n[after]: #Getting_Started\n");
+        let after = format!("{source}\n[x][after]\n\n[after]: #Getting_Started\n");
         let (found, diff) = outcome("a.md", &after).await;
         assert_eq!(
             (found.len(), diff.matches("\n+").count()),
@@ -540,8 +605,8 @@ async fn an_exact_anchor_in_a_possible_comment_is_not_called_broken() {
         let (found, diff) = outcome("a.mdx", &source).await;
         let line = source.lines().count();
         let expected = [
-            format!("OTHER {line} #getting-started"),
-            format!("OTHER {line} #help"),
+            format!("UNVERIFIED {line} #getting-started"),
+            format!("UNVERIFIED {line} #help"),
             format!("BROKEN {line} #gone"),
         ];
         assert_eq!(found, expected, "{source}");
@@ -671,7 +736,7 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
         "- item\n\n      <a id={\"Getting_Started\"}></a>",
     ] {
         let source = format!("{tag}\n\n{HEADING}{LINK}");
-        let expected = format!("BROKEN {} #Getting_Started", source.lines().count());
+        let expected = format!("UNVERIFIED {} #Getting_Started", source.lines().count());
         assert_unedited("a.mdx", &source, &[&expected]).await;
         // Some generators read `.md` files as MDX.
         assert_unedited("a.md", &source, &[&expected]).await;
@@ -794,10 +859,10 @@ async fn an_address_with_a_comment_is_not_called_broken() {
             ..provenfix::Options::default()
         };
         let report = run(dir.path(), options).await.unwrap();
-        assert_eq!(report.findings.len(), 1, "{source}");
-        let verdict = &report.findings[0].verdict;
+        // Read as a template it is not a link, and otherwise it is not requested.
+        let verdict = report.findings.first().map(|f| &f.verdict);
         assert!(
-            matches!(verdict, Verdict::Unverified(_)),
+            matches!(verdict, None | Some(Verdict::Unverified(_))),
             "{source}: {verdict:?}"
         );
     }

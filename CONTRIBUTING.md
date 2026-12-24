@@ -11,7 +11,7 @@
 ## Checks
 
 Run the card verification command from the checkout root before merging.
-Use Linux with stable Rust (edition 2024),
+Use Linux with stable Rust (1.88 or newer),
 rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
 
 ```sh

@@ -539,6 +539,7 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
     let mut groups: BTreeMap<String, Score> = BTreeMap::new();
     let mut kinds: BTreeMap<String, Score> = BTreeMap::new();
     let mut wrong: BTreeMap<String, usize> = BTreeMap::new();
+    let mut alarms: BTreeMap<String, usize> = BTreeMap::new();
     // Most of the time goes into starting a client per case.
     let slots = Arc::new(Semaphore::new(4));
     let mut tasks = Vec::new();
@@ -562,8 +563,10 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
             total += score;
             *groups.entry(group.clone()).or_default() += score;
             *kinds.entry(kind).or_default() += score;
-            if score.wrong > 0 {
-                *wrong.entry(name.clone()).or_default() += score.wrong;
+            for (list, count) in [(&mut wrong, score.wrong), (&mut alarms, score.false_alarms)] {
+                if count > 0 {
+                    *list.entry(name.clone()).or_default() += count;
+                }
             }
         }
         // Held-out cases must not guide new rules, so only their score shows.
@@ -587,28 +590,36 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
 
     if gate {
         println!("\nCases with a wrong edit: {}", wrong.len());
-        return Ok(wrong.is_empty());
+        println!("Cases with a false alarm: {}", alarms.len());
+        return Ok(wrong.is_empty() && alarms.is_empty());
     }
-    let mut known = BTreeMap::new();
-    for line in fs::read_to_string(root.join("known-wrong.txt"))?.lines() {
-        if !line.is_empty() && !line.starts_with('#') {
-            let (name, count) = line
-                .split_once(' ')
-                .ok_or("known-wrong.txt needs a count")?;
-            known.insert(name.to_owned(), count.trim().parse()?);
+    let mut same = true;
+    for (file, what, found) in [
+        ("known-wrong.txt", "WRONG EDIT", &wrong),
+        ("known-false-alarms.txt", "FALSE ALARM", &alarms),
+    ] {
+        let mut known = BTreeMap::new();
+        for line in fs::read_to_string(root.join(file))?.lines() {
+            if !line.is_empty() && !line.starts_with('#') {
+                let (name, count) = line
+                    .split_once(' ')
+                    .ok_or_else(|| format!("{file} needs a count"))?;
+                known.insert(name.to_owned(), count.trim().parse()?);
+            }
         }
-    }
-    let names: BTreeSet<&String> = wrong.keys().chain(known.keys()).collect();
-    for name in names {
-        let count = |list: &BTreeMap<String, usize>| list.get(name).copied().unwrap_or(0);
-        let (now, listed) = (count(&wrong), count(&known));
-        if now > listed {
-            println!("\nNEW WRONG EDIT: {name} has {now}, known-wrong.txt says {listed}");
-        } else if now < listed {
-            println!("\nFewer wrong edits, update known-wrong.txt: {name} {now}");
+        let names: BTreeSet<&String> = found.keys().chain(known.keys()).collect();
+        for name in names {
+            let count = |list: &BTreeMap<String, usize>| list.get(name).copied().unwrap_or(0);
+            let (now, listed) = (count(found), count(&known));
+            if now > listed {
+                println!("\nNEW {what}: {name} has {now}, {file} says {listed}");
+            } else if now < listed {
+                println!("\nFEWER, update {file}: {name} {now}");
+            }
         }
+        same &= *found == known;
     }
-    Ok(wrong == known)
+    Ok(same)
 }
 
 #[tokio::main]

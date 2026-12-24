@@ -8,10 +8,11 @@ cargo test --locked --test benchmark
 ```
 
 This prints every mistake and the table. It fails when the number of wrong edits
-of a case is not the one in [known-wrong.txt](known-wrong.txt): a new wrong edit
-fails, and so does a fixed one that is still listed. Fewer repairs or fewer
-broken links found do not fail, so compare the table too. Before a release the
-list must be empty:
+of a case is not the one in [known-wrong.txt](known-wrong.txt), or the number of
+false alarms is not the one in [known-false-alarms.txt](known-false-alarms.txt):
+a new mistake fails, and so does a fixed one that is still listed. Fewer repairs
+or fewer broken links found do not fail, so compare the table too. Before a
+release both lists must be empty:
 
 ```sh
 cargo test --locked --test benchmark -- --gate
@@ -24,7 +25,7 @@ cargo test --locked --test benchmark -- --gate
 | Wrong edits | A link changed that should not change, or changed to the wrong place, or any other byte changed | 0 |
 | Repairs found | Of the links with a proven repair, how many are repaired exactly | up |
 | Broken links found | Of the links that do not work, how many are reported as `FIX` or `BROKEN` | up |
-| False alarms | Other links or text reported as `FIX` or `BROKEN` and not edited | down |
+| False alarms | Other links or text reported as `FIX` or `BROKEN` and not edited | 0 |
 | Cannot tell | Links reported as `UNVERIFIED` or `BLOCKED` | reported |
 
 The edits are written to a copy of the documents and the files are compared

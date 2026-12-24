@@ -332,6 +332,7 @@ fn rst_addresses_are_whole() {
         ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
         ("`n <https://a.test/x_>`_\n", &["https://a.test/x_"]),
         (".. note:: See https://a.test/x.\n", &["https://a.test/x"]),
+        ("See https://a.test/x_ now\n", &["https://a.test/x_"]),
         // Wrapped addresses.
         ("`n <https://a.test/long-\nname>`_\n", &[]),
         (".. _n: https://a.test/long-\n   name\n", &[]),
@@ -600,6 +601,36 @@ fn plain_addresses_are_whole() {
     ] {
         assert_eq!(marked(markdown(source)), expected, "{source}");
     }
+}
+
+#[test]
+fn code_of_site_generators_has_no_links() {
+    for (open, close) in [
+        ("{% highlight md %}", "{% endhighlight %}"),
+        ("{%- highlight md -%}", "{%- endhighlight -%}"),
+        ("{{< highlight md >}}", "{{< /highlight >}}"),
+        (
+            "{{% highlight md \"linenos=inline\" %}}",
+            "{{% /highlight %}}",
+        ),
+        ("{{<highlight md>}}", "{{</highlight>}}"),
+    ] {
+        let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
+        let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
+        assert_eq!(marked(markdown(&source)), ["b.md", "c.md"], "{source}");
+        // Without an end, nothing after it is edited.
+        let source = format!("[b](b.md)\n\n{open}\n[c](c.md)\n");
+        assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
+        // Prose may name the tags.
+        let source = format!("Write `{open}`.\n\n[b](b.md)\n\nThen `{close}`.\n");
+        assert_eq!(marked(markdown(&source)), ["b.md"], "{source}");
+    }
+    // Other tags are not code.
+    let source = "{{< highlighted >}}\n\n[x](x.md) {% link a.md %} {{ highlight }}\n";
+    assert_eq!(marked(markdown(source)), ["x.md"]);
+    // Data at the start of a page.
+    let source = "{\n  \"a\": \"https://a.test/x\"\n}\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["x.md"]);
 }
 
 #[test]

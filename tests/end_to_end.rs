@@ -1,7 +1,7 @@
 //! Behaviour of whole runs against local mock servers and temporary trees.
 
 use provenfix::net::{Chain, Failure, Net, Options};
-use provenfix::prove::{judge_target, same_page};
+use provenfix::prove::{external, judge_target, same_page};
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
@@ -400,7 +400,7 @@ async fn private_addresses_are_never_requested() {
         "http://169.254.169.254/latest/meta-data/".into(),
         "http://10.0.0.1/".into(),
     ] {
-        let verdict = check_one(strict(), &url).await;
+        let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
     assert!(s.received_requests().await.unwrap().is_empty());
@@ -925,6 +925,228 @@ async fn a_symlink_put_in_place_of_a_file_is_not_followed() {
     assert!(fix::write(dir.path(), &fix::changes(&report)).is_err());
     let now = fs::read_to_string(outside.path().join("same.md")).unwrap();
     assert_eq!(now, OWN);
+}
+
+#[tokio::test]
+async fn addresses_with_braces_are_never_requested_or_changed() {
+    let s = MockServer::start().await;
+    reply(&s, "/%7Buser%7D/a", moved(301, "/%7Buser%7D/a/")).await;
+    reply(&s, "/%7Buser%7D/a/", ok()).await;
+    let base = s.uri();
+    let source = format!(
+        "[x]({base}/{{user}}/a) ![x]({base}/{{user}}/a)\n<a href=\"{base}/{{user}}/a\">x</a>\n\n\
+         [r]\n\n[r]: {base}/{{user}}/a\n"
+    );
+    let double = format!("[x]({base}/{{{{VERSION}}}}/guide)\n\n<{base}/{{{{VERSION}}}}/guide>\n");
+    let rst = format!("`x <{base}/{{user}}/a>`_\n\n.. _n: {base}/{{user}}/a\n");
+    let dir = tree(&[
+        ("a.md", &source),
+        ("b.mdx", &source),
+        ("c.md", &double),
+        ("d.rst", &rst),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!((report.external, fix::changes(&report).len()), (0, 0));
+    assert!(s.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn names_reserved_for_examples_are_not_checked() {
+    let source = "https://api.example.com/v1 http://EXAMPLE.org. http://server.test/ \
+                  http://localhost:1/ http://app.localhost/ https://x.invalid/ https://x.example/\n\n\
+                  [a](http://localhost:PORT/x) [b](https://me@Example.com:port/) \
+                  [c](<https://a.test:$PORT/x>) [d](https://zz.nope/%7Bid%7D)\n";
+    let dir = tree(&[("a.md", source)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!(report.external, 0);
+    // Other names that end alike are checked.
+    let s = MockServer::start().await;
+    let gone = check_one(options(), &format!("{}/example.com", s.uri())).await;
+    assert!(matches!(gone, Verdict::Broken(_)), "{gone:?}");
+    for url in ["http://myexample.com:PORT/", "http://localhost.a.b:PORT/"] {
+        let bad = check_one(options(), url).await;
+        assert!(matches!(bad, Verdict::Broken(_)), "{url}: {bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
+    let page = |heading: &str, link: &str| format!("{heading}\n\n[x]({link})\n");
+    let mkdocs = ("mkdocs.yml", "site_name: x\n");
+    let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let search = ("mkdocs.yml", "- search:\n    separator: '[\\s\\-]+'\n");
+    let none = ("other.txt", "");
+    // An id in a form that is not read, on any site.
+    for (config, text, expected) in [
+        (
+            none,
+            page("## Set up\n{: #set_it}", "#set_it"),
+            "unverified",
+        ),
+        (none, page("## Set up {: .big #set_it}", "#set_it"), "fine"),
+        (none, page("(set_it)=\n## Set up", "#set_it"), "unverified"),
+        (
+            none,
+            page("## Set up <!-- #set_it -->", "#set_it"),
+            "unverified",
+        ),
+        (none, page("[](){#set_it}", "#set_it"), "unverified"),
+        // The link itself declares nothing, and neither does another attribute.
+        (none, page("<a data-id=set_it></a>", "#set_it"), "broken"),
+        (none, page("## Set up", "#set_it"), "broken"),
+        (
+            none,
+            "## Set up\n\n[x][r]\n\n[r]: #set_it\n".into(),
+            "broken",
+        ),
+        // Other generators may build the page.
+        (none, page("## 1. Install", "#_1-install"), "unverified"),
+        (none, page("## Vue.js", "#vue-js"), "unverified"),
+        // Letters that they write in different ways.
+        (
+            mkdocs,
+            page("## Instalaci\u{f3}n", "#instalacion"),
+            "unverified",
+        ),
+        (none, page("## Instalaci\u{f3}n", "#instalacion"), "broken"),
+        (mkdocs, page("## Install", "#gone"), "broken"),
+        // Settings of the site.
+        (settings, page("## Set up", "#set_up"), "unverified"),
+        (settings, page("## Set up", "#gone"), "unverified"),
+        (search, page("## Set up", "#gone"), "broken"),
+        // Content of another file.
+        (none, page("-8<- \"p.md\"", "#gone"), "unverified"),
+        (none, page("::include{file=p.md}", "#gone"), "unverified"),
+        (
+            none,
+            page("{%-\n  include-markdown \"p.md\"\n%}", "#gone"),
+            "unverified",
+        ),
+        (none, page("We include tests.", "#gone"), "broken"),
+        (none, page("{!parts/p.md!}", "#gone"), "unverified"),
+        (none, page("::: tool.runner", "#gone"), "unverified"),
+        (none, page("::: tip\nText\n:::", "#gone"), "broken"),
+        (none, page("{{% part \"p.md\" %}}", "#gone"), "unverified"),
+        (
+            none,
+            page("import {\n  P,\n} from './p.md'", "#gone"),
+            "unverified",
+        ),
+        // Words of an include in prose.
+        (none, page("Taken from [this](a.md).", "#gone"), "broken"),
+        (none, page("`include` is an option.", "#gone"), "broken"),
+        // Settings that change nothing, or belong to another program.
+        (
+            ("_config.yml", "title_separator: \"|\"\n"),
+            page("## Set up", "#gone"),
+            "broken",
+        ),
+        (
+            ("config.yaml", "export:\n  separator: \"|\"\n"),
+            page("## Vue.js", "#Vue_js"),
+            "other",
+        ),
+        (
+            ("mkdocs.yml", "# slugify: other\n"),
+            page("## Set up", "#gone"),
+            "broken",
+        ),
+        // Settings in one line, or in another file.
+        (
+            (
+                "mkdocs.yml",
+                "markdown_extensions: [{toc: {separator: _}}]\n",
+            ),
+            page("## Set up", "#set_up"),
+            "unverified",
+        ),
+        (
+            ("mkdocs.yml", "INHERIT: base.yml\n"),
+            page("## Set up", "#set_up"),
+            "unverified",
+        ),
+        (
+            ("conf.py", "myst_heading_slug_func = other\n"),
+            page("## Set up", "#SET-UP"),
+            "unverified",
+        ),
+        (
+            ("hugo.toml", "[parser]\nautoHeadingID = false\n"),
+            page("## Set up", "#Set_up"),
+            "unverified",
+        ),
+        // Sphinx finds the targets of all pages.
+        (
+            ("conf.py", "project = 'x'\n"),
+            page("## Set up", "#gone"),
+            "unverified",
+        ),
+        // Quarto keeps periods, and Jekyll fills in templates.
+        (
+            ("_quarto.yml", "project: x\n"),
+            page("## Node.js 1.0", "#node.js-1.0"),
+            "fine",
+        ),
+        (none, page("## For {{ site.name }}", "#for-x"), "unverified"),
+        // A route of an application.
+        (none, page("## Guide", "#/guide"), "fine"),
+        (none, page("## Guide", "#!/guide"), "fine"),
+        // Nobody uses the definition.
+        (none, "# Set up\n\n[r]: #Set_up\n".into(), "fine"),
+        (
+            none,
+            "# Set up\n\n![x][r]\n\n[r]: #Set_up\n".into(),
+            "broken",
+        ),
+    ] {
+        let dir = tree(&[config, ("a.md", &text)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let found: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|f| match f.verdict {
+                Verdict::Broken(_) => "broken",
+                Verdict::Unverified(_) => "unverified",
+                _ => "other",
+            })
+            .collect();
+        let expected = if expected == "fine" {
+            vec![]
+        } else {
+            vec![expected]
+        };
+        assert_eq!(
+            found, expected,
+            "{} {text}: {:?}",
+            config.0, report.findings
+        );
+    }
+}
+
+#[tokio::test]
+async fn settings_are_looked_for_up_to_the_top_of_the_repository() {
+    let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let link = "## Set up\n\n[x](#Set_up)\n";
+    // The settings are two folders above the scanned one.
+    for (git, fixed) in [(".git/HEAD", false), ("docs/en/.git/HEAD", true)] {
+        let dir = tree(&[settings, (git, ""), ("docs/en/a.md", link)]);
+        let report = run(&dir.path().join("docs/en"), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{git}");
+        let fix = matches!(report.findings[0].verdict, Verdict::Fix { .. });
+        assert_eq!(fix, fixed, "{git}: {:?}", report.findings);
+    }
+}
+
+#[tokio::test]
+async fn the_page_of_a_section_is_not_a_part() {
+    for (name, fixed) in [("_index.md", true), ("_part.md", false)] {
+        let dir = tree(&[(name, "## Set up\n\n[x](#Set_up)\n")]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let fix = matches!(report.findings[0].verdict, Verdict::Fix { .. });
+        assert_eq!(fix, fixed, "{name}: {:?}", report.findings);
+    }
 }
 
 #[tokio::test]
