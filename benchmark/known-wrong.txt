@@ -9,7 +9,6 @@ synthetic/combining-accent 1
 synthetic/docusaurus-maintain-case 1
 synthetic/emoji-variation-selector 1
 synthetic/explicit-heading-id 1
-synthetic/generated-file 1
 synthetic/gitlab-include 1
 synthetic/heading-with-braces 1
 synthetic/heading-with-comment 1

@@ -240,7 +240,9 @@ fn scan(
         let mut line = 1;
         let mut counted = 0;
         let first_finding = report.findings.len();
-        for link in links {
+        let generated = is_generated(&source);
+        for mut link in links {
+            link.editable &= !generated;
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
             let written = &source[link.range.clone()];
@@ -317,6 +319,16 @@ fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verd
         url: link.url,
         verdict,
     });
+}
+
+/// Whether the first lines say that a tool writes this file, so that an edit
+/// would be lost the next time.
+fn is_generated(source: &str) -> bool {
+    let top: Vec<_> = source.lines().take(10).collect();
+    let top = top.join(" ").to_lowercase();
+    let marked = top.split_whitespace().any(|word| word == "@generated");
+    let warns = ["do not edit", "don't edit", "do not modify"];
+    marked || (top.contains("generated") && warns.iter().any(|text| top.contains(text)))
 }
 
 fn has_extension(path: &Path, wanted: &[&str]) -> bool {

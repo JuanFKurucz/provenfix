@@ -214,6 +214,9 @@ For a new hook that runs both checks, use
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes, HTML
 entities or an unquoted HTML attribute is reported, never rewritten.
+So is every link in a file that a tool writes: one of its first ten lines has the
+word `@generated`, or they say `generated` and `do not edit`, `don't edit` or
+`do not modify`. Repair the source of such a file instead.
 
 ### Permanent redirect
 
