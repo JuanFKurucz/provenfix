@@ -369,6 +369,12 @@ an ordinary link goes wrong. Today provenfix makes **48 wrong edits** there:
 links that it changes and should not. [The list](benchmark/known-wrong.txt) must
 be empty before a release.
 
+A reviewer also wrote 69 small sites with 214 links to headings, for nine site
+generators and GitHub. There it makes **25 wrong edits** and calls 21 working
+links broken. Those sites are not in this repository, and the number is not
+independent: fixes that are being prepared came from the same sites. Before a
+release, it will be measured on new sites that nobody has fixed anything against.
+
 ## Limits
 
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
