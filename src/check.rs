@@ -881,23 +881,27 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
     }
     // A site gives a page a folder of its own, and an index page that of its
     // folder. A path without an extension starts there, not at the file.
-    if !rooted && !path.is_empty() && real != target {
+    if !rooted && !path.is_empty() && !has_extension(&target, &MARKDOWN) {
         let page = file.with_extension("");
         let index = page
             .file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("index") || n.eq_ignore_ascii_case("readme"));
-        let folder = if index { file.parent() } else { Some(&*page) };
         let start = if index {
-            folder.and_then(Path::parent)
+            file.parent().and_then(Path::parent)
         } else {
-            folder
+            Some(&*page)
         };
-        let other = start
-            .and_then(|start| join_inside(root, start, &path))
-            .into_iter()
-            .flat_map(|other| [other.with_extension("md"), other.with_extension("mdx")])
-            .find_map(|other| tree.resolve(&other).filter(|other| *other != real));
-        if other.is_some() {
+        let other = start.and_then(|start| join_inside(root, start, &path));
+        let another = other.is_some_and(|other| {
+            [".md", ".mdx", "/index.md", "/index.mdx", "/README.md"]
+                .iter()
+                .any(|end| {
+                    let mut other = other.clone().into_os_string();
+                    other.push(end);
+                    tree.resolve(Path::new(&other)).is_some_and(|o| o != real)
+                })
+        });
+        if another {
             return Verdict::Unverified(format!(
                 "no anchor #{wanted} in {name}, but a site may follow the path to another page"
             ));

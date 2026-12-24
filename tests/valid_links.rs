@@ -449,6 +449,12 @@ async fn a_route_of_a_site_is_not_taken_for_a_file() {
         ("docs/a/x.md", "../b#Foo_Bar", "docs/a/b.md", "UNVERIFIED"),
         ("docs/a/x.mdx", "../b#Foo_Bar", "docs/a/b.mdx", "UNVERIFIED"),
         ("docs/a/README.md", "../b#Foo_Bar", "b.md", "UNVERIFIED"),
+        (
+            "docs/a/x.md",
+            "../b#Foo_Bar",
+            "docs/a/b/index.md",
+            "UNVERIFIED",
+        ),
         ("docs/a/x.md", "../b.md#Foo_Bar", "docs/a/b.md", "FIX"),
         ("docs/a/x.md", "../b#Foo_Bar", "docs/a/c.md", "FIX"),
     ] {
