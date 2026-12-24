@@ -13,8 +13,8 @@ mod hook;
 
 /// Code and documentation quality tool.
 ///
-/// Its first feature finds broken documentation links and applies only the
-/// fixes it can prove.
+/// Its first feature finds broken documentation links, shows the fixes that it
+/// has evidence for, and applies them only when asked.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -53,11 +53,15 @@ enum Command {
         #[arg(long)]
         quality: bool,
     },
-    /// Rewrite links for which the replacement is proven.
+    /// Show the rewrite of links for which the replacement is proven. Only
+    /// `--write` changes files.
     Fix {
         #[command(flatten)]
         scope: Scope,
-        /// Print a unified diff instead of writing.
+        /// Change the files. Without it, a unified diff is printed.
+        #[arg(long, conflicts_with = "dry_run")]
+        write: bool,
+        /// Print a unified diff and write nothing, which is the default.
         #[arg(long)]
         dry_run: bool,
     },
@@ -159,16 +163,24 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             }
             Ok(ExitCode::from(code))
         }
-        Command::Fix { scope, dry_run } => {
+        Command::Fix {
+            scope,
+            write,
+            dry_run,
+        } => {
             let report = scope.scan()?;
             let changes = fix::changes(&report);
-            if dry_run {
+            if write {
+                fix::write(scope.root(), &changes)?;
+                out.write_all(report.render().as_bytes())?;
+            } else {
                 // The diff alone on stdout, so it can be piped to `git apply`.
                 std::io::stderr().write_all(report.render().as_bytes())?;
                 out.write_all(fix::diff(&changes).as_bytes())?;
-            } else {
-                fix::write(scope.root(), &changes)?;
-                out.write_all(report.render().as_bytes())?;
+                if !dry_run && !changes.is_empty() {
+                    let hint = "Nothing was written. To change the files, add --write.";
+                    writeln!(std::io::stderr(), "{hint}")?;
+                }
             }
             Ok(ExitCode::SUCCESS)
         }

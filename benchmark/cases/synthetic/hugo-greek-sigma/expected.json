@@ -1,0 +1,13 @@
+{
+  "about": "Hugo writes the last letter of the word as a plain sigma.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#οδηγοσ",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

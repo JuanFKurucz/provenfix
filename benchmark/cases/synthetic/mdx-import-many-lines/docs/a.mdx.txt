@@ -1,0 +1,9 @@
+import {
+  default as Part,
+} from './_p.mdx'
+
+## Quick start
+
+<Part />
+
+[x](#Quick_Start)

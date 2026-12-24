@@ -1,0 +1,13 @@
+{
+  "about": "mdBook uses section for a heading without letters.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#section",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

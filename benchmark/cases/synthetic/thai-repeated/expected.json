@@ -1,0 +1,13 @@
+{
+  "about": "The second heading with the same text gets a number.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#การติดตั้ง-1",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

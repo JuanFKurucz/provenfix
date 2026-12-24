@@ -1,0 +1,13 @@
+{
+  "about": "The address works. A longer one would move the border, and docutils then refuses the table.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.rst",
+      "line": 2,
+      "url": "https://a.example/old",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}

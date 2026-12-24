@@ -42,5 +42,5 @@ See the [tested report and dry-run patch](../README.md#offline-example).
 Only one heading matches `#Getting_Started` after ignoring case and
 punctuation. Two headings match `#ReSign` (`#re-sign` and `#resign`), so the
 author must choose one. The escaped destination on line 6 also needs a
-manual edit. After `fix`, a second preview produces an empty patch, even
+manual edit. After `fix --write`, a second preview produces an empty patch, even
 though the ambiguous link remains broken.

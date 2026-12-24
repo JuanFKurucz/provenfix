@@ -63,7 +63,7 @@ pub struct Report {
 
 /// Makes text from a repository or a server safe for terminals, CI logs and
 /// fenced Markdown blocks.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '`' => '\'',

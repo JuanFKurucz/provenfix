@@ -1,0 +1,13 @@
+{
+  "about": "The site replaces id when it is built. Nothing is known about the final address.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/users/{id}",
+      "kind": "web",
+      "answer": "fine"
+    }
+  ]
+}

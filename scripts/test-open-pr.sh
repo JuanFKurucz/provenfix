@@ -38,7 +38,10 @@ case "$1 $2" in
       cat "$GH_STATE"
     fi
     ;;
-  'pr create') printf '1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE" ;;
+  'pr create')
+    [ -z "${REFUSE_CREATE:-}" ] || exit 1
+    printf '1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE"
+    ;;
   'pr edit') [ "$3" = 1 ] && [ -f "$GH_STATE" ] ;;
   'pr close')
     [ "$*" = 'pr close 1 --repo o/r' ]
@@ -78,6 +81,10 @@ only_lookup() {
 }
 
 [ "$(command -v gh)" = "$work/bin/gh" ] || fail "local gh stand-in is missing from PATH"
+
+# Without the input, the Action must not write.
+grep -A 2 '^  dry-run:$' "$here/../action.yml" | grep -Fxq '    default: "true"' ||
+  fail "the Action does not preview by default"
 
 GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
@@ -140,6 +147,26 @@ grep -Fxq '    provenfix: the root must be a directory' "$GITHUB_STEP_SUMMARY" |
 echo "ok - preview keeps exit 2 and shows the root error only in the summary"
 
 export INPUT_ALLOW=$'never-used/\nother-unused/'
+# The settings of the repository may forbid the pull request. The next run,
+# which finds the branch, creates it.
+status=0
+REFUSE_CREATE=1 run || status=$?
+[[ $status == 1 ]] || fail "refused pull request returned $status instead of 1"
+grep -Fq 'Allow GitHub Actions to create and approve pull requests' "$work/out.log" ||
+  fail "missing explanation of the refused pull request"
+[ ! -e "$GH_STATE" ] || fail "the refused pull request exists"
+reset
+run || fail "no recovery after a refused pull request: $(cat "$work/out.log")"
+[ -e "$GH_STATE" ] || fail "no pull request after the setting changed"
+echo "ok - a refused pull request is explained and created by the next run"
+rm "$GH_STATE"
+git -C "$work/remote.git" update-ref -d refs/heads/provenfix/fixes
+# The same commit, made in the same second, could not be pushed again from a
+# shallow fetch. A real run starts with a new checkout.
+rm -f .git/shallow
+: >"$GH_LOG"
+reset
+
 INPUT_DRY_RUN=false GIT_TRACE="$work/trace.log" run || fail "run failed: $(cat "$work/out.log")"
 grep -q 'built-in: git push' "$work/trace.log" || fail "push attempts are missing from Git trace"
 grep -q 'pr create' "$GH_LOG" || fail "no pull request created"
@@ -273,7 +300,31 @@ chmod +x "$work/bin/incomplete-report"
 PROVENFIX="$work/bin/incomplete-report" run && fail "accepted missing final totals"
 only_lookup || fail "changed a PR with missing final totals"
 [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
-echo "ok - incomplete scans and missing final totals preserve the open PR and branch"
+# The totals are complete, but a site that is down proves nothing.
+cat >"$work/bin/unreachable-report" <<'EOF'
+#!/usr/bin/env bash
+printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
+printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+EOF
+chmod +x "$work/bin/unreachable-report"
+for reason in \
+  'cannot connect (DNS, TCP or TLS failure)' \
+  'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
+  'HTTP 404; GitHub API: timed out or connection broke off' \
+  'HTTP 404; GitHub API answered 403 (rate limit or access)'; do
+  : >"$GH_LOG"
+  REASON="$reason" PROVENFIX="$work/bin/unreachable-report" run && fail "accepted as proof: $reason"
+  grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
+    fail "missing explanation: $reason"
+  only_lookup || fail "changed a PR: $reason"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR: $reason"
+done
+# An answer of the API is evidence, so the PR closes.
+REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edited safely; edit by hand' \
+  PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"
+[ ! -e "$GH_STATE" ] || fail "kept the PR open although the API answered"
+printf '%s\n' "$matching_pr" >"$GH_STATE"
+echo "ok - incomplete scans, sites that are down and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
 GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "managed pull request is still open"

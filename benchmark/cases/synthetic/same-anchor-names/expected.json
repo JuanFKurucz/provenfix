@@ -1,0 +1,13 @@
+{
+  "about": "Both headings give foo, so the second is foo-1. The link could mean either.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#foo()",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

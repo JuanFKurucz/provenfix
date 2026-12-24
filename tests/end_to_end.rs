@@ -739,6 +739,164 @@ async fn writing_refuses_a_file_that_changed() {
     assert!(fix::write(dir.path(), &fix::changes(&report)).is_err());
 }
 
+const HEADING: &str = "# One Two\n";
+const OWN: &str = "# One Two\n[x](#One_Two)\n";
+
+#[tokio::test]
+async fn one_changed_file_stops_every_write() {
+    let dir = tree(&[("a.md", OWN), ("z.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 2);
+    fs::write(dir.path().join("z.md"), "edited meanwhile\n").unwrap();
+    assert!(fix::write(dir.path(), &changes).is_err());
+    let now = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(now("a.md"), OWN);
+    assert_eq!(now("z.md"), "edited meanwhile\n");
+}
+
+fn names(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_read_only_file_stops_every_write() {
+    let dir = tree(&[("a.md", OWN), ("b.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let locked = dir.path().join("b.md");
+    let open = fs::metadata(&locked).unwrap().permissions();
+    let mut closed = open.clone();
+    closed.set_readonly(true);
+    fs::set_permissions(&locked, closed).unwrap();
+    let result = fix::write(dir.path(), &fix::changes(&report));
+    // Windows cannot delete the folder otherwise.
+    fs::set_permissions(&locked, open).unwrap();
+    let why = result.unwrap_err().to_string();
+    assert!(why.starts_with("b.md"), "{why}");
+    assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md", "b.md"]);
+}
+
+/// A file that is replaced is whole at every moment, old or new. One that is
+/// emptied first is not, and a full disk leaves it that way.
+#[tokio::test]
+async fn a_document_is_replaced_and_not_emptied() {
+    use std::io::Read;
+    let dir = tree(&[("a.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let mut old = fs::File::open(dir.path().join("a.md")).unwrap();
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let mut text = String::new();
+    old.read_to_string(&mut text).unwrap();
+    assert_eq!(text, OWN);
+    assert_ne!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repaired_document_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in [0o600, 0o664, 0o755] {
+        let dir = tree(&[("a.md", OWN)]);
+        let file = dir.path().join("a.md");
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        fix::write(dir.path(), &fix::changes(&report)).unwrap();
+        assert_ne!(fs::read_to_string(&file).unwrap(), OWN);
+        let now = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(now & 0o7777, mode);
+    }
+}
+
+#[tokio::test]
+async fn a_target_that_changed_stops_every_write() {
+    let link = "[x](b.md#One_Two)\n";
+    for (late, written) in [
+        (Some(HEADING), true),
+        (Some("# One Two\n\nMore text.\n"), true),
+        (Some("# Other\n"), false),
+        (Some("# One Two\n\n<a id=\"One_Two\"></a>\n"), false),
+        (Some("# One Two\n\n<a id=\"onetwo\"></a>\n"), false),
+        (None, false),
+    ] {
+        let dir = tree(&[("a.md", OWN), ("b.md", HEADING), ("c.md", link)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let changes = fix::changes(&report);
+        assert_eq!(changes.len(), 2, "{:?}", report.findings);
+        match late {
+            Some(text) => fs::write(dir.path().join("b.md"), text).unwrap(),
+            None => fs::remove_file(dir.path().join("b.md")).unwrap(),
+        }
+        let result = fix::write(dir.path(), &changes);
+        assert_eq!(result.is_ok(), written, "{late:?}: {result:?}");
+        if let Err(why) = result {
+            assert!(why.to_string().contains("nothing written"), "{why}");
+        }
+        for (name, before) in [("a.md", OWN), ("c.md", link)] {
+            let now = fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(now != before, written, "{late:?} {name}: {now}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn files_are_compared_after_the_proofs() {
+    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1, "{:?}", report.findings);
+    fs::write(dir.path().join("a.md"), "edited meanwhile\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(why.starts_with("a.md changed during the run"), "{why}");
+    // With both changed, the proof is the one that refuses first.
+    fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(
+        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn nested_repositories_are_left_alone() {
+    // A submodule has a `.git` file and a clone has a folder.
+    let dir = tree(&[
+        ("a.md", OWN),
+        ("module/.git", "gitdir: elsewhere\n"),
+        ("module/b.md", OWN),
+        ("clone/.git/HEAD", "ref: refs/heads/main\n"),
+        ("clone/deep/c.md", OWN),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.files, 1);
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    for name in ["module/b.md", "clone/deep/c.md"] {
+        assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), OWN);
+    }
+    assert_ne!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlink_put_in_place_of_a_file_is_not_followed() {
+    let outside = tree(&[("same.md", OWN)]);
+    let dir = tree(&[("a.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let file = dir.path().join("a.md");
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("same.md"), &file).unwrap();
+    assert!(fix::write(dir.path(), &fix::changes(&report)).is_err());
+    let now = fs::read_to_string(outside.path().join("same.md")).unwrap();
+    assert_eq!(now, OWN);
+}
+
 #[tokio::test]
 async fn addresses_with_braces_are_never_requested_or_changed() {
     let s = MockServer::start().await;
@@ -816,8 +974,25 @@ fn command_line_exit_codes_and_diff() {
     let diff = String::from_utf8(dry.stdout).unwrap();
     assert!(diff.starts_with("--- a/a.md\n+++ b/a.md\n"), "{diff}");
     assert!(diff.contains("+[x](#one-two)"));
-    assert_eq!(go(&["fix"]).status.code(), Some(0));
+    assert!(dry.stderr.starts_with(b"FIX a.md:3\n"));
+    // Without an option it shows the same, writes nothing and says how to write.
+    let shown = go(&["fix"]);
+    assert_eq!(shown.status.code(), Some(0));
+    assert_eq!(String::from_utf8(shown.stdout).unwrap(), diff);
+    let report = String::from_utf8(shown.stderr).unwrap();
+    let hint = report.strip_prefix(std::str::from_utf8(&dry.stderr).unwrap());
+    assert!(hint.unwrap().contains("--write"), "{report}");
+    assert_eq!(go(&["fix", "--dry-run", "--write"]).status.code(), Some(2));
+    assert_eq!(go(&["check"]).status.code(), Some(1));
+    let written = go(&["fix", "--write"]);
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(written.stdout, dry.stderr);
+    assert!(written.stderr.is_empty());
     assert_eq!(go(&["check"]).status.code(), Some(0));
+    // With nothing to write there is no hint.
+    let shown = go(&["fix"]);
+    assert!(shown.stdout.is_empty());
+    assert!(!String::from_utf8(shown.stderr).unwrap().contains("--write"));
     assert_eq!(go(&["check", "no-such-dir"]).status.code(), Some(2));
     assert_eq!(go(&["check", "--allow", ""]).status.code(), Some(2));
     for (minutes, code) in [("1", 0), ("0", 2), ("x", 2)] {

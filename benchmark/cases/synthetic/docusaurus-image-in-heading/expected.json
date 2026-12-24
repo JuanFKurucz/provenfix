@@ -1,0 +1,20 @@
+{
+  "about": "Docusaurus uses the alternative text of the image in the anchor.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "l.png",
+      "kind": "image",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#logo-install",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

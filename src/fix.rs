@@ -1,12 +1,17 @@
 //! Applies proven fixes. Only the bytes of each link change; line endings,
 //! byte order marks and everything else stay as they were.
 
+use crate::check::still_proven;
+use crate::report::clean;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
+use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// Replaces each range of `source`. Ranges must be sorted and disjoint.
 pub fn apply(source: &str, edits: &[(Range<usize>, &str)]) -> String {
@@ -30,6 +35,8 @@ pub struct Change<'a> {
     pub before: &'a str,
     /// Content with every proven fix applied.
     pub after: String,
+    /// Address and replacement of each fix, to prove again before writing.
+    fixes: Vec<(&'a str, &'a str)>,
 }
 
 /// The documents a report would change.
@@ -53,6 +60,13 @@ pub fn changes(report: &Report) -> Vec<Change<'_>> {
                 file,
                 before,
                 after: apply(before, &edits),
+                fixes: findings
+                    .iter()
+                    .filter_map(|f| match &f.verdict {
+                        Verdict::Fix { new, .. } => Some((f.url.as_str(), new.as_str())),
+                        _ => None,
+                    })
+                    .collect(),
             })
         })
         .collect()
@@ -95,24 +109,162 @@ fn diff_path(prefix: &str, path: &Path) -> String {
 }
 
 /// Writes the changes below `root`. Refuses, before writing anything, if a
-/// file is no longer the regular file that was scanned.
+/// local link would not get the same repair now, because its target changed, or
+/// if a file is no longer the regular file that was scanned or cannot be
+/// written. Each document is replaced as a whole. One that changes or fails at
+/// the last moment stays as it is, and the error names the files.
 pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
     let root = root.canonicalize()?;
-    let mut targets: Vec<(PathBuf, &str)> = Vec::new();
+    let mut anchors = HashMap::new();
     for change in changes {
         let path = root.join(change.file);
-        let unchanged = fs::symlink_metadata(&path)?.is_file()
-            && path.canonicalize()?.starts_with(&root)
-            && fs::read(&path)? == change.before.as_bytes();
-        if !unchanged {
-            return Err(
-                format!("{} changed during the run; nothing written", path.display()).into(),
-            );
+        for (url, new) in &change.fixes {
+            if !still_proven(&root, &path, url, new, &mut anchors) {
+                return Err(changed(change.file, &format!(": the target of {url}")));
+            }
         }
-        targets.push((path, &change.after));
     }
-    for (path, content) in targets {
-        fs::write(path, content)?;
+    let mut drafts = Vec::new();
+    for change in changes {
+        if !unchanged(&root, change) {
+            return Err(changed(change.file, ""));
+        }
+        let draft = Draft::new(&root, change, drafts.len()).map_err(|why| {
+            let file = change.file.display();
+            clean(&format!(
+                "{file} cannot be written ({why}); nothing written"
+            ))
+        })?;
+        drafts.push(draft);
     }
-    Ok(())
+    replace(&root, drafts)
+}
+
+fn changed(file: &Path, what: &str) -> Error {
+    let text = format!(
+        "{}{what} changed during the run; nothing written, run it again",
+        file.display()
+    );
+    clean(&text).into()
+}
+
+/// Whether a document is still the regular file that was scanned.
+fn unchanged(root: &Path, change: &Change<'_>) -> bool {
+    let path = root.join(change.file);
+    fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+        && path.canonicalize().is_ok_and(|p| p.starts_with(root))
+        && fs::read(&path).is_ok_and(|now| now == change.before.as_bytes())
+}
+
+/// The new text of a document, in a file beside it that takes its place, so
+/// that the document is never empty or cut.
+struct Draft<'a> {
+    change: &'a Change<'a>,
+    temporary: PathBuf,
+}
+
+impl<'a> Draft<'a> {
+    fn new(root: &Path, change: &'a Change<'a>, number: usize) -> std::io::Result<Self> {
+        let path = root.join(change.file);
+        // Replacing a file needs no right to write to it, so ask for that here.
+        let old = OpenOptions::new().write(true).open(&path)?.metadata()?;
+        if old.permissions().readonly() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        // In containers the process number repeats, and a file can be left over.
+        let time = UNIX_EPOCH.elapsed().map_or(0, |time| time.as_nanos());
+        let name = format!(".provenfix-{}-{time}-{number}", std::process::id());
+        let temporary = path.with_file_name(name);
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.write(true).create_new(true).open(&temporary)?;
+        // From here on, the temporary file is removed on every way out.
+        let draft = Self { change, temporary };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            let _ = fchown(&file, None, Some(old.gid()));
+            let _ = fchown(&file, Some(old.uid()), None);
+            // Only root can give a file to anyone. With another owner or group,
+            // the same mode would open the text to other people.
+            let new = file.metadata()?;
+            if (new.uid(), new.gid()) != (old.uid(), old.gid()) {
+                return Err(std::io::Error::other("its owner or group would change"));
+            }
+        }
+        file.set_permissions(old.permissions())?;
+        file.write_all(change.after.as_bytes())?;
+        file.sync_all()?;
+        Ok(draft)
+    }
+}
+
+impl Drop for Draft<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary);
+    }
+}
+
+/// Puts each draft in place. A document that changed at the last moment is left
+/// alone, and the error names every file on both sides.
+fn replace(root: &Path, drafts: Vec<Draft<'_>>) -> Result<(), Error> {
+    let (mut written, mut left) = (Vec::new(), Vec::new());
+    for draft in drafts {
+        let file = draft.change.file.display();
+        if !unchanged(root, draft.change) {
+            left.push(format!("{file} (changed during the run)"));
+        } else if let Err(why) = fs::rename(&draft.temporary, root.join(draft.change.file)) {
+            left.push(format!("{file} ({why})"));
+        } else {
+            written.push(file.to_string());
+        }
+    }
+    if left.is_empty() {
+        return Ok(());
+    }
+    if written.is_empty() {
+        written.push("none".into());
+    }
+    let (left, written) = (left.join(", "), written.join(", "));
+    Err(clean(&format!(
+        "not written: {left}; written: {written}; run it again"
+    ))
+    .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_saved_at_the_last_moment_is_left_and_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let change = |file| Change {
+            file: Path::new(file),
+            before: "old",
+            after: "new".into(),
+            fixes: Vec::new(),
+        };
+        let changes = ["a.md", "b.md", "c.md"].map(change);
+        for change in &changes {
+            fs::write(root.join(change.file), "old").unwrap();
+        }
+        let drafts = changes.iter().enumerate();
+        let drafts = drafts.map(|(n, c)| Draft::new(&root, c, n).unwrap());
+        let drafts = drafts.collect();
+        fs::write(root.join("b.md"), "saved meanwhile").unwrap();
+        let why = replace(&root, drafts).unwrap_err().to_string();
+        assert_eq!(
+            why,
+            "not written: b.md (changed during the run); written: a.md, c.md; run it again"
+        );
+        let now = |name| fs::read_to_string(root.join(name)).unwrap();
+        assert_eq!(
+            ["a.md", "b.md", "c.md"].map(now),
+            ["new", "saved meanwhile", "new"]
+        );
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    }
 }
