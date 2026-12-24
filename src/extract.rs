@@ -198,12 +198,21 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     if body.contains('$') {
         // Only for this, because a price may look like the start of a formula.
         let options = markdown_options() | Options::ENABLE_MATH;
-        let math = |e: &Event<'_>| matches!(e, Event::InlineMath(_) | Event::DisplayMath(_));
-        let mut formulas = Parser::new_ext(body, options).into_offset_iter();
-        let formulas: Vec<_> = formulas
-            .by_ref()
-            .filter(|(e, _)| math(e))
-            .map(|(_, r)| r)
+        // GitHub is stricter than the parser: `$5 or ($6)` and `[$on]` are text.
+        let math = |event: &Event<'_>, range: &Range<usize>| match event {
+            Event::DisplayMath(_) => true,
+            Event::InlineMath(_) => {
+                let before = body[..range.start].chars().next_back();
+                let after = body[range.end..].chars().next();
+                before.is_none_or(|c| c.is_whitespace() || c == '(')
+                    && !after.is_some_and(char::is_alphanumeric)
+            }
+            _ => false,
+        };
+        let formulas: Vec<_> = Parser::new_ext(body, options)
+            .into_offset_iter()
+            .filter(|(event, range)| math(event, range))
+            .map(|(_, range)| range)
             .collect();
         links.retain(|link| {
             let next = formulas.partition_point(|range| range.end <= link.range.start);
