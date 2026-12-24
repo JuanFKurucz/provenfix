@@ -66,6 +66,13 @@ The prefix is compared with the link as written:
 provenfix check --allow https://intranet.example.com/ --allow ../generated/ docs
 ```
 
+`--time-limit MINUTES`, 15 by default, is the time after which `check` and
+`fix` start no new request. The run then ends within half a minute and prints
+its report: links not checked yet are `UNVERIFIED`, and a `CUT SHORT` line says
+how many addresses were left. Repairs already proven are still applied. Exit
+codes are those of any other `UNVERIFIED` link, so `check --strict` does not
+exit 0.
+
 If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 60 API requests an hour.
 
@@ -288,6 +295,10 @@ To maintain a repair PR, set `dry-run: "false"`, change `contents` to
 concurrency group across all workflows and branches using this Action.
 Enable **Settings → Actions → General → Allow GitHub Actions to create and
 approve pull requests**.
+
+The job limit of 30 minutes above leaves room for building provenfix and for
+its own limit of 15 minutes. Keep the job limit well above 15: a job that
+GitHub stops leaves no report.
 
 | Input | Default | Meaning |
 | --- | --- | --- |

@@ -40,6 +40,8 @@ pub struct Options {
     pub github_api: Url,
     /// Total time allowed for one request.
     pub timeout: Duration,
+    /// Time after which a run starts no new request.
+    pub time_limit: Duration,
     /// First retry delay; doubles on each further retry.
     pub backoff: Duration,
     /// Minimum spacing between two requests to the same host.
@@ -58,6 +60,7 @@ impl Default for Options {
             github_web: constant("https://github.com"),
             github_api: constant("https://api.github.com"),
             timeout: Duration::from_secs(20),
+            time_limit: Duration::from_secs(15 * 60),
             backoff: Duration::from_millis(500),
             host_interval: Duration::from_millis(50),
             allow_loopback_for_tests: false,
@@ -151,6 +154,8 @@ pub enum Failure {
     RateLimited,
     /// Earlier requests to the host got no answer.
     Silent,
+    /// The run reached its time limit.
+    OutOfTime,
 }
 
 impl std::fmt::Display for Failure {
@@ -162,6 +167,7 @@ impl std::fmt::Display for Failure {
             Self::BadRedirect => "redirect loop or invalid redirect",
             Self::RateLimited => "not requested: the host is rate limiting",
             Self::Silent => "not requested: the host did not answer earlier requests",
+            Self::OutOfTime => "not checked: the run reached its time limit",
         })
     }
 }
@@ -235,6 +241,7 @@ struct HostGate {
 pub struct Net {
     client: reqwest::Client,
     options: Options,
+    deadline: Instant,
     global: Semaphore,
     hosts: Mutex<HashMap<String, Arc<HostGate>>>,
     refused: Refused,
@@ -265,6 +272,7 @@ impl Net {
             .build()?;
         Ok(Self {
             client,
+            deadline: Instant::now() + options.time_limit,
             options,
             global: Semaphore::new(GLOBAL_CONCURRENCY),
             hosts: Mutex::new(HashMap::new()),
@@ -335,7 +343,8 @@ impl Net {
                     *next = start + self.options.host_interval;
                     start
                 };
-                tokio::time::sleep_until(start).await;
+                // Many links to one host can queue beyond the end of the run.
+                tokio::time::sleep_until(start.min(self.deadline)).await;
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
@@ -343,6 +352,9 @@ impl Net {
                     return Err(Failure::Silent);
                 }
                 let _global = self.global.acquire().await;
+                if Instant::now() >= self.deadline {
+                    return Err(Failure::OutOfTime);
+                }
                 // crates.io, among others, answers 404 unless HTML is accepted.
                 let mut request = self
                     .client

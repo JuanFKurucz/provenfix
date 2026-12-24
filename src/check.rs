@@ -2,7 +2,7 @@
 
 use crate::anchors::Anchors;
 use crate::extract::{self, Link};
-use crate::net::{Net, Options};
+use crate::net::{Failure, Net, Options};
 use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,17 +24,18 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     if !root.is_dir() {
         return Err("the root must be a directory".into());
     }
+    // The time limit counts from here.
+    let net = Arc::new(Net::new(options)?);
     let mut remote = Vec::new();
     let mut report = scan(
         &Tree::Disk(&root),
         documents(&root)?,
-        &options.allow,
+        &net.options().allow,
         Some(&mut remote),
         None,
     )?;
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();
-    let net = Arc::new(Net::new(options)?);
     let mut tasks = JoinSet::new();
     for url in urls {
         let (net, url) = (net.clone(), url.to_owned());
@@ -46,6 +47,9 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let mut verdicts = BTreeMap::new();
     while let Some(done) = tasks.join_next().await {
         let (url, verdict) = done?;
+        let late =
+            matches!(&verdict, Verdict::Unverified(why) if *why == Failure::OutOfTime.to_string());
+        report.cut_short += usize::from(late);
         verdicts.insert(url, verdict);
     }
     for (file, line, link) in remote {
