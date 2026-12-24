@@ -411,7 +411,7 @@ async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
         for file in ["a.md", "a.mdx"] {
             assert_unedited(file, &source, &[]).await;
         }
-        let after = format!("{source}\n[after]: #Getting_Started\n");
+        let after = format!("{source}\n[x][after]\n\n[after]: #Getting_Started\n");
         let (found, diff) = outcome("a.md", &after).await;
         assert_eq!(
             (found.len(), diff.matches("\n+").count()),

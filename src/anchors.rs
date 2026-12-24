@@ -353,7 +353,7 @@ fn html_headings(body: &str, range: &Range<usize>) -> Vec<String> {
     let html = &body[range.clone()];
     let mut found = Vec::new();
     for (at, _) in html.match_indices(['h', 'H']) {
-        let bytes = &html.as_bytes()[..];
+        let bytes = html.as_bytes();
         let level = matches!(bytes.get(at + 1), Some(b'1'..=b'6'));
         let ends = matches!(bytes.get(at + 2), Some(b) if b.is_ascii_whitespace() || *b == b'>');
         if at == 0 || bytes[at - 1] != b'<' || !level || !ends {
