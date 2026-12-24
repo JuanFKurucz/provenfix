@@ -80,25 +80,27 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
 }
 
 /// Plain addresses in the text of a document. In MDX, text after a quote in the
-/// same paragraph may be a string of an expression, so it is not edited. `quoted`
-/// is `None` in Markdown, or how far the text was read and whether it had a quote.
+/// same paragraph may be a string of an expression, so it is not edited, and one
+/// in backticks goes on after an empty line. `quoted` is `None` in Markdown, or how
+/// far the text was read, whether it had a quote, and whether a backtick is open.
 fn prose_urls(
     body: &str,
     range: Range<usize>,
     editable: bool,
     unread: &mut usize,
-    quoted: &mut Option<(usize, bool)>,
+    quoted: &mut Option<(usize, bool, bool)>,
     links: &mut Vec<Link>,
 ) {
     let first = links.len();
     bare_urls(body, range, MARKDOWN_END, editable, unread, links);
-    let Some((read, quoted)) = quoted else {
+    let Some((read, quoted, open)) = quoted else {
         return;
     };
     for link in &mut links[first..] {
         let mut before = body[..*read].chars().next_back();
         for (at, c) in body[*read..link.range.start].char_indices() {
             let mut after = body[*read + at + c.len_utf8()..].chars();
+            *open ^= c == '`';
             *quoted |= match c {
                 // Not the apostrophe of a word.
                 '\'' => {
@@ -109,7 +111,7 @@ fn prose_urls(
             };
             let line = c == '\n';
             if line && after.find(|c| !matches!(c, ' ' | '\t' | '\r')) == Some('\n') {
-                *quoted = false;
+                *quoted = *open;
             }
             before = Some(c);
         }
@@ -128,7 +130,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     } else {
         RawText::default()
     };
-    let mut quoted = mdx.then_some((0, false));
+    let mut quoted = mdx.then_some((0, false, false));
     // Addresses shown in a heading are part of its anchor and must stay.
     let mut heading = false;
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.

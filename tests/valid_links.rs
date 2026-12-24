@@ -773,6 +773,7 @@ fn addresses_in_strings_of_mdx_are_not_edited() {
         "export const url=\"http://a.b/x\"\n",
         "{x==\"http://a.b/x\"}\n",
         "{t(\"Visit http://a.b/x\")}\n",
+        "export const s = `Intro\n\nhttp://a.b/x`\n",
         "export const a = {\n\n  text: `See\n  http://a.b/x`\n}\n",
     ] {
         let links = mdx(source);
