@@ -6,7 +6,8 @@ use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
-use wiremock::MockServer;
+use wiremock::matchers::any;
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const HEADING: &str = "# Getting Started\n\n";
 const LINK: &str = "[go](#Getting_Started)\n";
@@ -665,6 +666,45 @@ fn a_comment_in_an_address_gives_no_edit() {
         assert_eq!(links.len(), 1, "{source:?}");
         assert!(!links[0].editable, "{source:?}: {links:?}");
     }
+}
+
+/// The server moves every address to the same one with a slash at the end.
+#[tokio::test]
+async fn a_redirected_address_with_a_comment_gives_no_edit() {
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(|request: &Request| {
+            let path = request.url.path();
+            if path.ends_with('/') {
+                ResponseTemplate::new(200)
+            } else {
+                ResponseTemplate::new(301).insert_header("location", format!("{path}/"))
+            }
+        })
+        .mount(&server)
+        .await;
+    let at = server.uri();
+    let options = || provenfix::Options {
+        allow_loopback_for_tests: true,
+        ..provenfix::Options::default()
+    };
+    let mut edits = Vec::new();
+    for address in ["guide", "{/*x*/}", "guide{/*x*/}", "{/*\n*/}"] {
+        for source in [
+            format!("[x]({at}/{address})\n"),
+            format!("[r]: {at}/{address}\n"),
+            format!("<{at}/{address}>\n"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            fs::write(dir.path().join("a.mdx"), &source).unwrap();
+            let report = run(dir.path(), options()).await.unwrap();
+            if !fix::diff(&fix::changes(&report)).is_empty() {
+                edits.push(source.replace(&at, ""));
+            }
+        }
+    }
+    // Without a comment the same redirect is repaired.
+    assert_eq!(edits, ["[x](/guide)\n", "[r]: /guide\n", "</guide>\n"]);
 }
 
 /// The address that a reader gets is not known, so none is requested.
