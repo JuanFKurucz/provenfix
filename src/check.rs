@@ -920,13 +920,22 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
         };
         let other = start.and_then(|start| join_inside(root, start, &path));
         let another = other.is_some_and(|other| {
-            [".md", ".mdx", "/index.md", "/index.mdx", "/README.md"]
-                .iter()
-                .any(|end| {
-                    let mut other = other.clone().into_os_string();
-                    other.push(end);
-                    tree.resolve(Path::new(&other)).is_some_and(|o| o != real)
-                })
+            let page = |end: &str| {
+                let mut file = other.clone().into_os_string();
+                file.push(end);
+                PathBuf::from(file)
+            };
+            // Windows does not read `/` in a canonical path, so join the names.
+            let index = |name: &str| other.join(name);
+            [
+                page(".md"),
+                page(".mdx"),
+                index("index.md"),
+                index("index.mdx"),
+                index("README.md"),
+            ]
+            .iter()
+            .any(|other| tree.resolve(other).is_some_and(|other| other != real))
         });
         if another {
             return Verdict::Unverified(format!(
