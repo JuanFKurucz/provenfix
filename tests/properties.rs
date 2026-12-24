@@ -357,6 +357,19 @@ fn rst_addresses_are_whole() {
             ".. raw:: html\n\n   <svg xmlns=\"http://a.test/ns\"><a href=\"https://a.test/x\">x</a>\n\nhttps://a.test/y\n",
             &["!https://a.test/x", "https://a.test/y"],
         ),
+        // Tables.
+        (
+            "+------------------+-----+\n| https://a.test/x | one |\n+------------------+-----+\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "================  ===\nAddress           No.\n================  ===\nhttps://a.test/x  one\n\nhttps://a.test/z  two\n================  ===\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "!https://a.test/z", "https://a.test/y"],
+        ),
+        (
+            "================  ===\nhttps://a.test/x  one\n================  ===\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
         // A title.
         (
             "See https://a.test/x\n==================\n",
@@ -373,6 +386,8 @@ fn plain_addresses_are_whole() {
         ("See https://a.test/Murphy's_law now\n", &[][..]),
         ("See https://a.test/A|B now\n", &[]),
         ("See https://a.test/a\\_b now\n", &[]),
+        ("|a|\n|-|\n|https://a.test/x\\|y|\n", &[]),
+        ("See https://a.test/x\\\nnow\n", &["https://a.test/x"]),
         ("See 'https://a.test/x' now\n", &["https://a.test/x"]),
         (
             "|a|b|\n|-|-|\n|https://a.test/x|b|\n",

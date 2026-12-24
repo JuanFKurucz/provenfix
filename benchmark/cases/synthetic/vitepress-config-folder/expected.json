@@ -1,0 +1,13 @@
+{
+  "about": "VitePress puts an underscore before a first digit. Its configuration can be a folder.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#_1-install",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

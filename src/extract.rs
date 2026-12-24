@@ -553,6 +553,7 @@ pub fn rst(source: &str) -> Vec<Link> {
     let (mut doctest, mut code) = (false, false);
     // Indentation of a target whose address starts on the next line.
     let mut target: Option<usize> = None;
+    let mut table = RstTable::default();
     let mut offset = 0;
     let mut lines = body.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
@@ -560,6 +561,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         offset += line.len();
         let trimmed = line.trim();
         let indent = indentation(line);
+        let in_table = table.holds(trimmed);
         if trimmed.is_empty() {
             (doctest, code) = (false, false);
             continue;
@@ -638,7 +640,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         for (index, part) in line.split("``").enumerate() {
             code ^= index > 0;
             if !code {
-                bare_urls(body, at..at + part.len(), !title, &mut links);
+                bare_urls(body, at..at + part.len(), !title && !in_table, &mut links);
             }
             at += part.len() + 2;
         }
@@ -652,6 +654,33 @@ fn indentation(line: &str) -> usize {
 
 /// Where the address starts on a line that holds nothing but one: a target, an
 /// image or a `:target:` option. All its characters belong to it.
+/// Follows the tables of a reST document. An edit in one could move a column,
+/// and docutils then refuses the whole table.
+#[derive(Default)]
+struct RstTable {
+    /// Rules of the current simple table so far.
+    rules: usize,
+    /// Whether the last line was such a rule.
+    after_rule: bool,
+}
+
+impl RstTable {
+    /// Whether the line belongs to a table.
+    fn holds(&mut self, trimmed: &str) -> bool {
+        let groups = trimmed.split_whitespace();
+        let rule = groups.clone().count() > 1
+            && groups.clone().all(|group| group.chars().all(|c| c == '='));
+        // A simple table ends with a rule before a blank line. It has two
+        // rules, or three with a header.
+        if trimmed.is_empty() && self.after_rule && self.rules > 1 {
+            self.rules = 0;
+        }
+        self.after_rule = rule;
+        self.rules += usize::from(rule);
+        self.rules > 0 || trimmed.starts_with(['|', '+'])
+    }
+}
+
 fn rst_destination(line: &str, target: bool) -> Option<usize> {
     let text = line.trim_start();
     let starts = [".. _", "__ ", ".. image:: ", ".. figure:: ", ":target: "];
@@ -1122,12 +1151,13 @@ fn bare_urls(body: &str, range: Range<usize>, editable: bool, out: &mut Vec<Link
         if next.is_some_and(|c| c == '<' || c == '{' || (!c.is_ascii() && c.is_alphanumeric())) {
             continue;
         }
-        // The address goes on after a character that most often ends one.
-        let more = after
-            .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        // The address goes on after a character that most often ends one, or
+        // after an escaped sign, such as a bar in a table.
+        let second = after.next();
+        let more = second.is_some_and(|c| c.is_alphanumeric() || c == '_');
         let inside = end < rest.len() && matches!(next, Some('\'' | '|' | '^' | '`'));
-        if more && (inside || next == Some('\\')) {
+        let escaped = next == Some('\\') && second.is_some_and(|c| !c.is_whitespace());
+        if (more && inside) || escaped {
             continue;
         }
         let bracketed = slice[..start].ends_with('<');

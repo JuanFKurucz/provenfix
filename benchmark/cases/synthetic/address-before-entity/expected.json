@@ -1,0 +1,13 @@
+{
+  "about": "The address ends before the character reference.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/x",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}

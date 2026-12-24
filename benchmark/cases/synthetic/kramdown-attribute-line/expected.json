@@ -1,0 +1,13 @@
+{
+  "about": "kramdown gives the heading the id of the line under it.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#install_guide",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

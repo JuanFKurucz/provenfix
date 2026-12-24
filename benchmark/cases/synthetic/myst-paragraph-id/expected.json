@@ -1,0 +1,13 @@
+{
+  "about": "MyST gives the paragraph this id.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#first_step",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}
