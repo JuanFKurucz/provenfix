@@ -823,4 +823,8 @@ async fn a_submodule_that_is_not_checked_out_is_not_broken() {
     let page = "[a](libs/one/README.md) [b](libs/onetwo/README.md)\n";
     let files = [(".gitmodules", modules), ("a.md", page)];
     assert_eq!(broken(&files).await, ["libs/onetwo/README.md"]);
+    // With its files there, a missing one is broken.
+    let files = [files[0], files[1], ("libs/one/LICENSE", "")];
+    let both = ["libs/one/README.md", "libs/onetwo/README.md"];
+    assert_eq!(broken(&files).await, both);
 }

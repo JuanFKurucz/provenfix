@@ -198,7 +198,12 @@ impl Tree<'_> {
                 let modules = std::fs::read_to_string(top.join(".gitmodules")).unwrap_or_default();
                 modules.lines().any(|line| {
                     let (key, folder) = line.split_once('=').unwrap_or_default();
-                    key.trim() == "path" && path.starts_with(top.join(folder.trim()))
+                    let folder = top.join(folder.trim());
+                    key.trim() == "path"
+                        && path.starts_with(&folder)
+                        && !folder
+                            .read_dir()
+                            .is_ok_and(|mut files| files.next().is_some())
                 })
             }),
             Self::Index(index) => index.excludes(path),
@@ -272,11 +277,7 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = in_place(
-                    &relative,
-                    local(tree, &path, &link.url, &mut anchors),
-                    &link,
-                );
+                let verdict = in_place(&path, local(tree, &path, &link.url, &mut anchors), &link);
                 if let Some(old) = baseline
                     && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
                         || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
@@ -361,7 +362,7 @@ fn has_extension(path: &Path, wanted: &[&str]) -> bool {
         .is_some_and(|e| wanted.iter().any(|w| e.eq_ignore_ascii_case(w)))
 }
 
-const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
+const MARKDOWN: [&str; 3] = ["md", "mdx", "markdown"];
 
 fn is_document(path: &Path) -> bool {
     has_extension(path, &MARKDOWN) || has_extension(path, &["rst"])
@@ -494,11 +495,11 @@ fn local(
         }
     }
     let Some(real) = candidates.iter().find_map(|c| tree.resolve(c)) else {
-        return if tree.holds_no_text(&target) {
-            Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
-        } else if rooted {
+        return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
+        } else if tree.holds_no_text(&target) {
+            Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
         } else if has_extension(&target, &["html"]) {
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
