@@ -2,7 +2,7 @@
 
 use crate::anchors::Anchors;
 use crate::extract::{self, Link};
-use crate::net::{Net, Options};
+use crate::net::{Failure, Net, Options};
 use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
+use url::Url;
 
 mod index;
 
@@ -23,17 +24,18 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     if !root.is_dir() {
         return Err("the root must be a directory".into());
     }
+    // The time limit counts from here.
+    let net = Arc::new(Net::new(options)?);
     let mut remote = Vec::new();
     let mut report = scan(
         &Tree::Disk(&root),
         documents(&root)?,
-        &options.allow,
+        &net.options().allow,
         Some(&mut remote),
         None,
     )?;
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();
-    let net = Arc::new(Net::new(options)?);
     let mut tasks = JoinSet::new();
     for url in urls {
         let (net, url) = (net.clone(), url.to_owned());
@@ -45,6 +47,9 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let mut verdicts = BTreeMap::new();
     while let Some(done) = tasks.join_next().await {
         let (url, verdict) = done?;
+        let late =
+            matches!(&verdict, Verdict::Unverified(why) if *why == Failure::OutOfTime.to_string());
+        report.cut_short += usize::from(late);
         verdicts.insert(url, verdict);
     }
     for (file, line, link) in remote {
@@ -244,7 +249,7 @@ fn scan(
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
             let written = &source[link.range.clone()];
-            if allow.iter().any(|p| written.starts_with(p)) {
+            if allow.iter().any(|p| written.starts_with(p)) || is_placeholder(&link.url) {
                 continue;
             }
             if is_web(&link.url) {
@@ -365,6 +370,35 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
         return Err("larger than 2 MiB".into());
     }
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
+}
+
+/// A web address that stands for another one: it has braces, as in
+/// `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC 6761).
+fn is_placeholder(url: &str) -> bool {
+    if !is_web(url) {
+        return false;
+    }
+    if url.contains(['{', '}']) {
+        return true;
+    }
+    let Ok(url) = Url::parse(url) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    [
+        "localhost",
+        "test",
+        "example",
+        "invalid",
+        "example.com",
+        "example.net",
+        "example.org",
+    ]
+    .iter()
+    .any(|name| {
+        host.strip_suffix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
 }
 
 /// Whether the documents, as they are now, still give this repair to a local

@@ -49,8 +49,10 @@ pub struct Report {
     pub files: usize,
     /// Links found in them.
     pub links: usize,
-    /// Distinct external URLs checked.
+    /// Distinct external URLs found, checked unless the run was cut short.
     pub external: usize,
+    /// How many of them were not checked because the time limit was reached.
+    pub cut_short: usize,
     /// Everything that is not simply working.
     pub findings: Vec<Finding>,
     /// Documents not scanned, with the reason.
@@ -132,6 +134,13 @@ impl Report {
         for (file, why) in &self.skipped {
             let file = clean(&file.to_string_lossy().replace('\\', "/"));
             let _ = writeln!(out, "SKIPPED {file}\n  {}", clean(why));
+        }
+        if self.cut_short > 0 {
+            let _ = writeln!(
+                out,
+                "CUT SHORT: the run reached its time limit; {} of {} external URLs were not checked",
+                self.cut_short, self.external
+            );
         }
         let [fixes, broken, unverified, blocked, notes] = counts;
         let _ = writeln!(

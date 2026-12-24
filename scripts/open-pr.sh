@@ -206,7 +206,7 @@ if [ "$diff_status" -eq 0 ]; then
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     # A site that is down counts as broken, but its earlier repair may be valid.
     # So may one that needs an answer of the GitHub API.
-    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|GitHub API: (timed out|redirect loop|not requested)'
+    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|GitHub API: (timed out|redirect loop|not requested|not checked)'
     ! grep -Eq "$no_answer" "$report" ||
       die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||

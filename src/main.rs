@@ -7,6 +7,7 @@ use provenfix::{Error, Options, fix};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 mod hook;
 
@@ -73,6 +74,10 @@ struct Scope {
     /// Leave links starting with this prefix alone. Repeatable.
     #[arg(long, value_name = "PREFIX", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     allow: Vec<String>,
+    /// Start no new request after this many minutes. The report is still
+    /// printed, with the rest as UNVERIFIED.
+    #[arg(long, value_name = "MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u32).range(1..=1440))]
+    time_limit: u32,
 }
 
 fn main() -> ExitCode {
@@ -97,6 +102,7 @@ impl Scope {
     fn scan(&self) -> Result<provenfix::Report, Error> {
         let options = Options {
             allow: self.allow.clone(),
+            time_limit: Duration::from_secs(60 * u64::from(self.time_limit)),
             github_token: std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty()),
             ..Options::default()
         };

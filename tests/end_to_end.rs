@@ -1,7 +1,7 @@
 //! Behaviour of whole runs against local mock servers and temporary trees.
 
 use provenfix::net::{Chain, Failure, Net, Options};
-use provenfix::prove::{judge_target, same_page};
+use provenfix::prove::{external, judge_target, same_page};
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
@@ -295,7 +295,7 @@ async fn statuses_retries_and_head_fallback() {
     assert_eq!(check("/busy").await, Verdict::Ok);
     assert!(matches!(check("/missing").await, Verdict::Broken(_)));
     assert!(matches!(check("/down").await, Verdict::Unverified(_)));
-    assert!(matches!(check("/loop").await, Verdict::Broken(_)));
+    assert!(matches!(check("/loop").await, Verdict::Unverified(_)));
     let tries = s.received_requests().await.unwrap();
     let down = tries.iter().filter(|r| r.url.path() == "/down").count();
     assert_eq!(down, 6, "HEAD and GET, each with two retries");
@@ -311,6 +311,125 @@ async fn a_long_rate_limit_pauses_the_host() {
     assert_eq!(net.probe(&url).await.unwrap().status(), 429);
     assert_eq!(net.probe(&url).await.unwrap_err(), Failure::RateLimited);
     assert_eq!(s.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_host_that_keeps_limiting_is_paused() {
+    let s = MockServer::start().await;
+    reply(&s, "/a", ResponseTemplate::new(429)).await;
+    reply(&s, "/b", ok()).await;
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
+    assert_eq!(
+        net.probe(&url("/b")).await.unwrap_err(),
+        Failure::RateLimited
+    );
+    assert_eq!(s.received_requests().await.unwrap().len(), 3);
+
+    // Many links wait at the same time, and the retries come after them.
+    let s = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&s)
+        .await;
+    let links: String = (0..50).map(|n| format!("[x]({}/{n})\n", s.uri())).collect();
+    let report = run(tree(&[("a.md", &links)]).path(), options())
+        .await
+        .unwrap();
+    assert_eq!(report.findings.len(), 50);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Unverified(_)));
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert!(asked < 25, "{asked} requests");
+}
+
+#[tokio::test]
+async fn a_host_that_does_not_answer_is_left_alone() {
+    let s = MockServer::start().await;
+    let late = || ok().set_delay(Duration::from_secs(60));
+    Mock::given(wiremock::matchers::path_regex("^/late/"))
+        .respond_with(late())
+        .mount(&s)
+        .await;
+    let links: String = (0..50)
+        .map(|n| format!("[x]({}/late/{n})\n", s.uri()))
+        .collect();
+    let dir = tree(&[("a.md", &links)]);
+    let options = || Options {
+        timeout: Duration::from_millis(200),
+        ..options()
+    };
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 50);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Unverified(_)));
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert!(asked < 25, "{asked} requests");
+
+    // An answer in between starts the count again.
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    reply(&s, "/fast", ok()).await;
+    for _ in 0..3 {
+        for _ in 0..2 {
+            let failure = net.probe(&url("/late/x")).await.unwrap_err();
+            assert_eq!(failure, Failure::Timeout);
+        }
+        assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
+    }
+}
+
+#[tokio::test]
+async fn a_run_out_of_time_still_reports() {
+    let s = MockServer::start().await;
+    let slow = || ok().set_delay(Duration::from_millis(100));
+    Mock::given(wiremock::matchers::any())
+        .respond_with(slow())
+        .mount(&s)
+        .await;
+    let links: String = (0..200)
+        .map(|n| format!("[x]({}/{n})\n", s.uri()))
+        .collect();
+    let source = format!("# One Two\n[x](#One_Two)\n\n{links}");
+
+    // No time at all, a little time, and a queue longer than the limit.
+    for (limit, interval) in [(0, 0), (1500, 0), (1500, 10_000)] {
+        let dir = tree(&[("a.md", &source)]);
+        let options = Options {
+            time_limit: Duration::from_millis(limit),
+            host_interval: Duration::from_millis(interval),
+            ..options()
+        };
+        s.reset().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(slow())
+            .mount(&s)
+            .await;
+        let report = tokio::time::timeout(Duration::from_secs(8), run(dir.path(), options))
+            .await
+            .expect("the limit ends the run")
+            .unwrap();
+        let asked = s.received_requests().await.unwrap().len();
+        assert_eq!(asked + report.cut_short, 200, "{limit} {interval}");
+        assert_eq!(asked > 0, limit > 0);
+        assert!(report.cut_short > 0);
+        let line = format!("{} of 200 external URLs were not checked", report.cut_short);
+        let text = report.render();
+        assert!(text.contains(&line), "{line}");
+        assert!(text.trim_end().ends_with("0 files skipped"));
+        assert!(report.incomplete().is_some(), "--strict uses this");
+
+        // A repair that was proven is still written.
+        fix::write(dir.path(), &fix::changes(&report)).unwrap();
+        let now = fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(now, source.replace("(#One_Two)", "(#one-two)"));
+    }
+    let dir = tree(&[("a.md", "[x](b.md)\n")]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(!report.render().contains("CUT SHORT"));
 }
 
 #[tokio::test]
@@ -330,7 +449,7 @@ async fn private_addresses_are_never_requested() {
         "http://169.254.169.254/latest/meta-data/".into(),
         "http://10.0.0.1/".into(),
     ] {
-        let verdict = check_one(strict(), &url).await;
+        let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
     assert!(s.received_requests().await.unwrap().is_empty());
@@ -779,6 +898,37 @@ async fn a_symlink_put_in_place_of_a_file_is_not_followed() {
 }
 
 #[tokio::test]
+async fn addresses_with_braces_are_never_requested_or_changed() {
+    let s = MockServer::start().await;
+    reply(&s, "/%7Buser%7D/a", moved(301, "/%7Buser%7D/a/")).await;
+    reply(&s, "/%7Buser%7D/a/", ok()).await;
+    let base = s.uri();
+    let source = format!(
+        "[x]({base}/{{user}}/a) ![x]({base}/{{user}}/a)\n<a href=\"{base}/{{user}}/a\">x</a>\n\n\
+         [r]\n\n[r]: {base}/{{user}}/a\n"
+    );
+    let dir = tree(&[("a.md", &source)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!((report.external, fix::changes(&report).len()), (0, 0));
+    assert!(s.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn names_reserved_for_examples_are_not_checked() {
+    let source = "https://api.example.com/v1 http://EXAMPLE.org. http://server.test/ \
+                  http://localhost:1/ http://app.localhost/ https://x.invalid/ https://x.example/\n";
+    let dir = tree(&[("a.md", source)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!(report.external, 0);
+    // Other names that end alike are checked.
+    let s = MockServer::start().await;
+    let gone = check_one(options(), &format!("{}/example.com", s.uri())).await;
+    assert!(matches!(gone, Verdict::Broken(_)), "{gone:?}");
+}
+
+#[tokio::test]
 async fn allowed_prefixes_are_left_alone() {
     let s = MockServer::start().await;
     let options = Options {
@@ -845,6 +995,10 @@ fn command_line_exit_codes_and_diff() {
     assert!(!String::from_utf8(shown.stderr).unwrap().contains("--write"));
     assert_eq!(go(&["check", "no-such-dir"]).status.code(), Some(2));
     assert_eq!(go(&["check", "--allow", ""]).status.code(), Some(2));
+    for (minutes, code) in [("1", 0), ("0", 2), ("x", 2)] {
+        let status = go(&["check", "--time-limit", minutes]).status;
+        assert_eq!(status.code(), Some(code), "{minutes}");
+    }
 }
 
 #[test]
@@ -858,4 +1012,30 @@ fn hostile_text_is_neutralised_in_reports() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("BROKEN"), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('`'), "{text}");
+}
+
+/// A site may set a cookie and send the visitor to the same address.
+#[tokio::test]
+async fn a_redirect_loop_may_need_a_cookie() {
+    let s = MockServer::start().await;
+    reply(
+        &s,
+        "/a",
+        moved(302, "/a").insert_header("set-cookie", "x=1"),
+    )
+    .await;
+    let verdict = check_one(options(), &format!("{}/a", s.uri())).await;
+    assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
+}
+
+/// `Retry-After` may hold a date instead of seconds.
+#[tokio::test]
+async fn a_date_to_come_back_is_respected() {
+    let s = MockServer::start().await;
+    let wait =
+        ResponseTemplate::new(503).insert_header("retry-after", "Fri, 31 Dec 2100 23:59:59 GMT");
+    reply(&s, "/a", wait).await;
+    let verdict = check_one(options(), &format!("{}/a", s.uri())).await;
+    assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
+    assert_eq!(s.received_requests().await.unwrap().len(), 1);
 }

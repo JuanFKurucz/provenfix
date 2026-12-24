@@ -145,7 +145,14 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     let chain = match net.probe(&url).await {
         Ok(chain) => chain,
         Err(f @ Failure::Blocked(_)) => return Verdict::Blocked(f.to_string()),
-        Err(f @ (Failure::Timeout | Failure::RateLimited)) => {
+        Err(
+            // A browser with cookies may get out of a redirect loop.
+            f @ (Failure::Timeout
+            | Failure::RateLimited
+            | Failure::Silent
+            | Failure::OutOfTime
+            | Failure::BadRedirect),
+        ) => {
             return Verdict::Unverified(f.to_string());
         }
         Err(f) => return Verdict::Broken(f.to_string()),
