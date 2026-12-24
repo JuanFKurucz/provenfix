@@ -1,0 +1,13 @@
+{
+  "about": "The include-markdown plugin of MkDocs puts the text of p.md here, with the anchor of the link.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 7,
+      "url": "#Quick_Start",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

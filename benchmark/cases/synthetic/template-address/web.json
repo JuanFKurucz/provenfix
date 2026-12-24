@@ -1,0 +1,10 @@
+{
+  "https://a.example/%7B%7BVERSION%7D%7D/guide": {
+    "status": 301,
+    "location": "https://a.example/%7B%7BVERSION%7D%7D/guide/"
+  },
+  "https://a.example/%7B%7BVERSION%7D%7D/guide/": {
+    "status": 200,
+    "body": "<title>Any page</title>"
+  }
+}

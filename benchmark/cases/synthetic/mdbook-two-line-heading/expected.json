@@ -1,0 +1,13 @@
+{
+  "about": "mdBook joins the two lines of the heading with a hyphen.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#getting-started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

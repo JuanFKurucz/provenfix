@@ -1,0 +1,2 @@
+site_name: x
+markdown_extensions: [pymdownx.snippets]

@@ -1,0 +1,6 @@
+{
+  "https://a.example/x_": {
+    "status": 200,
+    "body": "<title>x</title>"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "about": "The site replaces VERSION when it is built. The server answers every address.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/{{VERSION}}/guide",
+      "kind": "web",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "https://a.example/{{VERSION}}/guide",
+      "kind": "address",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "https://a.example/{{VERSION}}/guide",
+      "kind": "html",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 9,
+      "url": "https://a.example/{{VERSION}}/guide",
+      "kind": "reference",
+      "answer": "fine"
+    }
+  ]
+}

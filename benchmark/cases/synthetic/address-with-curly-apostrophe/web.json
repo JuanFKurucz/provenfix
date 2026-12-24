@@ -1,0 +1,14 @@
+{
+  "https://a.example/Murphy’s_law": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  },
+  "https://a.example/Murphy": {
+    "status": 301,
+    "location": "https://a.example/Murphy.html"
+  },
+  "https://a.example/Murphy.html": {
+    "status": 200,
+    "body": "<title>Other</title>"
+  }
+}

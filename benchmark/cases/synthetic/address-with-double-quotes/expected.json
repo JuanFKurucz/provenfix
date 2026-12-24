@@ -1,0 +1,13 @@
+{
+  "about": "The quotes are part of the address, which works. The part before them is another page.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/find?q=\"foo\"&n=2",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}

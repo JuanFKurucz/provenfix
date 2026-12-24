@@ -1,0 +1,13 @@
+{
+  "about": "VuePress turns the dot into a hyphen.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#vue-js",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

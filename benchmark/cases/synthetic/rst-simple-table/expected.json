@@ -1,0 +1,13 @@
+{
+  "about": "The address works. A longer one would reach the next column.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.rst",
+      "line": 4,
+      "url": "https://a.example/old",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}
