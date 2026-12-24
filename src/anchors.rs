@@ -43,6 +43,8 @@ pub struct Anchors {
     pub(crate) custom: bool,
     /// Sphinx builds the site, where an anchor may be defined in any page.
     pub(crate) sphinx: bool,
+    /// The site may be built by Hexo, which keeps the case of a heading.
+    pub(crate) cased: bool,
     /// Even renderers with the same rules may differ on a heading here.
     uncertain: bool,
     /// Generators differ on how they write letters that are not ASCII.
@@ -279,6 +281,9 @@ impl Anchors {
         // kramdown (Jekyll) starts with the first letter.
         let letter = base.trim_start_matches(|c: char| !c.is_alphabetic());
         self.foreign.insert(letter.to_owned());
+        // markdown-it-anchor keeps every sign.
+        let words: Vec<_> = text.split_whitespace().collect();
+        self.foreign.insert(words.join("-").to_lowercase());
         // Pandoc (Quarto) does too, and it keeps periods.
         let pandoc: String = text
             .to_lowercase()
