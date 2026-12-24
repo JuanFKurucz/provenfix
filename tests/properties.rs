@@ -406,11 +406,18 @@ fn plain_addresses_are_whole() {
 }
 
 #[test]
-fn an_address_that_looks_like_a_comment_is_not_edited() {
-    let source = "<a href=\"\r\n</title><a href=\"{/**/}\"";
-    assert!(mdx(source).iter().all(|link| !link.editable));
-    let source = "<a href=\"https://a.test/{/* x */}\">x</a>\n";
-    assert!(mdx(source).iter().all(|link| !link.editable));
+fn an_editable_address_is_the_text_of_the_file() {
+    for (source, editable) in [
+        // Read as a comment by one reading only.
+        ("<a href=\"\r\n</title><a href=\"{/**/}\"", false),
+        ("<a href=\"https://a.test/{/* x */}\">x</a>\n", true),
+    ] {
+        let links = mdx(source);
+        assert_eq!(links.iter().any(|l| l.editable), editable, "{links:?}");
+        for link in links.iter().filter(|l| l.editable) {
+            assert_eq!(source[link.range.clone()], link.url);
+        }
+    }
 }
 
 #[test]
