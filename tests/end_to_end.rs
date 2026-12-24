@@ -97,6 +97,20 @@ async fn a_text_that_tells_a_move_is_left_alone() {
 }
 
 #[tokio::test]
+async fn many_moved_addresses_on_one_line_are_fast() {
+    let s = MockServer::start().await;
+    reply(&s, "/x", moved(301, "/x/")).await;
+    reply(&s, "/x/", ok()).await;
+    let source = format!("[a]({}/x) ", s.uri()).repeat(50_000);
+    let dir = tree(&[("a.md", &source)]);
+    let start = std::time::Instant::now();
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 50_000);
+    let time = start.elapsed();
+    assert!(time.as_secs() < 20, "{time:?}");
+}
+
+#[tokio::test]
 async fn letters_that_people_can_read_are_not_encoded() {
     let s = MockServer::start().await;
     reply(&s, "/%C3%91", moved(301, "/%C3%91/")).await;
@@ -442,6 +456,18 @@ async fn github_rename_and_default_branch() {
         }
         other => panic!("{other:?}"),
     }
+    // Not rewritten beside its new address, but the old one is gone.
+    let source = format!("{old} is now {}/new/kit/blob/main/a.md#L3\n", web.uri());
+    let dir = tree(&[("a.md", &source)]);
+    let report = run(dir.path(), options.clone()).await.unwrap();
+    assert!(fix::changes(&report).is_empty());
+    let [finding] = &report.findings[..] else {
+        panic!("{:?}", report.findings)
+    };
+    assert!(
+        matches!(&finding.verdict, Verdict::Broken(why) if why.contains("/new/kit/blob/main/a.md#L3")),
+        "{finding:?}"
+    );
     reply(&web, "/old/tool", moved(301, "/new/kit#section")).await;
     let verdict = check_one(options.clone(), &format!("{}/old/tool", web.uri())).await;
     assert!(

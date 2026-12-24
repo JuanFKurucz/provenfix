@@ -219,7 +219,8 @@ A proven new web address is still not written, and is listed as `NOTE`, in two
 cases. The text tells about the move: it names the new address too, on the same
 line or up to two lines away in the same paragraph, or two addresses there would
 become one. Or the link has letters such as `ñ`, which the new address would show
-as `%C3%B1`.
+as `%C3%B1`. If the old address returns 404, the link is listed as `BROKEN`
+instead, with the new address to write by hand.
 
 ### Permanent redirect
 
