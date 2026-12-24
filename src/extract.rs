@@ -247,16 +247,8 @@ fn colon_code(source: &str, text: &str) -> Option<usize> {
         .trim_start()
         .strip_prefix('{')?
         .split_once('}')?;
-    let shown = [
-        "code",
-        "code-block",
-        "sourcecode",
-        "code-cell",
-        "math",
-        "mermaid",
-        "myst",
-    ];
-    if colons < 3 || !shown.contains(&name) {
+    let mut shown = RST_CODE.iter().chain(&["code-cell", "myst", "eval-rst"]);
+    if colons < 3 || !shown.any(|code| code.eq_ignore_ascii_case(name)) {
         return None;
     }
     let mut length = 0;

@@ -364,6 +364,8 @@ async fn code_between_colons_is_not_edited() {
         format!("- One\n\n  :::{{code-block}} md\n  {link}\n  :::\n"),
         format!("> :::{{code-block}} md\n> {link}\n> :::\n"),
         format!(":::{{code-block}} md\r\n{link}\r\n:::\r\n"),
+        format!(":::{{parsed-literal}}\n{link}\n:::\n"),
+        format!(":::{{Code-Block}} md\n{link}\n:::\n"),
         // Without an end, it goes on to the end of the page.
         format!(":::{{code-block}} md\n\n{link}\n"),
     ] {
