@@ -43,6 +43,12 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
 pub fn mdx(source: &str) -> Vec<Link> {
     let scan = Scan::new(source, true);
     let mut found = links(&scan.text, true, true);
+    // An address in quotes that is no attribute may be a string in an expression.
+    for link in &mut found {
+        let before = &scan.text[..link.range.start];
+        let string = before.strip_suffix(['"', '\'', '`']);
+        link.editable &= string.is_none_or(|before| before.ends_with('='));
+    }
     for link in &mut found {
         link.editable &= !scan.in_doubt(link.range.start);
     }
