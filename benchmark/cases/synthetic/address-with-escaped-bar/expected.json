@@ -1,0 +1,13 @@
+{
+  "about": "The bar is part of the address, which works. The part before it is another page.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "https://a.example/old\\|y",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}

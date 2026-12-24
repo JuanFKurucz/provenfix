@@ -1,0 +1,13 @@
+{
+  "about": "MkDocs numbers a heading that has no ASCII letter.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#_1",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

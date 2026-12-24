@@ -1,0 +1,9 @@
+[x](https://a.example/{{VERSION}}/guide)
+
+<https://a.example/{{VERSION}}/guide>
+
+<a href="https://a.example/{{VERSION}}/guide">x</a>
+
+[x][r]
+
+[r]: https://a.example/{{VERSION}}/guide

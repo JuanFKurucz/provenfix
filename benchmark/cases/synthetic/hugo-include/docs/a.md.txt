@@ -1,0 +1,5 @@
+## Quick start
+
+{{% include "p.md" %}}
+
+[x](#Quick_Start)

@@ -1,0 +1,13 @@
+{
+  "about": "Docusaurus gives the heading the id of the HTML comment.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#my-id",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

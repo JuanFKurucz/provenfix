@@ -1,0 +1,13 @@
+{
+  "about": "Hugo gives the heading the id between the braces.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#set_up",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "about": "The imported page has the anchor of the link.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 9,
+      "url": "#Quick_Start",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

@@ -310,6 +310,230 @@ fn rst_forms() {
     );
 }
 
+/// The addresses found, with a `!` before those that are never edited.
+fn marked(links: Vec<Link>) -> Vec<String> {
+    let mark = |l: Link| format!("{}{}", if l.editable { "" } else { "!" }, l.url);
+    links.into_iter().map(mark).collect()
+}
+
+#[test]
+fn rst_addresses_are_whole() {
+    for (source, expected) in [
+        (".. _n: https://a.test/x_\n", &["https://a.test/x_"][..]),
+        (".. _n:\n   https://a.test/x_\n", &["https://a.test/x_"]),
+        ("__ https://a.test/x_\n", &["https://a.test/x_"]),
+        (
+            ".. image:: https://a.test/x_\n   :alt: x\n",
+            &["https://a.test/x_"],
+        ),
+        (".. |i| image:: https://a.test/x_\n", &["https://a.test/x_"]),
+        ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
+        ("`n <https://a.test/x_>`_\n", &["https://a.test/x_"]),
+        (".. note:: See https://a.test/x.\n", &["https://a.test/x"]),
+        // Wrapped addresses.
+        ("`n <https://a.test/long-\nname>`_\n", &[]),
+        (".. _n: https://a.test/long-\n   name\n", &[]),
+        (".. _n:\n   https://a.test/long-\n   name\n", &[]),
+        // A label is not a target with an address.
+        (".. _n:\n\nSee https://a.test/x.\n", &["https://a.test/x"]),
+        // Code and data.
+        (
+            ">>> r.url\n'https://a.test/x'\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            ".. testcode::\n\n   get(\"https://a.test/x\")\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "Run ``curl\nhttps://a.test/x`` or https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "A lone `` here\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            ".. raw:: html\n\n   <svg xmlns=\"http://a.test/ns\"><a href=\"https://a.test/x\">x</a>\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        // Tables.
+        (
+            "+------------------+-----+\n| https://a.test/x | one |\n+------------------+-----+\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "================  ===\nAddress           No.\n================  ===\nhttps://a.test/x  one\n\nhttps://a.test/z  two\n================  ===\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "!https://a.test/z", "https://a.test/y"],
+        ),
+        (
+            "================  ===\nhttps://a.test/x  one\n================  ===\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        // Marks that do not pair keep code and text apart.
+        (
+            "Use ``foo` to\nrun ``curl https://a.test/x`` or https://a.test/y``\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "A lone `` here\nrun ``curl https://a.test/x`` or https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "- Use ``foo\n- run ``curl https://a.test/x`` or https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        ("See https://a.test/v/``id``/x\n", &[]),
+        ("See https://a.test/v/``id``/https://b.test/x\n", &[]),
+        // The rest of the address is below.
+        ("`n <\nhttps://a.test/long-\nname>`_\n", &[]),
+        (".. image::\n   https://a.test/long-\n   x.png\n", &[]),
+        ("- .. image:: https://a.test/long-\n     x.png\n", &[]),
+        (
+            "- .. image:: https://a.test/x\n\n  https://a.test/y\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "1. .. code-block:: sh\n\n      curl https://a.test/x\n\n   https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        ("#. .. code-tab:: sh\n\n      curl https://a.test/x\n", &[]),
+        // The tail of a wrapped address may be an address itself.
+        (".. _n: https://a.test/2020/\n   https://b.test/\n", &[]),
+        (".. _n:\n   https://a.test/2020/\n   https://b.test/\n", &[]),
+        ("`n <https://a.test/2020/\nhttps://b.test/>`_\n", &[]),
+        ("`n <https://a.test/long- \nname>`_\n", &[]),
+        // The final `_` belongs to the address.
+        ("See https://a.test/x_.\n", &["https://a.test/x_"]),
+        (".. image::\n   https://a.test/x_\n", &["https://a.test/x_"]),
+        // More code.
+        (
+            ".. Code-Block:: sh\n\n   curl https://a.test/x\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "- .. code-block:: sh\n\n     curl https://a.test/x\n\n  https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "Example::\n\n> https://a.test/x\n> more\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "Example::\n\n  code\n\n* https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "==  ==\n.. image:: https://a.test/x\n==  ==\n",
+            &["!https://a.test/x"],
+        ),
+        // A title.
+        (
+            "See https://a.test/x\n==================\n",
+            &["!https://a.test/x"],
+        ),
+    ] {
+        assert_eq!(marked(rst(source)), expected, "{source}");
+    }
+}
+
+#[test]
+fn plain_addresses_are_whole() {
+    for (source, expected) in [
+        ("See https://a.test/Murphy's_law now\n", &[][..]),
+        ("See https://a.test/A|B now\n", &[]),
+        ("See https://a.test/a\\_b now\n", &[]),
+        ("|a|\n|-|\n|https://a.test/x\\|y|\n", &[]),
+        ("See https://a.test/pkg/__init__.py now\n", &[]),
+        ("See https://a.test/_static_/x now\n", &[]),
+        ("See https://a.test/~~a~~/x now\n", &[]),
+        ("See https://a.test/a*b*c now\n", &[]),
+        ("See https://a.test/v/`id`/x now\n", &[]),
+        ("See https://a.test/v/[id]/x now\n\n[id]: b.md\n", &["b.md"]),
+        ("See https://a.test/?q=\"a\"&n=2 now\n", &[]),
+        ("See https://a.test/?q=a'&n=2 now\n", &[]),
+        ("See https://a.test/a||b now\n", &[]),
+        ("See https://a.test/a}b now\n", &[]),
+        ("See 'https://a.test/Murphy's_law' now\n", &[]),
+        ("See \"https://a.test/?q=\"a\"&n=2\" now\n", &[]),
+        // A skipped address may hold another one.
+        (
+            "See https://a.test/{v}/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/<ts>/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/__ts__/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/`ts`/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/?u=\"https://b.test/x\" https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        ("See https://a.test/x&nbsp;now\n", &[]),
+        ("See https://a.test/x&nbsp; now\n", &[]),
+        ("See https://a.test/?a=1&amp;b=2 now\n", &[]),
+        (
+            "See https://a.test/?a=1&b=2; now\n",
+            &["https://a.test/?a=1&b=2"],
+        ),
+        ("See https://a.test/a>b now\n", &[]),
+        ("See https://a.test/Murphy\u{2019}s_law now\n", &[]),
+        ("See https://a.test/a\u{2013}b now\n", &[]),
+        ("See https://a.test/cafe\u{301} now\n", &[]),
+        // Signs that close something.
+        (
+            "**https://a.test/x** _https://a.test/y_.\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "\"https://a.test/x\",\"https://a.test/y\"\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "\u{201c}https://a.test/x\u{201d}, (https://a.test/y).\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        ("See https://a.test/x\\\nnow\n", &["https://a.test/x"]),
+        ("See 'https://a.test/x' now\n", &["https://a.test/x"]),
+        (
+            "|a|b|\n|-|-|\n|https://a.test/x|b|\n",
+            &["https://a.test/x"],
+        ),
+        ("# See https://a.test/x\n", &["!https://a.test/x"]),
+        ("# See <https://a.test/x>\n", &["!https://a.test/x"]),
+        (
+            "See https://a.test/x\n---\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        ("# [See](https://a.test/x)\n", &["https://a.test/x"]),
+    ] {
+        assert_eq!(marked(markdown(source)), expected, "{source}");
+    }
+}
+
+#[test]
+fn an_editable_address_is_the_text_of_the_file() {
+    for (source, editable) in [
+        // Read as a comment by one reading only.
+        ("<a href=\"\r\n</title><a href=\"{/**/}\"", false),
+        ("<a href=\"https://a.test/{/* x */}\">x</a>\n", true),
+    ] {
+        let links = mdx(source);
+        assert_eq!(links.iter().any(|l| l.editable), editable, "{links:?}");
+        for link in links.iter().filter(|l| l.editable) {
+            assert_eq!(source[link.range.clone()], link.url);
+        }
+    }
+}
+
 #[test]
 fn anchors() {
     let a = Anchors::of("# C++ API\n## Getting Started!\n## Setup\n## Setup\n<a id=\"x\"></a>\n");
@@ -322,4 +546,14 @@ fn anchors() {
         Anchors::of("# Re sign\n# Resign\n").candidate("ReSign"),
         None
     );
+}
+
+#[test]
+fn long_documents_are_read_in_linear_time() {
+    let start = std::time::Instant::now();
+    markdown(&format!("https://a.test/{}\n", ")".repeat(300_000)));
+    markdown(&"\"https://a.test/".repeat(20_000));
+    let half = "https://a.test/x\n".repeat(20_000);
+    rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }

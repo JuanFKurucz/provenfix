@@ -397,8 +397,17 @@ redirect. **Read the pull request before merging it.**
   no Markdown source is listed as `UNVERIFIED` for the same reason.
 - Relative links that only work in the published site, such as into a sibling
   book outside the scanned root, are listed as `UNVERIFIED` and left alone.
-- Plain-text URLs followed directly by `<`, `{` or a non-ASCII letter, or
-  containing `*` or `$`, are treated as templates and skipped.
+- A plain-text URL is checked only when nothing but closing signs, such as `)`,
+  follows it up to the next space. Otherwise only a part of it would be read, so
+  it is skipped. This leaves out templates, and URLs with a quote, emphasis,
+  code, a footnote, a character reference such as `&amp;` or non-ASCII text in
+  or right after them, as in `https://a.example/pkg/__init__.py`. Written as
+  `<https://...>`, they are checked. Another URL joined to a skipped one, as in
+  `URL<br>URL`, is skipped with it. reST addresses that continue on the next
+  line are skipped too.
+- URLs in reST tables, and those shown as text in a heading, are reported and
+  never rewritten: a longer URL could break the table, and a changed one moves
+  the anchor of the heading.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.

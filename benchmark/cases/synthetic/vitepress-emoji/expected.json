@@ -1,0 +1,13 @@
+{
+  "about": "VitePress keeps the emoji in the anchor.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#🚀-getting-started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}
