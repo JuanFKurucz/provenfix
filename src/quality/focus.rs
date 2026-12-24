@@ -183,7 +183,9 @@ impl<'a> Tokens<'a> {
                 | "do"
                 | "await"
                 | "yield"
-        ) && !(token == "!" && rest.starts_with('/'));
+        ) && !(token == "!" && rest.starts_with('/'))
+            // The end of `=>`.
+            && !(token == ">" && !divides);
         token
     }
 }
@@ -227,6 +229,7 @@ describe.only("suite", () => {
     fn a_quote_in_a_regular_expression_opens_no_string() {
         for text in [
             "expect(x).toMatch(/don't/);\ntest.only('x', run);",
+            "const a = s => /it's/.test(s);\ntest.only('x', run);",
             "const a = /[/'\"]\\/`/g;\ntest.only('x', run);",
             "const a = b / c; const d = 'e' / 2;\ntest.only('x', run);",
             "i++ / 2; const s = \"a/b\";\ntest.only('x', run);",
