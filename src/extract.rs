@@ -376,7 +376,14 @@ fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
     let mut blocks = Vec::new();
     let mut open = None;
     let mut last = 0;
+    // How far was read, and whether a tag there is the first text of its line.
+    let (mut seen, mut first) = (0, true);
     for (at, _) in body.match_indices('{') {
+        let part = &body[seen..at];
+        let line = part.rfind('\n').map(|end| &part[end + 1..]);
+        let marks = |c: char| c.is_whitespace() || ">-*+".contains(c);
+        first = (first || line.is_some()) && line.unwrap_or(part).chars().all(marks);
+        seen = at;
         // `{{<` and `{{%` are one tag.
         if at < last {
             continue;
@@ -389,10 +396,6 @@ fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
             continue;
         };
         last = at + 2;
-        let line = body[..at].rsplit('\n').next().unwrap_or_default();
-        let first = line
-            .chars()
-            .all(|c| c.is_whitespace() || ">-*+".contains(c));
         match (open, end) {
             (None, false) if first => open = Some(at),
             (Some(from), true) => {

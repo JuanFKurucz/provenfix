@@ -945,3 +945,12 @@ async fn formulas_hold_no_links() {
         assert_eq!(found, ["BROKEN 1 gone.md"], "{source}");
     }
 }
+
+#[test]
+fn many_tags_on_one_line_are_fast() {
+    let source = "x {% highlight %} ".repeat(110_000);
+    let start = std::time::Instant::now();
+    assert_eq!(mdx(&source).len(), 0);
+    let time = start.elapsed();
+    assert!(time.as_secs() < 5, "{time:?}");
+}
