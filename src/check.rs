@@ -537,8 +537,10 @@ fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -
                 || name.ends_with("/config.yaml")
                 || *name == "config.yaml")
                 && !name.starts_with('.')
-                && !lower.contains("baseurl")
-                && !lower.contains("base_url")
+                && !lower.lines().any(|line| {
+                    let key = line.trim_start_matches([' ', '"', '\'']);
+                    key.starts_with("baseurl") || key.starts_with("base_url")
+                })
             {
                 continue;
             }

@@ -709,6 +709,12 @@ async fn zola_is_a_generator() {
         ];
         assert_eq!(labels(&files).await, ["UNVERIFIED"], "{name}");
     }
+    // The settings of a program are none of a site.
+    let files = [
+        ("config.yaml", "api_base_url: https://a.b\n"),
+        ("a.md", "[x](#cafe)\n\n## Café\n"),
+    ];
+    assert_eq!(labels(&files).await, ["BROKEN"]);
 }
 
 /// A site publishes `b.md` as `/b/`, and Docusaurus drops the number of
