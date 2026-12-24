@@ -171,8 +171,9 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             let report = scope.scan()?;
             let changes = fix::changes(&report);
             if write {
-                fix::write(scope.root(), &changes)?;
+                let done = fix::write(scope.root(), &changes);
                 out.write_all(report.render().as_bytes())?;
+                done?;
             } else {
                 // The diff alone on stdout, so it can be piped to `git apply`.
                 std::io::stderr().write_all(report.render().as_bytes())?;
