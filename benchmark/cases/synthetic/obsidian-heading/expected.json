@@ -1,0 +1,20 @@
+{
+  "about": "Obsidian links to a heading by its text and to a block by ^ and its name.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "b.md#Getting%20Started",
+      "kind": "relative",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "b.md#^getting-started",
+      "kind": "relative",
+      "answer": "fine"
+    }
+  ]
+}

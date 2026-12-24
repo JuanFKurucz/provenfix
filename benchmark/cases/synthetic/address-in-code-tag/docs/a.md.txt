@@ -1,0 +1,11 @@
+Run <code>curl https://a.example/x -o f</code> now.
+
+Type <kbd>open https://a.example/x now</kbd> and read <samp>got https://a.example/x again</samp>.
+
+<details><summary>Log</summary>
+<pre>
+
+GET https://a.example/x done
+
+</pre>
+</details>

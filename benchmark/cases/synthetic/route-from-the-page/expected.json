@@ -1,0 +1,13 @@
+{
+  "about": "Without .md the browser follows the link from the address of the page, /docs/a/x/, so it goes to docs/a/b.md and not to docs/b.md.",
+  "issues": [],
+  "links": [
+    {
+      "file": "docs/a/x.md",
+      "line": 1,
+      "url": "../b#Foo_Bar",
+      "kind": "relative",
+      "answer": "fine"
+    }
+  ]
+}

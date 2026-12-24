@@ -1,0 +1,13 @@
+{
+  "about": "The link is broken, but the file is written by a tool, so an edit here is lost the next time.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

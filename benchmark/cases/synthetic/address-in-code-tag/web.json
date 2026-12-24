@@ -1,0 +1,4 @@
+{
+  "https://a.example/x": { "status": 301, "location": "https://a.example/x/" },
+  "https://a.example/x/": { "status": 200, "body": "<title>Any page</title>" }
+}

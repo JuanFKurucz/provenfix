@@ -1,0 +1,4 @@
+{
+  "https://a.example/%C3%91and%C3%BA": { "status": 301, "location": "https://a.example/%C3%91and%C3%BA/" },
+  "https://a.example/%C3%91and%C3%BA/": { "status": 200, "body": "<title>Rhea</title>" }
+}
