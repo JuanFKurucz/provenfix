@@ -48,7 +48,9 @@ done <<<"$INPUT_ALLOW"
 
 # Everything printed from the repository goes into indented Markdown blocks, not
 # into the log, where a crafted line could act as a workflow command. Markdown
-# treats a bare CR as a newline, so replace it before indenting. Count bytes.
+# treats a bare CR as a newline, so replace it before indenting. Signs that turn
+# the direction of the text (U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to
+# U+2069) would show a line other than it is. Count bytes.
 quote() {
   LC_ALL=C awk -v limit="$2" -v mode="${3:-summary}" '
     function emit() {
@@ -64,7 +66,7 @@ quote() {
       }
       block = ""
     }
-    { gsub(/\r/, " ") }
+    { gsub(/\r/, " "); gsub(/\330\234|\342\200[\216\217\252-\256]|\342\201[\246-\251]/, "?") }
     mode != "diff" && /^[0-9]+ files, [0-9]+ links, / { summary = $0; next }
     mode == "diff" || /^[^ ]/ {
       emit()

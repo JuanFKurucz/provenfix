@@ -59,20 +59,36 @@ pub struct Report {
     pub(crate) originals: BTreeMap<PathBuf, String>,
 }
 
+/// Whether a sign does something else than show itself: it controls the terminal,
+/// ends the line or turns the direction of the text.
+pub(crate) fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Makes text from a repository or a server safe for terminals, CI logs and
 /// fenced Markdown blocks.
 pub(crate) fn clean(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '`' => '\'',
-            c if c.is_control()
-                || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
-            {
-                '?'
-            }
-            c => c,
-        })
-        .collect()
+    let show = |c| match c {
+        '`' => '\'',
+        c if hidden(c) => '?',
+        c => c,
+    };
+    text.chars().map(show).collect()
+}
+
+/// A diff for people, with `?` for the signs that a terminal does not show.
+pub fn readable(diff: &str) -> String {
+    let show = |c| {
+        if hidden(c) && !matches!(c, '\n' | '\t') {
+            '?'
+        } else {
+            c
+        }
+    };
+    // Without the end of a Windows line, which is no sign of the text.
+    diff.replace("\r\n", "\n").chars().map(show).collect()
 }
 
 impl Report {
@@ -144,5 +160,25 @@ impl Report {
             self.skipped.len()
         );
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_diff_for_people_shows_every_sign() {
+        let diff = "-\ta\u{1b}[2J\u{202e}b\r `c`\r\n+é\n";
+        assert_eq!(readable(diff), "-\ta?[2J?b? `c`\n+é\n");
+    }
+
+    #[test]
+    fn direction_signs_are_replaced() {
+        for sign in [
+            '\u{61c}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2069}', '\u{1b}', '`',
+        ] {
+            assert!(!clean(&format!("a{sign}b")).contains(sign), "{sign:?}");
+        }
     }
 }

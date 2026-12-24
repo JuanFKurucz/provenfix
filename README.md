@@ -101,7 +101,8 @@ others may be able to read it. If `fix --write` is stopped, `.provenfix-*` files
 can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
 
-`git apply` accepts the diff when run from `ROOT`.
+`git apply` accepts the diff when run from `ROOT`. On a terminal, `?` stands for
+characters that cannot be shown, so pipe the diff or save it to apply it.
 
 ### Reading a report
 
