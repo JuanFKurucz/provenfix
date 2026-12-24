@@ -5,7 +5,6 @@ synthetic/address-with-apostrophe 1
 synthetic/address-with-bar 1
 synthetic/combining-accent 1
 synthetic/emoji-variation-selector 1
-synthetic/entity-id 1
 synthetic/explicit-heading-id 1
 synthetic/heading-with-braces 1
 synthetic/heading-with-comment 1
@@ -18,12 +17,9 @@ synthetic/image-reference 1
 synthetic/imported-content 1
 synthetic/javascript-string 1
 synthetic/jekyll-code 1
-synthetic/jsx-id 1
 synthetic/jsx-id-after-list-fence 1
 synthetic/jsx-id-in-quote 1
 synthetic/link-in-a-part 1
-synthetic/mdx-comment-heading 1
-synthetic/mdx-comment-link 1
 synthetic/meta-name 1
 synthetic/mkdocs-option-heading 1
 synthetic/mkdocs-repeated-heading 1
@@ -37,13 +33,10 @@ synthetic/rst-trailing-underscore 1
 synthetic/rst-wrapped-address 1
 synthetic/rst-wrapped-literal 1
 synthetic/rule-before-heading 1
-synthetic/script-text 1
 synthetic/svg-namespace 1
 synthetic/target-changed 1
-synthetic/textarea-text 1
 synthetic/thai-heading 1
 synthetic/two-source-files 1
-synthetic/unquoted-id 1
 synthetic/unused-definition 1
 synthetic/version-numbers 1
 synthetic/vitepress-numbers 2

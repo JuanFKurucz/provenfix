@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use provenfix::anchors::Anchors;
-use provenfix::extract::{Link, markdown, rst};
+use provenfix::extract::{Link, markdown, mdx, rst};
 use provenfix::fix::apply;
 use provenfix::net::is_public;
 use provenfix::prove::is_safe_url;
@@ -26,6 +26,12 @@ fn document() -> impl Strategy<Value = String> {
         Just("::\n\n   ".to_owned()),
         Just("<!--".to_owned()),
         Just("-->".to_owned()),
+        Just("{/*".to_owned()),
+        Just("*/}".to_owned()),
+        Just("<title>".to_owned()),
+        Just("</title>".to_owned()),
+        Just("<a href=".to_owned()),
+        Just("&#95;".to_owned()),
         Just("<a href=\"".to_owned()),
         Just("\"".to_owned()),
         Just("'".to_owned()),
@@ -71,6 +77,8 @@ proptest! {
     fn markdown_positions_are_exact(source in document()) {
         assert_positions(&source, &markdown(&source))?;
         Anchors::of(&source);
+        assert_positions(&source, &mdx(&source))?;
+        Anchors::of_mdx(&source);
     }
 
     #[test]
@@ -81,8 +89,10 @@ proptest! {
     #[test]
     fn arbitrary_text_does_not_panic(source in any::<String>()) {
         assert_positions(&source, &markdown(&source))?;
+        assert_positions(&source, &mdx(&source))?;
         assert_positions(&source, &rst(&source))?;
         Anchors::of(&source).candidate(&source);
+        Anchors::of_mdx(&source).candidate(&source);
     }
 
     /// Whatever passes the filter reads back as the same single link, so a
