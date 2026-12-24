@@ -350,6 +350,31 @@ async fn code_samples_in_mdx_are_not_edited() {
     }
 }
 
+/// MDX reads the lines below a tag as Markdown, also without an empty line.
+#[tokio::test]
+async fn code_right_below_a_tag_in_mdx_is_not_edited() {
+    let link = "<a href=\"#Getting_Started\">x</a>";
+    for source in [
+        format!("<TabItem value=\"html\">\n```html\n{link}\n```\n</TabItem>\n"),
+        format!(
+            "<Tabs>\n<TabItem\n  value=\"a\">\n  ~~~~html\n  {link}\n  ~~~~\n</TabItem>\n</Tabs>\n"
+        ),
+        format!("<Tip>\nRead this:\n```html\n<b>\n\n{link}\n```\n</Tip>\n"),
+        format!("> <Tip>\n> ```html\n> {link}\n> ```\n> </Tip>\n"),
+        format!("{{ /* a\n```html\n{link}\n```\n*/ x}}\n<Tip>\n```html\n{link}\n```\n</Tip>\n"),
+    ] {
+        let (_, diff) = outcome("a.mdx", &format!("{HEADING}{source}")).await;
+        assert_eq!(diff, "", "{source}");
+    }
+    // Beside the sample, and on GitHub, it is a link.
+    let after = format!("<Tip>\n```html\n<b>\n```\n{link}\n</Tip>\n\n{link}\n");
+    let (found, _) = outcome("a.mdx", &format!("{HEADING}{after}")).await;
+    assert_eq!(found, ["FIX 7 #Getting_Started", "FIX 10 #Getting_Started"]);
+    let github = format!("{HEADING}<details>\n```html\n{link}\n```\n</details>\n");
+    let (found, _) = outcome("a.md", &github).await;
+    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+}
+
 /// A heading or id that only a code sample holds is no proof.
 #[tokio::test]
 async fn anchors_in_mdx_code_samples_are_never_proposed() {

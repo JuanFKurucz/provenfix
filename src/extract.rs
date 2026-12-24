@@ -315,7 +315,13 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 if run >= length && quoted[run..].trim().is_empty() {
                     fence = None;
                 }
-                i += line.len();
+                let end = i + line.len();
+                // Below a tag, Markdown takes this for HTML and MDX for code.
+                if mdx && end > doubtful {
+                    doubt.push(i.max(doubtful)..end);
+                    doubtful = end;
+                }
+                i = end;
                 quoting = Quoting::new(i);
                 continue;
             }
