@@ -22,8 +22,9 @@ const RETRIES: u32 = 2;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Pause for a host whose quota is spent: longer than any run should take.
 const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
-/// Requests without an answer in a row after which a host is left alone.
-const MAX_UNANSWERED: u32 = 3;
+/// Requests in a row, retries included, that a host may leave without an answer
+/// or answer with 429 before it is left alone.
+const MAX_REFUSALS: u32 = 10;
 const GLOBAL_CONCURRENCY: usize = 32;
 const HOST_CONCURRENCY: usize = 8;
 
@@ -233,8 +234,10 @@ struct HostGate {
     next: Mutex<Instant>,
     /// Without and with the token, which have separate quotas.
     paused_until: [Mutex<Option<Instant>>; 2],
-    /// Requests given up without an answer since the last answer.
+    /// Requests without an answer since the last answer.
     unanswered: AtomicU32,
+    /// Answers with status 429 since the last other answer.
+    limited: AtomicU32,
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
@@ -316,6 +319,7 @@ impl Net {
                     next: Mutex::new(Instant::now()),
                     paused_until: Default::default(),
                     unanswered: AtomicU32::new(0),
+                    limited: AtomicU32::new(0),
                 })
             })
             .clone()
@@ -348,7 +352,7 @@ impl Net {
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
-                if gate.unanswered.load(Ordering::Relaxed) >= MAX_UNANSWERED {
+                if gate.unanswered.load(Ordering::Relaxed) >= MAX_REFUSALS {
                     return Err(Failure::Silent);
                 }
                 let _global = self.global.acquire().await;
@@ -372,8 +376,21 @@ impl Net {
             {
                 return Err(Failure::Blocked("host resolves to a non-public address"));
             }
-            if outcome.is_ok() {
-                gate.unanswered.store(0, Ordering::Relaxed);
+            match &outcome {
+                Ok(response) => {
+                    gate.unanswered.store(0, Ordering::Relaxed);
+                    if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                        gate.limited.store(0, Ordering::Relaxed);
+                    } else if gate.limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
+                        *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                    }
+                }
+                // Retries count: they wait behind the first request of every
+                // other link, so giving up on one link comes late.
+                Err(Failure::Timeout) => {
+                    gate.unanswered.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(_) => {}
             }
             if let Ok(response) = &outcome
                 && let Some(pause) = pause_asked(response)
@@ -394,15 +411,9 @@ impl Net {
                     attempt += 1;
                 }
                 _ => {
-                    match &outcome {
-                        // It still refuses after the retries, so stop asking.
-                        Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS => {
-                            *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
-                        }
-                        Err(Failure::Timeout) => {
-                            gate.unanswered.fetch_add(1, Ordering::Relaxed);
-                        }
-                        _ => {}
+                    // It still refuses after the retries, so stop asking.
+                    if matches!(&outcome, Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS) {
+                        *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
                     }
                     return outcome;
                 }

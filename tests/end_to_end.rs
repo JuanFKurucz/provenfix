@@ -326,6 +326,23 @@ async fn a_host_that_keeps_limiting_is_paused() {
         Failure::RateLimited
     );
     assert_eq!(s.received_requests().await.unwrap().len(), 3);
+
+    // Many links wait at the same time, and the retries come after them.
+    let s = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&s)
+        .await;
+    let links: String = (0..50).map(|n| format!("[x]({}/{n})\n", s.uri())).collect();
+    let report = run(tree(&[("a.md", &links)]).path(), options())
+        .await
+        .unwrap();
+    assert_eq!(report.findings.len(), 50);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Unverified(_)));
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert!(asked < 25, "{asked} requests");
 }
 
 #[tokio::test]
@@ -350,7 +367,7 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
     }
     let asked = s.received_requests().await.unwrap().len();
-    assert!(asked < 50, "{asked} requests");
+    assert!(asked < 25, "{asked} requests");
 
     // An answer in between starts the count again.
     let net = Net::new(options()).unwrap();
