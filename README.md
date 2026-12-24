@@ -366,7 +366,7 @@ redirect. **Read the pull request before merging it.**
 [The benchmark](benchmark/README.md) in this repository has 69 small cases with
 70 links and known answers. Most are traps, so the numbers do not show how often
 an ordinary link goes wrong. Today provenfix makes **48 wrong edits** there:
-links that it changes and should not. [The list](benchmark/known-wrong.txt) must
+links that it should not change, or that it changes to the wrong place. [The list](benchmark/known-wrong.txt) must
 be empty before a release.
 
 A reviewer also wrote 69 small sites with 214 links to headings, for nine site
