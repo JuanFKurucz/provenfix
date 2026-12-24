@@ -256,8 +256,8 @@ digits, ignoring case and punctuation: `#Getting_Started` becomes
 
 ## GitHub Action
 
-Start with a read-only preview. Open the run summary to inspect the
-evidence and patch before granting write access.
+The Action only previews unless you set `dry-run: "false"`. Open the run summary
+to inspect the evidence and patch before granting write access.
 
 ```yaml
 name: provenfix
@@ -293,7 +293,7 @@ approve pull requests**.
 | --- | --- | --- |
 | `path` | `.` | directory to scan, inside the workspace |
 | `allow` | empty | URL prefixes to leave alone, one per line |
-| `dry-run` | `false` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
+| `dry-run` | `true` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
 | `token` | `github.token` | used for the API, the push and the pull request |
 
 Behaviour:
