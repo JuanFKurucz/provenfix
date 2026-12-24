@@ -204,6 +204,9 @@ if [ "$diff_status" -eq 0 ]; then
     complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, 0 unverified, 0 blocked, [0-9]+ notes, 0 files skipped$'
     [[ $(tail -n 1 "$report") =~ $complete ]] ||
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
+    # A site that is down counts as broken, but its earlier repair may be valid.
+    ! grep -Fq '  cannot connect (DNS, TCP or TLS failure)' "$report" ||
+      die "a site could not be reached, keeping the pull request open. Review the job summary and retry."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"
     gh pr close "$number" --repo "$GITHUB_REPOSITORY" >>"$git_log" 2>&1
@@ -271,5 +274,6 @@ if [ -n "$number" ]; then
   gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body" 2>>"$git_log"
 else
   gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch" \
-    --title "docs: fix broken links" --body-file "$body" 2>>"$git_log"
+    --title "docs: fix broken links" --body-file "$body" 2>>"$git_log" ||
+    die "branch pushed, but the pull request was not created. Enable Settings > Actions > General > Allow GitHub Actions to create and approve pull requests"
 fi
