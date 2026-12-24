@@ -9,7 +9,7 @@ inputs:
     default: ""
   dry-run:
     description: 'Use true for preview or false to maintain a pull request. Case is ignored. Empty and invalid values fail.'
-    default: "false"
+    default: "true"
   token:
     description: Token used for the GitHub API, the branch push and the pull request.
     default: ${{ github.token }}

@@ -973,8 +973,25 @@ fn command_line_exit_codes_and_diff() {
     let diff = String::from_utf8(dry.stdout).unwrap();
     assert!(diff.starts_with("--- a/a.md\n+++ b/a.md\n"), "{diff}");
     assert!(diff.contains("+[x](#one-two)"));
-    assert_eq!(go(&["fix"]).status.code(), Some(0));
+    assert!(dry.stderr.starts_with(b"FIX a.md:3\n"));
+    // Without an option it shows the same, writes nothing and says how to write.
+    let shown = go(&["fix"]);
+    assert_eq!(shown.status.code(), Some(0));
+    assert_eq!(String::from_utf8(shown.stdout).unwrap(), diff);
+    let report = String::from_utf8(shown.stderr).unwrap();
+    let hint = report.strip_prefix(std::str::from_utf8(&dry.stderr).unwrap());
+    assert!(hint.unwrap().contains("--write"), "{report}");
+    assert_eq!(go(&["fix", "--dry-run", "--write"]).status.code(), Some(2));
+    assert_eq!(go(&["check"]).status.code(), Some(1));
+    let written = go(&["fix", "--write"]);
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(written.stdout, dry.stderr);
+    assert!(written.stderr.is_empty());
     assert_eq!(go(&["check"]).status.code(), Some(0));
+    // With nothing to write there is no hint.
+    let shown = go(&["fix"]);
+    assert!(shown.stdout.is_empty());
+    assert!(!String::from_utf8(shown.stderr).unwrap().contains("--write"));
     assert_eq!(go(&["check", "no-such-dir"]).status.code(), Some(2));
     assert_eq!(go(&["check", "--allow", ""]).status.code(), Some(2));
 }
