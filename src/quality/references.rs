@@ -3,6 +3,11 @@ use crate::extract::markdown_options;
 use pulldown_cmark::{BrokenLink, Event, LinkType, Parser, Tag};
 use std::collections::HashSet;
 
+/// `[//]: # (note)` is the usual way to write a comment in Markdown.
+fn is_comment(address: &str, title: bool) -> bool {
+    matches!(address, "" | "#") && title
+}
+
 pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
     let text = file.text.as_str();
     if !text.contains('[') {
@@ -41,7 +46,10 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
     for (_, def) in defs.iter() {
         covered[def.span.clone()].fill(true);
         // pulldown-cmark can stop resolving references after its expansion budget.
-        if expanded < text.len().max(100_000) && !used.contains(&def.span.start) {
+        if expanded < text.len().max(100_000)
+            && !used.contains(&def.span.start)
+            && !is_comment(&def.dest, def.title.is_some())
+        {
             findings.push((def.span.start, "REF003", "Unused reference definition"));
         }
     }
@@ -56,7 +64,8 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
             continue;
         }
         let candidate = Parser::new_ext(line, markdown_options());
-        if let Some((label, _)) = candidate.reference_definitions().iter().next()
+        if let Some((label, def)) = candidate.reference_definitions().iter().next()
+            && !is_comment(&def.dest, def.title.is_some())
             && defs.get(label).is_some_and(|first| first.span.start < pos)
         {
             findings.push((pos, "REF001", "Duplicate reference definition"));
@@ -89,6 +98,17 @@ mod tests {
         out.into_iter()
             .map(|issue| (issue.line, issue.code))
             .collect()
+    }
+
+    #[test]
+    fn a_comment_is_no_definition() {
+        for text in [
+            "[//]: # (a note)\n\n[//]: # (a note)\n",
+            "[comment]: <> (a note)\n[comment]: <> (b)\n",
+            "[//]: # \"a note\"\n",
+        ] {
+            assert_eq!(diagnostics(text), [], "{text}");
+        }
     }
 
     #[test]

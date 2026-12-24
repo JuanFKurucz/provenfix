@@ -4,7 +4,7 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
     if !is_suite(file) {
         return;
     }
-    let mut js = Tokens(&file.text);
+    let mut js = Tokens(&file.text, false);
     let mut previous = "";
     let mut line = 1;
     loop {
@@ -96,8 +96,10 @@ fn focused(word: &str, mut js: Tokens<'_>) -> bool {
     }
 }
 
+/// The rest of the text, and whether a value came right before it. After a value
+/// `/` divides, and elsewhere it opens a regular expression.
 #[derive(Clone, Copy)]
-struct Tokens<'a>(&'a str);
+struct Tokens<'a>(&'a str, bool);
 
 impl<'a> Tokens<'a> {
     // Return only the opening delimiter of a literal. Never inspect its contents as code.
@@ -110,6 +112,25 @@ impl<'a> Tokens<'a> {
                 self.0 = rest.split_once("*/").map_or("", |(_, tail)| tail);
             } else {
                 break;
+            }
+        }
+        let after_value = std::mem::replace(&mut self.1, true);
+        if self.0.starts_with('/') && !after_value {
+            let (mut escaped, mut class) = (false, false);
+            let end = self.0[1..]
+                .chars()
+                .take_while(|&c| c != '\n')
+                .scan(1, |at, c| {
+                    *at += c.len_utf8();
+                    let last = c == '/' && !escaped && !class;
+                    class = !escaped && c == '[' || class && (escaped || c != ']');
+                    escaped = !escaped && c == '\\';
+                    Some((last, *at))
+                })
+                .find_map(|(last, at)| last.then_some(at));
+            if let Some(end) = end {
+                self.0 = &self.0[end..];
+                return "/";
             }
         }
         let mut chars = self.0.chars();
@@ -138,6 +159,23 @@ impl<'a> Tokens<'a> {
         };
         let (token, rest) = self.0.split_at(end);
         self.0 = rest;
+        let word = !matches!(
+            token,
+            "return"
+                | "typeof"
+                | "case"
+                | "in"
+                | "of"
+                | "delete"
+                | "void"
+                | "throw"
+                | "else"
+                | "do"
+                | "await"
+                | "yield"
+                | "new"
+        );
+        self.1 = identifier(first) && word || matches!(first, ')' | ']');
         token
     }
 }
@@ -175,6 +213,17 @@ describe.only("suite", () => {
             issues.iter().map(|i| i.line).collect::<Vec<_>>(),
             [2, 3, 5, 6, 6]
         );
+    }
+
+    #[test]
+    fn a_quote_in_a_regular_expression_opens_no_string() {
+        for text in [
+            "expect(x).toMatch(/don't/);\ntest.only('x', run);",
+            "const a = /[/'\"]\\/`/g;\ntest.only('x', run);",
+            "const a = b / c; const d = 'e' / 2;\ntest.only('x', run);",
+        ] {
+            assert_eq!(findings("a.test.js", text).len(), 1, "{text}");
+        }
     }
 
     #[test]
