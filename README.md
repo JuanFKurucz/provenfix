@@ -385,7 +385,8 @@ redirect. **Read the pull request before merging it.**
   it is skipped. This leaves out templates, and URLs with a quote, emphasis,
   code, a footnote, a character reference such as `&amp;` or non-ASCII text in
   or right after them, as in `https://a.example/pkg/__init__.py`. Written as
-  `<https://...>`, they are checked. reST addresses that continue on the next
+  `<https://...>`, they are checked. Another URL joined to a skipped one, as in
+  `URL<br>URL`, is skipped with it. reST addresses that continue on the next
   line are skipped too.
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
