@@ -608,19 +608,28 @@ struct Site {
     custom: bool,
     /// An anchor may be defined in any page and used without its name.
     sphinx: bool,
+    /// Some generator builds it.
+    found: bool,
+    /// It may be Hexo, which keeps the case of a heading.
+    cased: bool,
 }
 
 /// The settings that hold for a page. They are looked for from the page up to
 /// the top of the repository, and only searched for a few words.
 fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -> Site {
     // This one has the anchors of GitHub, unless its settings change them.
-    const DOCUSAURUS: [&str; 4] = [
+    const DOCUSAURUS: [&str; 6] = [
+        "astro.config.mjs",
+        "astro.config.ts",
         "docusaurus.config.js",
         "docusaurus.config.ts",
         "docusaurus.config.mjs",
         "docusaurus.config.cjs",
     ];
-    const CONFIG: [&str; 34] = [
+    const CONFIG: [&str; 37] = [
+        ".eleventy.js",
+        "eleventy.config.js",
+        "zola.toml",
         ".vuepress/config.yml",
         ".vuepress/config.yaml",
         ".vuepress/config.toml",
@@ -668,17 +677,25 @@ fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -
                 site.other |= CONFIG.contains(name);
                 continue;
             };
-            // Many programs have a file with this name, and Hugo needs this key.
+            let lower = text.to_ascii_lowercase();
+            // Many programs have a file with this name. Hugo and Zola need the key.
             if (name.ends_with("config.toml")
                 || name.ends_with("/config.yaml")
                 || *name == "config.yaml")
                 && !name.starts_with('.')
-                && !text.to_ascii_lowercase().contains("baseurl")
+                && !lower.lines().any(|line| {
+                    let key = line.trim_start_matches([' ', '"', '\'']);
+                    key.starts_with("baseurl") || key.starts_with("base_url")
+                })
             {
                 continue;
             }
             site.other |= CONFIG.contains(name);
             site.sphinx |= *name == "conf.py";
+            site.found = true;
+            // Hexo has this file too, and it keeps the case of a heading.
+            let jekyll = ["jekyll", "kramdown", "baseurl", "remote_theme"];
+            site.cased |= name.starts_with("_config") && !jekyll.iter().any(|s| lower.contains(s));
             let mkdocs = name.starts_with("mkdocs");
             site.custom |= text.lines().any(|line| changes_anchors(line, mkdocs));
         }
@@ -697,6 +714,8 @@ fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -
         site.other |= found.other;
         site.custom |= found.custom;
         site.sphinx |= found.sphinx;
+        site.found |= found.found;
+        site.cased |= found.cased;
     };
     let root = tree.root();
     for folder in file.ancestors().skip(1) {
@@ -809,6 +828,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
+        } else if target.extension().is_none() && generator(tree, file, &mut cache.sites).found {
+            // `b.md` may have the address `/b/`, and `01-b.md` too.
+            Verdict::Unverified("not in the tree; it may be an address of the site".into())
         } else {
             Verdict::Broken("file not found".into())
         };
@@ -836,6 +858,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
         anchors.other_generator = site.other;
         anchors.custom = site.custom;
         anchors.sphinx = site.sphinx;
+        anchors.cased = site.cased;
         Some(anchors)
     });
     let Some(anchors) = anchors else {
@@ -921,6 +944,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
                 "no anchor #{wanted} in {name}, but Obsidian writes links like this"
             ))
         }
+        Some(_) if anchors.cased => Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but Hexo keeps the case of headings"
+        )),
         Some(anchor)
             if anchor
                 .chars()
