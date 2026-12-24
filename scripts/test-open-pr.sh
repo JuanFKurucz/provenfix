@@ -296,16 +296,27 @@ only_lookup || fail "changed a PR with missing final totals"
 # The totals are complete, but a site that is down proves nothing.
 cat >"$work/bin/unreachable-report" <<'EOF'
 #!/usr/bin/env bash
-printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  cannot connect (DNS, TCP or TLS failure)\n\n'
+printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
 printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
-: >"$GH_LOG"
-PROVENFIX="$work/bin/unreachable-report" run && fail "accepted a site that is down as proof"
-grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
-  fail "missing explanation for a site that is down"
-only_lookup || fail "changed a PR while a site is down"
-[ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR while a site is down"
+for reason in \
+  'cannot connect (DNS, TCP or TLS failure)' \
+  'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
+  'HTTP 404; GitHub API: timed out or connection broke off' \
+  'HTTP 404; GitHub API answered 403 (rate limit or access)'; do
+  : >"$GH_LOG"
+  REASON="$reason" PROVENFIX="$work/bin/unreachable-report" run && fail "accepted as proof: $reason"
+  grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
+    fail "missing explanation: $reason"
+  only_lookup || fail "changed a PR: $reason"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR: $reason"
+done
+# An answer of the API is evidence, so the PR closes.
+REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edited safely; edit by hand' \
+  PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"
+[ ! -e "$GH_STATE" ] || fail "kept the PR open although the API answered"
+printf '%s\n' "$matching_pr" >"$GH_STATE"
 echo "ok - incomplete scans, sites that are down and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
 GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"
