@@ -157,7 +157,7 @@ impl Anchors {
             .strip_prefix('L')
             .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
         fragment.is_empty()
-            || fragment == "top"
+            || fragment.eq_ignore_ascii_case("top")
             || fragment.starts_with(":~:")
             || line_reference
             || self.canonical.contains(fragment)

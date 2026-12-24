@@ -15,7 +15,9 @@ const LINK: &str = "[go](#Getting_Started)\n";
 async fn scan(files: &[(&str, &str)]) -> Report {
     let dir = TempDir::new().unwrap();
     for (name, content) in files {
-        fs::write(dir.path().join(name), content).unwrap();
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
     }
     run(dir.path(), provenfix::Options::default())
         .await
@@ -759,4 +761,66 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert_eq!(go(&["fix", "--write"]).status.code(), Some(0));
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
+}
+
+/// `BROKEN` findings of a tree.
+async fn broken(files: &[(&str, &str)]) -> Vec<String> {
+    let report = scan(files).await;
+    let broken = report.findings.into_iter();
+    broken
+        .filter(|f| matches!(f.verdict, Verdict::Broken(_) | Verdict::Fix { .. }))
+        .map(|f| f.url)
+        .collect()
+}
+
+/// `@site` is the folder of a Docusaurus site:
+/// <https://docusaurus.io/docs/markdown-features/links>.
+#[tokio::test]
+async fn paths_with_an_alias_are_not_files() {
+    let page = "![l](@site/static/l.png) [a](@/b.md) [b](~@/b.md) [c](~/b.md) [d](@gone/b.md)\n";
+    assert_eq!(broken(&[("docs/a.md", page)]).await, ["@gone/b.md"]);
+}
+
+/// GitHub shows a template at the address of an issue or a pull request.
+#[tokio::test]
+async fn links_of_templates_do_not_start_at_their_file() {
+    for name in [
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/ISSUE_TEMPLATE/bug.md",
+        "docs/pull_request_template.md",
+        "PULL_REQUEST_TEMPLATE/one.md",
+        "issue_template.md",
+    ] {
+        let page = "[a](../blob/main/CONTRIBUTING.md) [b](../issues) [c](#Gone)\n";
+        assert_eq!(broken(&[(name, page)]).await, ["#Gone"], "{name}");
+    }
+    let page = "[a](../blob/main/CONTRIBUTING.md)\n";
+    assert_eq!(broken(&[(".github/README.md", page)]).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_path_may_leave_out_every_markdown_extension() {
+    let files = [
+        ("a.md", "[g](guide) [h](guide.html)\n"),
+        ("guide.markdown", "Text.\n"),
+    ];
+    assert_eq!(broken(&files).await, [""; 0]);
+}
+
+/// <https://html.spec.whatwg.org/multipage/browsing-the-web.html#scrolling-to-a-fragment>
+#[tokio::test]
+async fn the_top_of_a_page_has_no_case() {
+    assert_eq!(
+        broken(&[("a.md", "[a](#Top) [b](#TOP) [c](#top)\n")]).await,
+        [""; 0]
+    );
+}
+
+/// The files of a submodule are often not there.
+#[tokio::test]
+async fn a_submodule_that_is_not_checked_out_is_not_broken() {
+    let modules = "[submodule \"lib\"]\n\tpath = libs/one\n\turl = https://a.b/c\n";
+    let page = "[a](libs/one/README.md) [b](libs/onetwo/README.md)\n";
+    let files = [(".gitmodules", modules), ("a.md", page)];
+    assert_eq!(broken(&files).await, ["libs/onetwo/README.md"]);
 }

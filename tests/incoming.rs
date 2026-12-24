@@ -238,3 +238,25 @@ fn oversized_blob_does_not_desynchronise_following_reads() {
     assert!(text.contains("BROKEN c.md:2"), "{text}");
     assert!(!text.contains("BROKEN c.md:1"), "{text}");
 }
+
+/// The index holds no text for a symbolic link or a submodule, but it is there.
+#[test]
+fn a_staged_link_to_a_symlink_or_submodule_is_not_broken() {
+    let repo = Repo::new();
+    repo.write("target", "AGENTS.md");
+    let blob = String::from_utf8(repo.git(&["hash-object", "-w", "target"])).unwrap();
+    let link = format!("120000,{},CLAUDE.md", blob.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+    let module = format!("160000,{},lib", "1".repeat(40));
+    repo.git(&["update-index", "--add", "--cacheinfo", &module]);
+    repo.write("a.md", "[c](CLAUDE.md) [l](lib/README.md) [m](lib)\n");
+    repo.git(&["add", "a.md"]);
+    let text = repo.check(0, &[]);
+    assert!(
+        text.contains("UNVERIFIED") && !text.contains("BROKEN"),
+        "{text}"
+    );
+    repo.write("a.md", "[c](CLAUDE.txt) [l](library/README.md)\n");
+    repo.git(&["add", "a.md"]);
+    repo.check(1, &[]);
+}

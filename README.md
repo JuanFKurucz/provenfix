@@ -177,7 +177,7 @@ an unstaged fix cannot hide a broken commit.
   link in an unchanged page. Run `provenfix check` for a complete
   working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
-  It treats symlinks and submodules as unavailable targets. With no staged
+  Links to symlinks and into submodules are `UNVERIFIED`. With no staged
   documents it succeeds silently by default. Use `--allow` or `--strict` as needed.
   The root is always the repository, even from a subdirectory.
 - The installer records the executable's absolute path. Keep it in place.
@@ -411,6 +411,9 @@ redirect. **Read the pull request before merging it.**
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
 - In reST only `http` and `https` links are checked.
+- Paths that start with `@site/`, `@/`, `~/` or `~@/` belong to a site and are not
+  checked. Links that do not work from an issue or pull request template, or into
+  a submodule that is not checked out, are `UNVERIFIED`.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.

@@ -126,6 +126,8 @@ pub(super) struct Index {
     // An executable-bit change counts as a staged change even with the same blob.
     files: HashMap<PathBuf, (String, bool)>,
     directories: HashSet<PathBuf>,
+    /// Symbolic links and submodules.
+    others: HashSet<PathBuf>,
     reader: RefCell<Option<Batch>>,
 }
 
@@ -153,6 +155,7 @@ impl Index {
     fn parse(entries: &[u8], committed: bool) -> Result<Self, Error> {
         let mut files = HashMap::new();
         let mut directories = HashSet::new();
+        let mut others = HashSet::new();
         for record in entries.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             let tab = record
                 .iter()
@@ -176,6 +179,7 @@ impl Index {
             }
             // Symlink blobs and submodules are not regular documents or targets.
             if !matches!(mode, Some("100644" | "100755")) {
+                others.insert(path(&record[tab + 1..])?);
                 continue;
             }
             let file = path(&record[tab + 1..])?;
@@ -189,6 +193,7 @@ impl Index {
         Ok(Self {
             files,
             directories,
+            others,
             reader: RefCell::default(),
         })
     }
@@ -219,6 +224,11 @@ impl Index {
 
     pub(super) fn contains(&self, path: &Path) -> bool {
         self.is_file(path) || self.directories.contains(path)
+    }
+
+    /// Whether the path is, or is below, an entry that is not a regular file.
+    pub(super) fn excludes(&self, path: &Path) -> bool {
+        path.ancestors().any(|part| self.others.contains(part))
     }
 
     pub(super) fn is_file(&self, path: &Path) -> bool {
