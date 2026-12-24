@@ -361,6 +361,19 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
 }
 
+/// Whether the documents, as they are now, still give this repair to a local
+/// link of `file`. Web addresses are not requested again.
+pub(crate) fn still_proven(
+    root: &Path,
+    file: &Path,
+    url: &str,
+    new: &str,
+    cache: &mut HashMap<PathBuf, Option<Anchors>>,
+) -> bool {
+    is_web(url)
+        || matches!(local(&Tree::Disk(root), file, url, cache), Verdict::Fix { new: now, .. } if now == new)
+}
+
 fn is_web(url: &str) -> bool {
     let starts = |p: &str| {
         url.get(..p.len())
