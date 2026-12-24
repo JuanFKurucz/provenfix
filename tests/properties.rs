@@ -671,3 +671,46 @@ fn long_documents_are_read_in_linear_time() {
     rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
+
+/// Sphinx extensions add directives for code, so only the content of those known
+/// to hold prose is edited.
+#[test]
+fn unknown_rst_directives_are_not_edited() {
+    let edits = |source: &str| rst(source).iter().filter(|l| l.editable).count();
+    for name in [
+        "plot",
+        "digraph",
+        "graph",
+        "uml",
+        "plantuml",
+        "code-cell",
+        "terminal",
+        "exec_code",
+        "command-output",
+        "program-output",
+        "productionlist",
+        "http:example",
+        "plot ",
+    ] {
+        let source = format!(
+            ".. {name}::\n   :x: y\n\n   get(\"http://a.b/plot\")\n\n   http://a.b/c\n\nSee http://a.b/d\n"
+        );
+        assert_eq!(edits(&source), 1, "{name}");
+    }
+    for name in [
+        "note",
+        "Warning",
+        "py:function",
+        "list-table",
+        "versionadded",
+        "tab-item",
+    ] {
+        let source = format!(".. {name}:: x\n\n   See http://a.b/c\n");
+        assert_eq!(edits(&source), 1, "{name}");
+    }
+    let nested = ".. note::\n\n   .. plot::\n\n      http://a.b/c\n\n   See http://a.b/d\n";
+    assert_eq!(edits(nested), 1);
+    // The address of an image, a target and a comment.
+    assert_eq!(edits(".. image:: http://a.b/c.png\n"), 1);
+    assert_eq!(edits(".. _x: http://a.b/c\n"), 1);
+}

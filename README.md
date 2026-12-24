@@ -458,7 +458,8 @@ redirect. **Read the pull request before merging it.**
   counts up to the end of the page.
 - In MDX, a plain-text URL after a quote in the same paragraph is reported and
   never rewritten, because it may be a string of the code.
-- In reST only `http` and `https` links are checked.
+- In reST only `http` and `https` links are checked. Below a directive that
+  provenfix does not know, they are reported and never rewritten.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
