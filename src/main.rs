@@ -4,7 +4,7 @@
 
 use clap::{Args, Parser, Subcommand};
 use provenfix::{Error, Options, fix};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -177,7 +177,12 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             } else {
                 // The diff alone on stdout, so it can be piped to `git apply`.
                 std::io::stderr().write_all(report.render().as_bytes())?;
-                out.write_all(fix::diff(&changes).as_bytes())?;
+                let mut diff = fix::diff(&changes);
+                // `git apply` needs the bytes as they are, and a person does not.
+                if std::io::stdout().is_terminal() {
+                    diff = provenfix::readable(&diff);
+                }
+                out.write_all(diff.as_bytes())?;
                 if !dry_run && !changes.is_empty() {
                     let hint = "Nothing was written. To change the files, add --write.";
                     writeln!(std::io::stderr(), "{hint}")?;

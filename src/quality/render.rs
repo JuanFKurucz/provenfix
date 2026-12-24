@@ -5,6 +5,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 use serde_json::{Value, json};
 
 use super::{Format, Issue, Report, Severity};
+use crate::report::hidden;
 
 fn level(issue: &Issue) -> &'static str {
     match issue.severity {
@@ -14,9 +15,7 @@ fn level(issue: &Issue) -> &'static str {
 }
 
 fn unsafe_display(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\x60' | '\u{061c}' | '\u{200e}' | '\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    c == '`' || hidden(c)
 }
 
 fn path_text(path: &Path) -> String {
