@@ -31,6 +31,8 @@ pub struct Anchors {
     rivals: HashSet<(String, String)>,
     /// Words that may be ids in a form that is not read, such as `id={"x"}`.
     declared: HashSet<String>,
+    /// Those that follow the name of an `id`, or have another form of an id.
+    ids: HashSet<String>,
     /// An `id` or `name` could not be read, so any link may be valid.
     unreadable: bool,
     /// The document includes another one, which may have the anchor.
@@ -88,6 +90,7 @@ impl Anchors {
         self.rivals.extend(other.rivals);
         self.foreign.extend(other.foreign);
         self.declared.extend(other.declared);
+        self.ids.extend(other.ids);
         self.partial |= other.partial;
         self.uncertain |= other.uncertain;
         self.not_ascii |= other.not_ascii;
@@ -98,7 +101,8 @@ impl Anchors {
         // Where the values that were read start.
         let mut read = HashSet::new();
         let mut anchors = Self {
-            declared: declared(&scan.text),
+            declared: declared(&scan.text).0,
+            ids: declared(&scan.text).1,
             partial: includes(&scan.text),
             // A term of a definition list has an anchor in some generators.
             uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
@@ -324,7 +328,7 @@ impl Anchors {
 
     /// Why a link to this anchor may work, although the anchor was not found.
     pub(crate) fn doubt(&self, fragment: &str) -> Option<&'static str> {
-        if self.unreadable || self.declared.contains(fragment) {
+        if self.unreadable || self.ids.contains(fragment) {
             Some("an id may be set in a form that is not read")
         } else if self.custom {
             Some("the settings of the site change its anchors")
@@ -342,7 +346,7 @@ impl Anchors {
         (self.uncertain || (self.other_generator && self.not_ascii))
             && !self.unreadable
             && !self.custom
-            && !self.declared.contains(fragment)
+            && !self.ids.contains(fragment)
             && !self.foreign.contains(fragment)
     }
 
@@ -354,7 +358,7 @@ impl Anchors {
         if self.doubt(fragment).is_some() && !self.only_letters_differ(fragment) {
             return None;
         }
-        if self.partial {
+        if self.partial || self.declared.contains(fragment) {
             return None;
         }
         let wanted = key(fragment);
@@ -400,10 +404,11 @@ fn includes(text: &str) -> bool {
 }
 
 /// The words where an id would be: right after a quote or `=`, after a `#` in
-/// braces or in a comment, and in `(id)=` at the start of a line.
-fn declared(source: &str) -> HashSet<String> {
+/// braces or in a comment, and in `(id)=` at the start of a line. The second set
+/// leaves out quotes and `=` after another name.
+fn declared(source: &str) -> (HashSet<String>, HashSet<String>) {
     let ends = |c: char| c.is_whitespace() || "\"'`<>{}=".contains(c);
-    let mut words = HashSet::new();
+    let (mut words, mut ids) = (HashSet::new(), HashSet::new());
     for line in source.lines() {
         if let Some((id, _)) = line
             .trim_start()
@@ -411,6 +416,7 @@ fn declared(source: &str) -> HashSet<String> {
             .and_then(|l| l.split_once(")="))
         {
             words.insert(id.to_owned());
+            ids.insert(id.to_owned());
         }
     }
     let mut previous = ' ';
@@ -426,11 +432,20 @@ fn declared(source: &str) -> HashSet<String> {
         if opens {
             let word = source[at + 1..].split(ends).next().unwrap_or_default();
             if !word.is_empty() {
+                let before = source[..at].trim_end_matches(|c: char| "\"'`{= ".contains(c));
+                let named = ["id", "name"].iter().any(|name| {
+                    before.strip_suffix(name).is_some_and(|rest| {
+                        !rest.ends_with(|c: char| c.is_alphanumeric() || "-_".contains(c))
+                    })
+                });
+                if id || named {
+                    ids.insert(word.to_owned());
+                }
                 words.insert(word.to_owned());
             }
         }
     }
-    words
+    (words, ids)
 }
 
 /// The text of the `<h1>` to `<h6>` elements that open in `range`.

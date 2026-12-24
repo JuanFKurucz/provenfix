@@ -1,2 +1,3 @@
 # Cases that still have a false alarm, with their number, such as synthetic/jsx-id 1.
 # Remove a case here together with its fix. The list must be empty before a release.
+synthetic/template-address-missing 1

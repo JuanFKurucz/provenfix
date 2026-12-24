@@ -27,6 +27,7 @@ async fn outcome(name: &str, source: &str) -> (Vec<String>, String) {
             Verdict::Fix { .. } => "FIX",
             Verdict::Broken(_) => "BROKEN",
             Verdict::Notice(_) => "NOTE",
+            Verdict::Unverified(_) => "UNVERIFIED",
             _ => "OTHER",
         };
         format!("{label} {} {}", f.line, f.url)
@@ -116,7 +117,7 @@ async fn ambiguous_ids_give_no_edit() {
         "id=\"a&#150;b\"",
     ] {
         let source = format!("{HEADING}<div {id}></div>\n\n{LINK}");
-        assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
+        assert_unedited("a.md", &source, &["UNVERIFIED 5 #Getting_Started"]).await;
     }
     // Other attributes, and an `&` that starts no reference, are no obstacle.
     for tag in ["<div class={x}></div>", "<a name=\"Q&A\"></a>"] {
@@ -575,7 +576,7 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
         "- item\n\n      <a id={\"Getting_Started\"}></a>",
     ] {
         let source = format!("{tag}\n\n{HEADING}{LINK}");
-        let expected = format!("BROKEN {} #Getting_Started", source.lines().count());
+        let expected = format!("UNVERIFIED {} #Getting_Started", source.lines().count());
         assert_unedited("a.mdx", &source, &[&expected]).await;
         // Some generators read `.md` files as MDX.
         assert_unedited("a.md", &source, &[&expected]).await;
