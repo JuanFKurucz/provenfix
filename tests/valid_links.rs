@@ -424,6 +424,9 @@ async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
         format!("{{// {hidden}\n}}"),
         format!("{{ // {hidden} /* {hidden}\n}}"),
         format!("{{/* {hidden} */}}"),
+        format!("{{// a\n// {hidden}\n}}"),
+        format!("{{/* a */ // {hidden}\n}}"),
+        format!("{{// a\n/* b */ /* {hidden}\n{hidden} */}}"),
     ] {
         let source = format!("{HEADING}Users' guide {comment} [x](gone.md)\n");
         let (found, diff) = outcome("a.mdx", &source).await;
