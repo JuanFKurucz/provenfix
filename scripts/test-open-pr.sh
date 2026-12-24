@@ -40,7 +40,8 @@ case "$1 $2" in
     ;;
   'pr create')
     [ -z "${REFUSE_CREATE:-}" ] || exit 1
-    printf'1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE" ;;
+    printf '1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE"
+    ;;
   'pr edit') [ "$3" = 1 ] && [ -f "$GH_STATE" ] ;;
   'pr close')
     [ "$*" = 'pr close 1 --repo o/r' ]
