@@ -796,6 +796,17 @@ async fn links_of_templates_do_not_start_at_their_file() {
     }
     let page = "[a](../blob/main/CONTRIBUTING.md)\n";
     assert_eq!(broken(&[(".github/README.md", page)]).await.len(), 1);
+    // The folder of the templates may be scanned alone, but one above it says nothing.
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("ISSUE_TEMPLATE");
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    fs::write(folder.join("docs/a.md"), "[a](gone.md)\n").unwrap();
+    for (root, count) in [(folder.clone(), 0), (folder.join("docs"), 1)] {
+        let report = run(&root, provenfix::Options::default()).await.unwrap();
+        let broken = report.findings.iter();
+        let broken = broken.filter(|f| matches!(f.verdict, Verdict::Broken(_)));
+        assert_eq!(broken.count(), count, "{root:?}");
+    }
 }
 
 #[tokio::test]

@@ -277,7 +277,12 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = in_place(&path, local(tree, &path, &link.url, &mut anchors), &link);
+                let verdict = in_place(
+                    // With the name of the scanned folder, which may be of templates.
+                    path.strip_prefix(root.parent().unwrap_or(root))?,
+                    local(tree, &path, &link.url, &mut anchors),
+                    &link,
+                );
                 if let Some(old) = baseline
                     && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
                         || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
