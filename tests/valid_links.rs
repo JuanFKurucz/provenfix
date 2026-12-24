@@ -375,6 +375,50 @@ async fn code_right_below_a_tag_in_mdx_is_not_edited() {
     assert_eq!(found, ["FIX 5 #Getting_Started"]);
 }
 
+/// MyST shows the text of these directives as it is written:
+/// <https://mystmd.org/guide/directives>. A block ends at a line with at least as
+/// many colons: <https://myst-parser.readthedocs.io/en/latest/syntax/optional.html>.
+#[tokio::test]
+async fn code_between_colons_is_not_edited() {
+    let link = "[x](#Getting_Started)";
+    for source in [
+        format!(":::{{code-block}} md\n{link}\n:::\n"),
+        format!(":::{{code}} md\n:caption: One\n\n{link}\n\n{link}\n:::\n"),
+        format!("::::{{sourcecode}} md\n:::{{note}}\n{link}\n:::\n{link}\n::::\n"),
+        format!("::::{{note}}\n:::{{code-cell}} md\n{link}\n```\n:::\n::::\n"),
+        format!("- One\n\n  :::{{code-block}} md\n  {link}\n  :::\n"),
+        format!("> :::{{code-block}} md\n> {link}\n> :::\n"),
+        format!(":::{{code-block}} md\r\n{link}\r\n:::\r\n"),
+        format!(":::{{parsed-literal}}\n{link}\n:::\n"),
+        format!(":::{{Code-Block}} md\n{link}\n:::\n"),
+        // Without an end, it goes on to the end of the page.
+        format!(":::{{code-block}} md\n\n{link}\n"),
+    ] {
+        for name in ["a.md", "a.mdx"] {
+            let (found, diff) = outcome(name, &format!("{HEADING}{source}")).await;
+            assert_eq!(diff, "", "{source}");
+            assert!(!found.is_empty(), "{source}");
+        }
+    }
+    // The text of other blocks is Markdown, and so is what follows a sample.
+    for (source, line) in [
+        (format!(":::{{note}}\n{link}\n:::\n"), 4),
+        (format!("::: code-group\n{link}\n:::\n"), 4),
+        (format!("::: {{.code}}\n{link}\n:::\n"), 4),
+        (format!(":::{{code}} md\na\n::::\n\n{link}\n"), 7),
+        (format!("```md\n:::{{code}} md\n```\n\n{link}\n"), 7),
+        (format!("Write `:::{{code}}` first.\n\n{link}\n"), 5),
+    ] {
+        let (found, diff) = outcome("a.md", &format!("{HEADING}{source}")).await;
+        assert_eq!(found, [format!("FIX {line} #Getting_Started")], "{source}");
+        assert_ne!(diff, "", "{source}");
+    }
+    // A heading in a sample is no proof.
+    let source = ":::{code-block} md\n# One Two\n:::\n\n[x](#One_Two)\n";
+    let (_, diff) = outcome("a.md", source).await;
+    assert_eq!(diff, "", "{source}");
+}
+
 /// A heading or id that only a code sample holds is no proof.
 #[tokio::test]
 async fn anchors_in_mdx_code_samples_are_never_proposed() {

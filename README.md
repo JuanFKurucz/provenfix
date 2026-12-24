@@ -405,6 +405,11 @@ redirect. **Read the pull request before merging it.**
   fenced code block right below a tag, `href` and `src` values are reported and
   never rewritten. A block that a list ends without its closing fence counts up
   to the end of the page.
+- MyST shows the text of `:::{code-block}` as written, and GitHub reads it as
+  Markdown. Links there are reported and never rewritten, and a heading there is
+  no proof. The same holds for other directives with code or data, such as
+  `code-cell`, `math` and `parsed-literal`. Without its closing line, a block
+  counts up to the end of the page.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
