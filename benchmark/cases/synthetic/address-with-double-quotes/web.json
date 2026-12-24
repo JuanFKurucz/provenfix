@@ -1,0 +1,14 @@
+{
+  "https://a.example/find?q=\"foo\"&n=2": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  },
+  "https://a.example/find?q=": {
+    "status": 301,
+    "location": "https://a.example/find/?q="
+  },
+  "https://a.example/find/?q=": {
+    "status": 200,
+    "body": "<title>Other</title>"
+  }
+}

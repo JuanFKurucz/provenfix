@@ -1,0 +1,7 @@
+## Quick start
+
+{%
+  include-markdown "p.md"
+%}
+
+[x](#Quick_Start)

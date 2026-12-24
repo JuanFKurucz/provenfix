@@ -1,0 +1,18 @@
+{
+  "https://a.example/old": {
+    "status": 301,
+    "location": "https://a.example/old.html"
+  },
+  "https://a.example/old.html": {
+    "status": 200,
+    "body": "<title>Page</title>"
+  },
+  "https://a.example/old%7Cy": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  },
+  "https://a.example/old|y": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  }
+}

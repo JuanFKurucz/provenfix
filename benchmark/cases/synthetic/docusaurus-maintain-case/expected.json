@@ -1,0 +1,13 @@
+{
+  "about": "The site keeps the capitals of a heading in its anchor.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Getting-started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

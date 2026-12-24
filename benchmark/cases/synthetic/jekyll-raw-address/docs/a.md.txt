@@ -1,0 +1,6 @@
+# Getting Started
+
+{% highlight md %}
+[go](#Getting_Started)
+https://a.example/old
+{% endhighlight %}

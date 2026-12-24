@@ -1,17 +1,21 @@
 # provenfix
 
 provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is proven link fixes: it finds broken links in Markdown, MDX
-and reStructuredText, and rewrites **only the links whose replacement it can
-prove**. Everything else goes into a report. Run it locally, or let its GitHub
-Action keep one pull request with the proven fixes open in your repository.
+far its only one, is link fixes: it finds broken links in Markdown, MDX and
+reStructuredText, and looks for proof of the new address before it rewrites one.
+It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists cases
+where it still makes a wrong edit, so read the diff before you apply it.
+
+There is also a GitHub Action that keeps one pull request with the fixes open. It
+has not been run on GitHub yet
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
 
 The project was called linkmender. If you used it under that name, update the
 command and the `uses:` line, and close any pull request left open from the
 `linkmender/fixes` branch: the Action now uses `provenfix/fixes`.
 
-It is deterministic: no heuristics that guess a destination, no AI, and the same
-tree with the same server answers gives the same result.
+It is deterministic: no AI, and the same tree with the same server answers gives
+the same result.
 
 ## Contents
 
@@ -52,7 +56,7 @@ provenfix check --staged --incoming # include regressions in unchanged pages
 provenfix quality [ROOT]            # offline source and documentation checks
 provenfix quality --staged          # inspect staged blobs only
 provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
-provenfix fix [ROOT]                # apply the proven fixes, print the report
+provenfix fix [ROOT]                # apply the fixes, print the report
 ```
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
@@ -77,7 +81,19 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
-After applying fixes, run `check` again to see what still needs attention.
+If a document or the target of a local link changes while `fix` runs, or a
+document cannot be written, it writes nothing and exits 2. After a change, run it
+again; for a document that cannot be written, first correct what the error names.
+Each new text goes into a temporary file beside its document, `.provenfix-*`, and
+then takes its place, so a document is never empty or cut. If one document changes
+or fails at that last step, it stays as it is and the error names the files that
+were written and the ones that were not. Still, do not save documents while `fix`
+runs: a moment remains between the last look and the change. A file whose owner,
+group or permission bits cannot be kept is one that cannot be written. A hard link
+to it keeps the old text. Access rules or other data attached to that one file are
+lost, so if it had stricter rules than its folder, others may be able to read it.
+If `fix` is stopped, `.provenfix-*` files can stay: delete them.
+After applying fixes, run `check` to see what still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
 
@@ -86,7 +102,7 @@ After applying fixes, run `check` again to see what still needs attention.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no proof of a replacement. |
+| `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
 | `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
@@ -106,16 +122,16 @@ FIX guide.md:2
 BROKEN guide.md:3
   #ReSign
   no anchor #ReSign in guide.md
+BROKEN guide.md:6
+  #Install_Steps
+  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but cannot be edited safely; edit by hand
 UNVERIFIED guide.md:4
   api.html
   not in the tree; it may be generated when the site is built
 BLOCKED guide.md:5
   https://192.0.2.1/
   address is not public
-NOTE guide.md:6
-  #Install_Steps
-  should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but is written with escapes; edit by hand
-1 files, 5 links, 1 distinct external URLs: 1 fixable, 1 broken, 1 unverified, 1 blocked, 1 notes, 0 files skipped
+1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified, 1 blocked, 0 notes, 0 files skipped
 ```
 
 #### Preview patch
@@ -144,8 +160,8 @@ provenfix check --staged
 provenfix install-hook
 ```
 
-Each commit now runs the same read-only check. A broken link or a proven
-repair blocks the commit. Review the report, edit the link, stage your
+Each commit now runs the same read-only check. A broken link or one
+with a repair blocks the commit. Review the report, edit the link, stage your
 correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
@@ -209,9 +225,13 @@ For a new hook that runs both checks, use
 
 ## What counts as proof
 
+Here and in the reports, *proven* means that a repair meets one of the rules
+below. A rule can still be wrong, as in the cases of
+[known-wrong.txt](benchmark/known-wrong.txt).
+
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
-and the rest of the file stay as they are. A link written with escapes or HTML
-entities is reported, never rewritten.
+and the rest of the file stay as they are. A link written with escapes, HTML
+entities or an unquoted HTML attribute is reported, never rewritten.
 
 ### Permanent redirect
 
@@ -255,6 +275,11 @@ digits, ignoring case and punctuation: `#Getting_Started` becomes
 `#getting-started`. A renamed heading is not guessed.
 
 ## GitHub Action
+
+The Action has not been run on GitHub yet
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)). Its script is tested
+only on a local repository, with a stand-in for `gh`. What follows is how it is
+meant to work.
 
 The Action only previews unless you set `dry-run: "false"`. Open the run summary
 to inspect the evidence and patch before granting write access.
@@ -305,8 +330,8 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links, blocked requests and missing totals. Any of these
-  makes the run fail and leaves the PR open. Review the job summary and
+  unverified links, blocked requests, sites that it could not connect to
+  and missing totals. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
@@ -361,14 +386,41 @@ redirect. **Read the pull request before merging it.**
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
   includes or components are invisible.
+- HTML `id`, `name`, `href` and `src` values are read with or without quotes,
+  with character references decoded. JSX is not parsed: when anything outside
+  code looks like an `id` or `name` attribute and cannot be read, such as
+  `id={anchor}`, no anchor repair is proposed for that page. Such an id can
+  be missed, and a working link then changed, for example after a code block that
+  ends with its list item, between two backticks in different blocks, after three
+  backticks in prose, or right after the `>` of a quote. Ids set in other ways,
+  such as `{...props}` or inside a component, are not seen.
+- The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
+  for links when the end of the element is certain. When it is not, for example
+  when prose only names the tag, the links that follow are reported and never
+  rewritten. In MDX only the lower-case names are these elements.
+- In MDX, comments that start an expression, `{/* ... */}` and `{// ...}`, are
+  ignored, except a heading id written as `{/* #id */}`. Links between other
+  `/*` and `*/` pairs, and in such comments after an open quote or an apostrophe, are
+  reported and never rewritten. An unclosed comment is read as text. An anchor
+  found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
+  a link whose web address has `{/* ... */}` in it, which is not requested.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
 - Relative links that only work in the published site, such as into a sibling
   book outside the scanned root, are listed as `UNVERIFIED` and left alone.
-- Plain-text URLs followed directly by `<`, `{` or a non-ASCII letter, or
-  containing `*` or `$`, are treated as templates and skipped.
+- A plain-text URL is checked only when nothing but closing signs, such as `)`,
+  follows it up to the next space. Otherwise only a part of it would be read, so
+  it is skipped. This leaves out templates, and URLs with a quote, emphasis,
+  code, a footnote, a character reference such as `&amp;` or non-ASCII text in
+  or right after them, as in `https://a.example/pkg/__init__.py`. Written as
+  `<https://...>`, they are checked. Another URL joined to a skipped one, as in
+  `URL<br>URL`, is skipped with it. reST addresses that continue on the next
+  line are skipped too.
+- URLs in reST tables, and those shown as text in a heading, are reported and
+  never rewritten: a longer URL could break the table, and a changed one moves
+  the anchor of the heading.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
@@ -388,7 +440,7 @@ a cold `check` took 711 s, about 6 URLs a second. Most of those URLs are on
 github.com. The original report with the breakdown by finding is unavailable.
 To measure a new run against a local checkout of that revision, use
 `env -u GITHUB_TOKEN provenfix check /path/to/cargo/doc > cargo-report.txt`.
-The final line counts broken links, proven fixes and notes, including
+The final line counts broken links, fixes and notes, including
 refused rewrites. Use `tail -n 1 cargo-report.txt` to inspect the counts.
 
 Time is dominated by the network: requests to one host are spaced 50 ms apart

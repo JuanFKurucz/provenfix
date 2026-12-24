@@ -1,0 +1,13 @@
+{
+  "about": "The character reference is an ampersand, which the anchor drops.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#qa",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

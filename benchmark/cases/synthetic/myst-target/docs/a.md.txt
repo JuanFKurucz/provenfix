@@ -1,0 +1,4 @@
+(install_guide)=
+# Install guide
+
+[x](#install_guide)

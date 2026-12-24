@@ -1,0 +1,13 @@
+{
+  "about": "MkDocs drops the accent from the anchor.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#instalacion",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

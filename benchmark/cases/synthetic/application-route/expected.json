@@ -1,0 +1,13 @@
+{
+  "about": "The fragment is a route of a one-page application, such as docsify.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#/guide",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

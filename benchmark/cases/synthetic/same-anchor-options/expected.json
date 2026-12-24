@@ -1,0 +1,13 @@
+{
+  "about": "Both headings give -f, so the second is -f-1. The link could mean either.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#-F",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

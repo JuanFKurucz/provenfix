@@ -1,0 +1,13 @@
+{
+  "about": "The site separates the words of an anchor with an underscore.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#getting_started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

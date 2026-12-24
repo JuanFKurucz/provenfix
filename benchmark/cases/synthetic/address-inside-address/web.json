@@ -1,0 +1,10 @@
+{
+  "https://a.example/old": {
+    "status": 301,
+    "location": "https://a.example/old.html"
+  },
+  "https://a.example/old.html": {
+    "status": 200,
+    "body": "<title>Other</title>"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "https://a.example/pkg/__init__.py": {
+    "status": 200,
+    "body": "<title>Right</title>"
+  },
+  "https://a.example/pkg/": {
+    "status": 301,
+    "location": "https://a.example/pkg"
+  },
+  "https://a.example/pkg": {
+    "status": 200,
+    "body": "<title>Other</title>"
+  }
+}

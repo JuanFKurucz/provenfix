@@ -1,0 +1,13 @@
+{
+  "about": "Hugo drops the gear and the invisible character after it.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#-setup",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

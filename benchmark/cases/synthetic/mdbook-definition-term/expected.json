@@ -1,0 +1,13 @@
+{
+  "about": "mdBook gives the term of a definition list an anchor.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#api-key",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}
