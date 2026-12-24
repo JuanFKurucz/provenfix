@@ -2,6 +2,7 @@
 //! byte order marks and everything else stay as they were.
 
 use crate::check::still_proven;
+use crate::report::clean;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
 use std::collections::HashMap;
@@ -106,10 +107,20 @@ fn diff_path(prefix: &str, path: &Path) -> String {
 }
 
 /// Writes the changes below `root`. Refuses, before writing anything, if a
-/// file is no longer the regular file that was scanned, or if a local link
-/// would not get the same repair now, because its target changed.
+/// local link would not get the same repair now, because its target changed, or
+/// if a file is no longer the regular file that was scanned.
 pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
     let root = root.canonicalize()?;
+    let mut anchors = HashMap::new();
+    for change in changes {
+        let path = root.join(change.file);
+        for (url, new) in &change.fixes {
+            if !still_proven(&root, &path, url, new, &mut anchors) {
+                return Err(changed(change.file, &format!(": the target of {url}")));
+            }
+        }
+    }
+    // Last, because the proofs take time and an edit made meanwhile must stay.
     let mut targets: Vec<(PathBuf, &str)> = Vec::new();
     for change in changes {
         let path = root.join(change.file);
@@ -117,26 +128,20 @@ pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
             && path.canonicalize()?.starts_with(&root)
             && fs::read(&path)? == change.before.as_bytes();
         if !unchanged {
-            return Err(
-                format!("{} changed during the run; nothing written", path.display()).into(),
-            );
+            return Err(changed(change.file, ""));
         }
         targets.push((path, &change.after));
-    }
-    let mut anchors = HashMap::new();
-    for ((path, _), change) in targets.iter().zip(changes) {
-        for (url, new) in &change.fixes {
-            if !still_proven(&root, path, url, new, &mut anchors) {
-                return Err(format!(
-                    "{}: the target of {url} changed during the run; nothing written",
-                    path.display()
-                )
-                .into());
-            }
-        }
     }
     for (path, content) in targets {
         fs::write(path, content)?;
     }
     Ok(())
+}
+
+fn changed(file: &Path, what: &str) -> Error {
+    let text = format!(
+        "{}{what} changed during the run; nothing written, run it again",
+        file.display()
+    );
+    clean(&text).into()
 }
