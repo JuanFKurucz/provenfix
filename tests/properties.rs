@@ -406,6 +406,14 @@ fn plain_addresses_are_whole() {
 }
 
 #[test]
+fn an_address_that_looks_like_a_comment_is_not_edited() {
+    let source = "<a href=\"\r\n</title><a href=\"{/**/}\"";
+    assert!(mdx(source).iter().all(|link| !link.editable));
+    let source = "<a href=\"https://a.test/{/* x */}\">x</a>\n";
+    assert!(mdx(source).iter().all(|link| !link.editable));
+}
+
+#[test]
 fn anchors() {
     let a = Anchors::of("# C++ API\n## Getting Started!\n## Setup\n## Setup\n<a id=\"x\"></a>\n");
     assert!(a.contains("c-api") && a.contains("setup-1") && a.contains("x"));

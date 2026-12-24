@@ -72,10 +72,10 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
     let agreed: HashSet<_> = other
         .into_iter()
         .filter(|link| link.editable)
-        .map(|link| (link.range.start, link.range.end))
+        .map(|link| (link.range.start, link.url))
         .collect();
     for link in found {
-        link.editable &= agreed.contains(&(link.range.start, link.range.end));
+        link.editable &= agreed.contains(&(link.range.start, link.url.clone()));
     }
 }
 
