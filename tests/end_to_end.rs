@@ -314,6 +314,58 @@ async fn a_long_rate_limit_pauses_the_host() {
 }
 
 #[tokio::test]
+async fn a_host_that_keeps_limiting_is_paused() {
+    let s = MockServer::start().await;
+    reply(&s, "/a", ResponseTemplate::new(429)).await;
+    reply(&s, "/b", ok()).await;
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
+    assert_eq!(
+        net.probe(&url("/b")).await.unwrap_err(),
+        Failure::RateLimited
+    );
+    assert_eq!(s.received_requests().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_host_that_does_not_answer_is_left_alone() {
+    let s = MockServer::start().await;
+    let late = || ok().set_delay(Duration::from_secs(60));
+    Mock::given(wiremock::matchers::path_regex("^/late/"))
+        .respond_with(late())
+        .mount(&s)
+        .await;
+    let links: String = (0..50)
+        .map(|n| format!("[x]({}/late/{n})\n", s.uri()))
+        .collect();
+    let dir = tree(&[("a.md", &links)]);
+    let options = || Options {
+        timeout: Duration::from_millis(200),
+        ..options()
+    };
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 50);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Unverified(_)));
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert!(asked < 50, "{asked} requests");
+
+    // An answer in between starts the count again.
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    reply(&s, "/fast", ok()).await;
+    for _ in 0..3 {
+        for _ in 0..2 {
+            let failure = net.probe(&url("/late/x")).await.unwrap_err();
+            assert_eq!(failure, Failure::Timeout);
+        }
+        assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
+    }
+}
+
+#[tokio::test]
 async fn private_addresses_are_never_requested() {
     let s = MockServer::start().await;
     let port = s.address().port();

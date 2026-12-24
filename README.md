@@ -349,6 +349,8 @@ Documentation is untrusted input, and so is every server it links to.
   for its own lookups. Links in documents are checked without it.
 - Symlinks cannot lead a read or a write outside the root.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
+  A host that stops answering, or keeps answering 429, gets no more requests
+  in that run, and its other links are listed as `UNVERIFIED`.
 - The crate forbids `unsafe` code.
 
 The threat model and the residual risks are in [SECURITY.md](SECURITY.md). The
