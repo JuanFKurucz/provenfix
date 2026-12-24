@@ -83,10 +83,11 @@ text goes into a temporary file beside its document, `.provenfix-*`, and then ta
 its place, so a document is never empty or cut. If one document changes or fails
 at that last step, it stays as it is and the error names the files that were
 written and the ones that were not. Still, do not save documents while `fix` runs:
-a moment remains between the last look and the change. The file keeps its
-permission bits, but a hard link to it keeps the old text, a file of another user
-becomes yours unless you are root, and access rules or other data attached to that
-one file are lost. If `fix` is stopped, `.provenfix-*` files can stay: delete them.
+a moment remains between the last look and the change. A file whose owner, group or
+permission bits cannot be kept is not written. A hard link to it keeps the old
+text. Access rules or other data attached to that one file are lost, so if it had
+stricter rules than its folder, others may be able to read it. If `fix` is
+stopped, `.provenfix-*` files can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.

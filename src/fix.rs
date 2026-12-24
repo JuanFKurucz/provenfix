@@ -184,10 +184,14 @@ impl<'a> Draft<'a> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{MetadataExt, fchown};
-            // Only root can give a file away. For others it stays theirs, and
-            // the group can change only to one of their own.
             let _ = fchown(&file, None, Some(old.gid()));
             let _ = fchown(&file, Some(old.uid()), None);
+            // Only root can give a file to anyone. With another owner or group,
+            // the same mode would open the text to other people.
+            let new = file.metadata()?;
+            if (new.uid(), new.gid()) != (old.uid(), old.gid()) {
+                return Err(std::io::Error::other("its owner or group would change"));
+            }
         }
         file.set_permissions(old.permissions())?;
         file.write_all(change.after.as_bytes())?;
