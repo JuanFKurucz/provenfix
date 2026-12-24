@@ -362,8 +362,9 @@ Behaviour:
 - GitHub does not start other workflows for pull requests opened with
   `github.token`. If required checks must run, close and reopen the pull request
   or pass a token of your own.
-- The action runs on `schedule`, `workflow_dispatch` and `push` only, and only
-  on github.com. Check out a branch, not a tag or a commit.
+- The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
+  github.com. On `pull_request` it only previews. To maintain a pull request,
+  check out a branch, not a tag or a commit.
 - It builds provenfix from source on the runner (Linux).
 
 ## Security model
@@ -460,7 +461,7 @@ No release has been published yet; [install from source](#install).
 
 The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
 publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run, because GitHub Actions is disabled for this repository.
+It has not run yet.
 
 ## Roadmap
 

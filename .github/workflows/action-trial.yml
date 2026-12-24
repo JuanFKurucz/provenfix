@@ -1,0 +1,32 @@
+name: Action trial
+# Runs only when someone puts the label `try-action` on a pull request.
+on:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+concurrency:
+  group: action-trial
+jobs:
+  preview:
+    if: github.event.label.name == 'try-action'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add a page with one link to repair
+        run: |
+          mkdir trial
+          printf '# One Two\n\n[x](#One_Two)\n' > trial/a.md
+          git add trial
+          git -c user.name=trial -c user.email= commit --quiet --message trial
+      - uses: ./
+        with:
+          path: trial
+          dry-run: "true"
+      - name: The repair is shown and not written
+        run: |
+          grep -Fx '+[x](#one-two)' "$RUNNER_TEMP/provenfix.diff"
+          [ -z "$(git status --porcelain)" ]
