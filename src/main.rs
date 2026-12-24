@@ -12,8 +12,8 @@ mod hook;
 
 /// Code and documentation quality tool.
 ///
-/// Its first feature finds broken documentation links and applies only the
-/// fixes it can prove.
+/// Its first feature finds broken documentation links, shows the fixes that it
+/// has evidence for, and applies them only when asked.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -172,7 +172,8 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
                 std::io::stderr().write_all(report.render().as_bytes())?;
                 out.write_all(fix::diff(&changes).as_bytes())?;
                 if !dry_run && !changes.is_empty() {
-                    eprintln!("Nothing was written. To change the files, add --write.");
+                    let hint = "Nothing was written. To change the files, add --write.";
+                    writeln!(std::io::stderr(), "{hint}")?;
                 }
             }
             Ok(ExitCode::SUCCESS)
