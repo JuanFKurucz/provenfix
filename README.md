@@ -81,7 +81,9 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
-After applying fixes, run `check` again to see what still needs attention.
+If a document or the target of a local link changes while `fix` runs, it writes
+nothing and exits 2. Run it again. After applying fixes, run `check` to see what
+still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
 
@@ -390,7 +392,8 @@ redirect. **Read the pull request before merging it.**
   ignored, except a heading id written as `{/* #id */}`. Links between other
   `/*` and `*/` pairs, and in such comments after an open quote or an apostrophe, are
   reported and never rewritten. An unclosed comment is read as text. An anchor
-  found only in what is taken for a comment is listed as `UNVERIFIED`.
+  found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
+  a link whose web address has `{/* ... */}` in it, which is not requested.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with

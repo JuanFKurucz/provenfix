@@ -46,7 +46,6 @@ synthetic/rooted-path 1
 synthetic/rule-before-heading 1
 synthetic/same-anchor-names 1
 synthetic/same-anchor-options 1
-synthetic/target-changed 1
 synthetic/template-address 4
 synthetic/thai-heading 1
 synthetic/thai-repeated 1

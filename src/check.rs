@@ -249,7 +249,13 @@ fn scan(
             }
             if is_web(&link.url) {
                 if let Some(queue) = &mut remote {
-                    queue.push((relative.clone(), line, link));
+                    // An MDX comment was blanked, so `url` is not what is written.
+                    if written.contains("{/*") && !link.url.contains("{/*") {
+                        let why = "the address has a comment in it".to_owned();
+                        push(&mut report, &relative, line, link, Verdict::Unverified(why));
+                    } else {
+                        queue.push((relative.clone(), line, link));
+                    }
                 }
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);
@@ -359,6 +365,19 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
         return Err("larger than 2 MiB".into());
     }
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
+}
+
+/// Whether the documents, as they are now, still give this repair to a local
+/// link of `file`. Web addresses are not requested again.
+pub(crate) fn still_proven(
+    root: &Path,
+    file: &Path,
+    url: &str,
+    new: &str,
+    cache: &mut HashMap<PathBuf, Option<Anchors>>,
+) -> bool {
+    is_web(url)
+        || matches!(local(&Tree::Disk(root), file, url, cache), Verdict::Fix { new: now, .. } if now == new)
 }
 
 fn is_web(url: &str) -> bool {

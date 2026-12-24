@@ -620,6 +620,105 @@ async fn writing_refuses_a_file_that_changed() {
     assert!(fix::write(dir.path(), &fix::changes(&report)).is_err());
 }
 
+const HEADING: &str = "# One Two\n";
+const OWN: &str = "# One Two\n[x](#One_Two)\n";
+
+#[tokio::test]
+async fn one_changed_file_stops_every_write() {
+    let dir = tree(&[("a.md", OWN), ("z.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 2);
+    fs::write(dir.path().join("z.md"), "edited meanwhile\n").unwrap();
+    assert!(fix::write(dir.path(), &changes).is_err());
+    let now = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(now("a.md"), OWN);
+    assert_eq!(now("z.md"), "edited meanwhile\n");
+}
+
+#[tokio::test]
+async fn a_target_that_changed_stops_every_write() {
+    let link = "[x](b.md#One_Two)\n";
+    for (late, written) in [
+        (Some(HEADING), true),
+        (Some("# One Two\n\nMore text.\n"), true),
+        (Some("# Other\n"), false),
+        (Some("# One Two\n\n<a id=\"One_Two\"></a>\n"), false),
+        (Some("# One Two\n\n<a id=\"onetwo\"></a>\n"), false),
+        (None, false),
+    ] {
+        let dir = tree(&[("a.md", OWN), ("b.md", HEADING), ("c.md", link)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let changes = fix::changes(&report);
+        assert_eq!(changes.len(), 2, "{:?}", report.findings);
+        match late {
+            Some(text) => fs::write(dir.path().join("b.md"), text).unwrap(),
+            None => fs::remove_file(dir.path().join("b.md")).unwrap(),
+        }
+        let result = fix::write(dir.path(), &changes);
+        assert_eq!(result.is_ok(), written, "{late:?}: {result:?}");
+        if let Err(why) = result {
+            assert!(why.to_string().contains("nothing written"), "{why}");
+        }
+        for (name, before) in [("a.md", OWN), ("c.md", link)] {
+            let now = fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(now != before, written, "{late:?} {name}: {now}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn files_are_compared_after_the_proofs() {
+    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1, "{:?}", report.findings);
+    fs::write(dir.path().join("a.md"), "edited meanwhile\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(why.starts_with("a.md changed during the run"), "{why}");
+    // With both changed, the proof is the one that refuses first.
+    fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(
+        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn nested_repositories_are_left_alone() {
+    // A submodule has a `.git` file and a clone has a folder.
+    let dir = tree(&[
+        ("a.md", OWN),
+        ("module/.git", "gitdir: elsewhere\n"),
+        ("module/b.md", OWN),
+        ("clone/.git/HEAD", "ref: refs/heads/main\n"),
+        ("clone/deep/c.md", OWN),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.files, 1);
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    for name in ["module/b.md", "clone/deep/c.md"] {
+        assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), OWN);
+    }
+    assert_ne!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlink_put_in_place_of_a_file_is_not_followed() {
+    let outside = tree(&[("same.md", OWN)]);
+    let dir = tree(&[("a.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let file = dir.path().join("a.md");
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("same.md"), &file).unwrap();
+    assert!(fix::write(dir.path(), &fix::changes(&report)).is_err());
+    let now = fs::read_to_string(outside.path().join("same.md")).unwrap();
+    assert_eq!(now, OWN);
+}
+
 #[tokio::test]
 async fn allowed_prefixes_are_left_alone() {
     let s = MockServer::start().await;
