@@ -91,6 +91,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     };
     // Addresses shown in a heading are part of its anchor and must stay.
     let mut heading = false;
+    // Open tags with code or output, whose addresses are part of it. Those in a
+    // paragraph end with it, so that one without an end changes little.
+    let (mut code_block, mut code_inline) = (0usize, 0usize);
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
@@ -114,13 +117,14 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let mut last_end = 0;
     for (event, range) in parser.into_offset_iter() {
         let previous_end = std::mem::replace(&mut last_end, range.end);
+        let editable = !heading && code_block + code_inline == 0;
         if matches!(event, Event::Text(_)) {
             if quiet == 0 && range.start >= raw.until {
                 match &mut text {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
                         if let Some(done) = text.replace(range) {
-                            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+                            bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
                         }
                     }
                 }
@@ -128,7 +132,19 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             continue;
         }
         if let Some(done) = text.take() {
-            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+            bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
+        }
+        match &event {
+            Event::Start(Tag::HtmlBlock) => count_code(&body[range.clone()], &mut code_block),
+            // A paragraph can also hold the end of a block that was open.
+            Event::InlineHtml(tag) if code_inline == 0 && tag.starts_with("</") => {
+                count_code(tag, &mut code_block);
+            }
+            Event::InlineHtml(tag) => count_code(tag, &mut code_inline),
+            Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableCell,
+            ) => code_inline = 0,
+            _ => {}
         }
         match event {
             Event::Start(
@@ -188,7 +204,8 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         }
     }
     if let Some(done) = text {
-        bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+        let editable = !heading && code_block + code_inline == 0;
+        bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
     }
     links.extend(definitions.into_iter().filter(|link| {
         let at = link.range.start;
@@ -1229,6 +1246,13 @@ fn bare_urls(
         let end = rest
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'`|{}\\^".contains(c))
             .unwrap_or(rest.len());
+        // reST has no such links.
+        if signs == MARKDOWN_END
+            && let Some(until) = refused(body, at, at + end)
+        {
+            *unread = until;
+            continue;
+        }
         from = start + end;
         // What follows the URL, looking past this text event.
         let after = &body[range.start + start + end..];
@@ -1265,6 +1289,65 @@ fn bare_urls(
             url: url.to_owned(),
             editable,
         });
+    }
+}
+
+/// Where a link ends that Markdown refused for a space in its address, as in
+/// `[x](https://a.b/c d)` or `[x]: https://a.b/c d`. The address goes on after
+/// `end`, and nothing tells how far.
+fn refused(body: &str, at: usize, end: usize) -> Option<usize> {
+    let lead = body[..at].trim_end_matches(|c: char| c.is_whitespace() || c == '>');
+    if body[lead.len()..at].matches('\n').count() > 1 {
+        return None;
+    }
+    let (address, next) = (&body[at..end], &body[end..]);
+    if lead.ends_with("](") {
+        // With its own `)` the address is whole.
+        let open = address.matches('(').count() >= address.matches(')').count();
+        if !open || !next.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let close = end + next.find([')', '\n']).unwrap_or(next.len());
+        let joined = body[close..].find(char::is_whitespace);
+        return Some(joined.map_or(body.len(), |n| close + n));
+    }
+    let line = &next[..next.find('\n').unwrap_or(next.len())];
+    if !lead.ends_with("]:") || !line.starts_with([' ', '\t']) || line.trim().is_empty() {
+        return None;
+    }
+    // A label has at most 999 characters, and one with `^` is a footnote.
+    let back = lead.bytes().rev().take(1002).position(|b| b == b'[')?;
+    let label = lead.len() - 1 - back;
+    // A definition starts its line, apart from the marks of a quote or a list.
+    let mut before = lead.as_bytes()[..label].iter().rev();
+    let starts = before
+        .by_ref()
+        .take_while(|b| **b != b'\n')
+        .all(|b| b.is_ascii_whitespace() || b.is_ascii_digit() || b">-*+.)".contains(b));
+    (starts && !lead[label..].starts_with("[^")).then_some(end + line.len())
+}
+
+/// Follows the tags that hold a command, typed text, output or a log.
+fn count_code(html: &str, open: &mut usize) {
+    let mut shown = String::new();
+    let mut rest = html;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        shown.push_str(before);
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    shown.push_str(rest);
+    for tag in shown.split('<').skip(1) {
+        let (name, closes) = tag.strip_prefix('/').map_or((tag, false), |t| (t, true));
+        let end = name.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+        let name = &name[..end.unwrap_or(name.len())];
+        let names = ["code", "pre", "kbd", "samp", "tt", "var"];
+        if names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+            *open = if closes {
+                open.saturating_sub(1)
+            } else {
+                *open + 1
+            };
+        }
     }
 }
 

@@ -320,6 +320,8 @@ fn marked(links: Vec<Link>) -> Vec<String> {
 fn rst_addresses_are_whole() {
     for (source, expected) in [
         (".. _n: https://a.test/x_\n", &["https://a.test/x_"][..]),
+        // Markdown links mean nothing here.
+        ("[INFO]: https://a.test/x now\n", &["https://a.test/x"]),
         (".. _n:\n   https://a.test/x_\n", &["https://a.test/x_"]),
         ("__ https://a.test/x_\n", &["https://a.test/x_"]),
         (
@@ -488,6 +490,87 @@ fn plain_addresses_are_whole() {
         ("See https://a.test/Murphy\u{2019}s_law now\n", &[]),
         ("See https://a.test/a\u{2013}b now\n", &[]),
         ("See https://a.test/cafe\u{301} now\n", &[]),
+        // Not links because of a space, so where they end is not known.
+        ("[M](https://a.test/user guide.pdf)\n", &[]),
+        ("![M]( https://a.test/user guide.png)\n", &[]),
+        ("[**M** `x`](https://a.test/user guide.pdf)\n", &[]),
+        ("[m]: https://a.test/user guide.pdf\n", &[]),
+        ("[m]:\n  https://a.test/user guide.pdf\n", &[]),
+        (
+            "[M](https://a.test/?u= https://b.test/x) https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        ("> [m]:\n> https://a.test/user guide.pdf\n", &[]),
+        ("- [m]: https://a.test/user guide.pdf\n", &[]),
+        ("[M](https://a.test/user\nguide.pdf)\n", &[]),
+        // What is joined to a refused link is not read alone.
+        ("[M](https://a.test/a(b)/https://b.test/x c)\n", &[]),
+        ("[M](https://a.test/a b)/https://b.test/x c\n", &[]),
+        ("\\[x](https://a.test/{v})/https://b.test/x c\n", &[]),
+        // Nothing goes on after these, so they are whole.
+        (
+            "Sources:\n[1]: https://a.test/x\n[2]: https://b.test/y\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "See [docs]: https://a.test/x for more, [log]: https://b.test/y\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "[a [b](https://a.test/x) c](https://b.test/y)\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "\\[x](https://a.test/x) and https://b.test/y\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        // A comment opens no tag, and a paragraph can close one.
+        (
+            "<!-- use <code> here -->\n\nhttps://a.test/x\n",
+            &["https://a.test/x"],
+        ),
+        (
+            "<details>\n<pre>\n\nGET https://a.test/x\n</pre>\n\nhttps://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "As in [the note]:\n\nhttps://a.test/x\n",
+            &["https://a.test/x"],
+        ),
+        (
+            "x[^1]\n\n[^1]: https://a.test/x is a note\n",
+            &["https://a.test/x"],
+        ),
+        // Commands, output and logs in HTML tags are reported and not edited.
+        (
+            "Run <code>curl https://a.test/x -o f</code> https://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "<KBD class=\"k\">a <b>b</b> https://a.test/x c</KBD> https://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "The <code> tag, https://a.test/x now\n\nSee https://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "<details>\n<pre>\n\nGET https://a.test/x ok\n\nGET https://a.test/y ok\n\n</pre>\n</details>\n\nhttps://b.test/\n",
+            &["!https://a.test/x", "!https://a.test/y", "https://b.test/"],
+        ),
+        // A link inside them is still a link.
+        (
+            "<code>[x](https://a.test/x) <a href=\"https://a.test/y\">y</a></code>\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "- <code>a\n- https://a.test/x\n\n|a|b|\n|-|-|\n|<code>a|https://b.test/|\n",
+            &["https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "<div>\n<code>a</code>\n</div>\n\nSee https://a.test/x <codec> now\n",
+            &["https://a.test/x"],
+        ),
         // Signs that close something.
         (
             "**https://a.test/x** _https://a.test/y_.\n",

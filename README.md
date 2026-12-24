@@ -404,9 +404,12 @@ redirect. **Read the pull request before merging it.**
   `<https://...>`, they are checked. Another URL joined to a skipped one, as in
   `URL<br>URL`, is skipped with it. reST addresses that continue on the next
   line are skipped too.
-- URLs in reST tables, and those shown as text in a heading, are reported and
-  never rewritten: a longer URL could break the table, and a changed one moves
-  the anchor of the heading.
+- A Markdown link with a space in its URL, as in `[x](https://a.example/a b)`, is
+  not a link, and nothing tells where its URL ends, so it is skipped.
+- URLs in reST tables, those shown as text in a heading, and plain-text ones in
+  HTML tags for code, such as `<code>` and `<pre>`, are reported and never
+  rewritten: a longer URL could break the table, a changed one moves the anchor
+  of the heading, and a command or a log must stay as it was.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
