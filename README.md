@@ -96,7 +96,7 @@ were written and the ones that were not. Still, do not save documents while `fix
 --write` runs: a moment remains between the last look and the change. A file whose
 owner, group or permission bits cannot be kept is one that cannot be written. A
 hard link to a repaired document keeps the old text. Access rules or other data
-attached to that one file are lost, so if it had stricter rules than its folder,
+attached to the document are lost, so if it had stricter rules than its folder,
 others may be able to read it. If `fix --write` is stopped, `.provenfix-*` files
 can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
