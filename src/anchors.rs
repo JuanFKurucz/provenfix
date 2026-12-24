@@ -10,6 +10,8 @@ use std::ops::Range;
 /// Why an anchor may be proposed.
 #[derive(Debug)]
 struct Proof {
+    /// The heading or id as it is written.
+    text: String,
     /// The [`key`] of the heading or id that the anchor belongs to.
     key: String,
     /// All generators known here give this heading the same anchor.
@@ -221,7 +223,9 @@ impl Anchors {
         if hidden {
             self.hide(id, key);
         } else {
-            self.canonical.insert(id, Proof { key, plain: true });
+            let text = id.clone();
+            let plain = true;
+            self.canonical.insert(id, Proof { text, key, plain });
         }
     }
 
@@ -312,6 +316,11 @@ impl Anchors {
             self.variants
                 .insert(kept.chars().filter(|&c| all(c)).collect());
         }
+        // A link to another heading with the same anchor may mean either.
+        if number > 0 && self.canonical.get(&base).is_some_and(|p| p.text != text) {
+            let first = self.canonical.remove(&base).expect("just found");
+            self.hide(base, first.key);
+        }
         // The number of a repeated heading depends on the ones before it.
         if hidden || number > 0 {
             let key = key(if number > 0 { &unique } else { text });
@@ -322,7 +331,8 @@ impl Anchors {
                     .split(' ')
                     .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric()));
             let key = key(text);
-            self.canonical.insert(unique, Proof { key, plain });
+            let text = text.to_owned();
+            self.canonical.insert(unique, Proof { text, key, plain });
         }
     }
 

@@ -1,4 +1,2 @@
 # Cases that still have a wrong edit, with their number, such as synthetic/unquoted-id 1.
 # Remove a case here together with its fix. The list must be empty before a release.
-synthetic/same-anchor-names 1
-synthetic/same-anchor-options 1

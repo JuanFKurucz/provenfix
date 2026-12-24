@@ -348,6 +348,19 @@ async fn code_samples_in_mdx_are_not_edited() {
     }
 }
 
+/// The second of two headings with one anchor gets a number.
+#[tokio::test]
+async fn different_headings_with_one_anchor_prove_nothing() {
+    for (first, second, link) in [("foo", "foo()", "#foo()"), ("-f", "-F", "#-F")] {
+        let source = format!("### `{first}`\n\n### `{second}`\n\n[x]({link})\n");
+        assert_unedited("a.md", &source, &[&format!("BROKEN 5 {link}")]).await;
+    }
+    // The same heading twice is one text, and a link means the first.
+    let source = "## Part One\n\n## Part One\n\n[x](#Part_One)\n";
+    let (found, _) = outcome("a.md", source).await;
+    assert_eq!(found, ["FIX 5 #Part_One"]);
+}
+
 /// A heading or id that only a code sample holds is no proof.
 #[tokio::test]
 async fn anchors_in_mdx_code_samples_are_never_proposed() {
