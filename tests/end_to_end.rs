@@ -634,11 +634,7 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             page("## Set up\n{: #set_it}", "#set_it"),
             "unverified",
         ),
-        (
-            none,
-            page("## Set up {: .big #set_it}", "#set_it"),
-            "unverified",
-        ),
+        (none, page("## Set up {: .big #set_it}", "#set_it"), "fine"),
         (none, page("(set_it)=\n## Set up", "#set_it"), "unverified"),
         (
             none,
@@ -646,7 +642,8 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             "unverified",
         ),
         (none, page("[](){#set_it}", "#set_it"), "unverified"),
-        // The link itself declares nothing.
+        // The link itself declares nothing, and neither does another attribute.
+        (none, page("<a data-id=set_it></a>", "#set_it"), "broken"),
         (none, page("## Set up", "#set_it"), "broken"),
         (
             none,
