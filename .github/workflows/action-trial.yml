@@ -1,5 +1,6 @@
 name: Action trial
-# Runs only when someone puts the label `try-action` on a pull request.
+# Runs only when someone puts the label `try-action` on a pull request from a
+# branch of this repository.
 on:
   pull_request:
     types: [labeled]
@@ -7,7 +8,7 @@ permissions:
   contents: read
 jobs:
   preview:
-    if: github.event.label.name == 'try-action'
+    if: github.event.label.name == 'try-action' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency: action-trial
