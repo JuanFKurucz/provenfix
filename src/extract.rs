@@ -669,9 +669,14 @@ pub fn rst(source: &str) -> Vec<Link> {
                 .and_then(|rest| rest.split_once("| "))
                 .map_or(directive, |(_, rest)| rest);
             let (name, kind) = directive.split_once("::").unwrap_or_default();
+            let name = name.trim_end();
+            let named = !name.is_empty() && !name.contains([' ', '`']);
+            // Domains of Sphinx itself, whose directives describe an object.
+            let object = name.split_once(':').is_some_and(|(domain, _)| {
+                ["py", "c", "cpp", "js", "rst", "std"].contains(&domain)
+            });
             let prose = |p: &&str| p.eq_ignore_ascii_case(name);
-            let named = !name.is_empty() && !name.contains([' ', ':', '`']);
-            if unknown.is_none() && named && !RST_PROSE.iter().any(prose) {
+            if unknown.is_none() && named && !object && !RST_PROSE.iter().any(prose) {
                 unknown = Some(indent);
             }
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {

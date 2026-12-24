@@ -575,6 +575,8 @@ fn unknown_rst_directives_are_not_edited() {
         "command-output",
         "program-output",
         "productionlist",
+        "http:example",
+        "plot ",
     ] {
         let source = format!(
             ".. {name}::\n   :x: y\n\n   get(\"http://a.b/plot\")\n\n   http://a.b/c\n\nSee http://a.b/d\n"
