@@ -381,6 +381,10 @@ redirect. **Read the pull request before merging it.**
   reported and never rewritten. An unclosed comment is read as text. An anchor
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
+- MyST shows the text of `:::{code-block}` as written, and GitHub reads it as
+  Markdown. Links there are reported and never rewritten, and a heading there is
+  no proof. The same holds for `code`, `sourcecode`, `code-cell`, `math`,
+  `mermaid` and `myst`.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with

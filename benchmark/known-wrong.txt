@@ -43,7 +43,6 @@ synthetic/mkdocs-repeated-heading 1
 synthetic/mkdocs-separator 1
 synthetic/mkdocs-slugify 1
 synthetic/mkdocs-snippet-dashes 1
-synthetic/myst-colon-code 1
 synthetic/myst-target 1
 synthetic/negative-number 1
 synthetic/obsidian-heading 2

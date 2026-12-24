@@ -60,6 +60,12 @@ pub fn mdx(source: &str) -> Vec<Link> {
 /// Extracts links from Markdown, ignoring code blocks and code spans.
 pub fn markdown(source: &str) -> Vec<Link> {
     let mut found = links(source, false, true);
+    if source.contains(":::") {
+        let scan = Scan::new(source, false);
+        for link in &mut found {
+            link.editable &= !scan.in_doubt(link.range.start);
+        }
+    }
     if has_raw_text(source) {
         confirm(&mut found, links(source, false, false));
     }
@@ -232,6 +238,38 @@ impl Scan {
     }
 }
 
+/// The length of the MyST directive at the start of `source` that shows its text
+/// as written. `text` is its first line without list and quote marks. GitHub and
+/// other sites read the same lines as Markdown.
+fn colon_code(source: &str, text: &str) -> Option<usize> {
+    let colons = run_length(text.as_bytes(), b':');
+    let (name, _) = text[colons..]
+        .trim_start()
+        .strip_prefix('{')?
+        .split_once('}')?;
+    let shown = [
+        "code",
+        "code-block",
+        "sourcecode",
+        "code-cell",
+        "math",
+        "mermaid",
+        "myst",
+    ];
+    if colons < 3 || !shown.contains(&name) {
+        return None;
+    }
+    let mut length = 0;
+    for (n, line) in source.split_inclusive('\n').enumerate() {
+        length += line.len();
+        let line = line.trim_start_matches([' ', '\t', '>']).trim_end();
+        if n > 0 && line.len() >= colons && line.bytes().all(|b| b == b':') {
+            break;
+        }
+    }
+    Some(length)
+}
+
 /// Where the value starts if an `id` or `name` attribute starts at `at`.
 fn id_value(bytes: &[u8], at: usize) -> Option<usize> {
     let before = at.checked_sub(1).map_or(b' ', |i| bytes[i]);
@@ -307,6 +345,16 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 c.is_ascii_digit() || matches!(c, ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')')
             });
             prefix = line.len() - text.len();
+            if let Some(length) = colon_code(&source[i..], text) {
+                let end = i + length;
+                if end > doubtful {
+                    doubt.push(i.max(doubtful)..end);
+                    doubtful = end;
+                }
+                i = end;
+                quoting = Quoting::new(i);
+                continue;
+            }
             let marker = text.bytes().next().unwrap_or_default();
             let run = run_length(text.as_bytes(), marker);
             if run >= 3 && (marker == b'~' || (marker == b'`' && !text[run..].contains('`'))) {
