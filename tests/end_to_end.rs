@@ -636,6 +636,65 @@ async fn one_changed_file_stops_every_write() {
     assert_eq!(now("z.md"), "edited meanwhile\n");
 }
 
+fn names(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_read_only_file_stops_every_write() {
+    let dir = tree(&[("a.md", OWN), ("b.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let locked = dir.path().join("b.md");
+    let open = fs::metadata(&locked).unwrap().permissions();
+    let mut closed = open.clone();
+    closed.set_readonly(true);
+    fs::set_permissions(&locked, closed).unwrap();
+    let result = fix::write(dir.path(), &fix::changes(&report));
+    // Windows cannot delete the folder otherwise.
+    fs::set_permissions(&locked, open).unwrap();
+    let why = result.unwrap_err().to_string();
+    assert!(why.starts_with("b.md"), "{why}");
+    assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md", "b.md"]);
+}
+
+/// A file that is replaced is whole at every moment, old or new. One that is
+/// emptied first is not, and a full disk leaves it that way.
+#[tokio::test]
+async fn a_document_is_replaced_and_not_emptied() {
+    use std::io::Read;
+    let dir = tree(&[("a.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let mut old = fs::File::open(dir.path().join("a.md")).unwrap();
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let mut text = String::new();
+    old.read_to_string(&mut text).unwrap();
+    assert_eq!(text, OWN);
+    assert_ne!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repaired_document_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in [0o600, 0o664, 0o755] {
+        let dir = tree(&[("a.md", OWN)]);
+        let file = dir.path().join("a.md");
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        fix::write(dir.path(), &fix::changes(&report)).unwrap();
+        assert_ne!(fs::read_to_string(&file).unwrap(), OWN);
+        let now = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(now & 0o7777, mode);
+    }
+}
+
 #[tokio::test]
 async fn a_target_that_changed_stops_every_write() {
     let link = "[x](b.md#One_Two)\n";

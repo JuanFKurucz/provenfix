@@ -81,9 +81,19 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
-If a document or the target of a local link changes while `fix` runs, it writes
-nothing and exits 2. Run it again. After applying fixes, run `check` to see what
-still needs attention.
+If a document or the target of a local link changes while `fix` runs, or a
+document cannot be written, it writes nothing and exits 2. After a change, run it
+again; for a document that cannot be written, first correct what the error names.
+Each new text goes into a temporary file beside its document, `.provenfix-*`, and
+then takes its place, so a document is never empty or cut. If one document changes
+or fails at that last step, it stays as it is and the error names the files that
+were written and the ones that were not. Still, do not save documents while `fix`
+runs: a moment remains between the last look and the change. A file whose owner,
+group or permission bits cannot be kept is one that cannot be written. A hard link
+to it keeps the old text. Access rules or other data attached to that one file are
+lost, so if it had stricter rules than its folder, others may be able to read it.
+If `fix` is stopped, `.provenfix-*` files can stay: delete them.
+After applying fixes, run `check` to see what still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
 
