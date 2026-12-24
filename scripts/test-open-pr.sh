@@ -157,6 +157,9 @@ run || fail "no recovery after a refused pull request: $(cat "$work/out.log")"
 echo "ok - a refused pull request is explained and created by the next run"
 rm "$GH_STATE"
 git -C "$work/remote.git" update-ref -d refs/heads/provenfix/fixes
+# The same commit, made in the same second, could not be pushed again from a
+# shallow fetch. A real run starts with a new checkout.
+rm -f .git/shallow
 : >"$GH_LOG"
 reset
 
