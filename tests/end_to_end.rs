@@ -668,6 +668,25 @@ async fn a_target_that_changed_stops_every_write() {
 }
 
 #[tokio::test]
+async fn files_are_compared_after_the_proofs() {
+    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1, "{:?}", report.findings);
+    fs::write(dir.path().join("a.md"), "edited meanwhile\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(why.starts_with("a.md changed during the run"), "{why}");
+    // With both changed, the proof is the one that refuses first.
+    fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(
+        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
 async fn nested_repositories_are_left_alone() {
     // A submodule has a `.git` file and a clone has a folder.
     let dir = tree(&[
@@ -727,7 +746,9 @@ async fn addresses_with_braces_are_never_requested_or_changed() {
 #[tokio::test]
 async fn names_reserved_for_examples_are_not_checked() {
     let source = "https://api.example.com/v1 http://EXAMPLE.org. http://server.test/ \
-                  http://localhost:1/ http://app.localhost/ https://x.invalid/ https://x.example/\n";
+                  http://localhost:1/ http://app.localhost/ https://x.invalid/ https://x.example/\n\n\
+                  [a](http://localhost:PORT/x) [b](https://me@Example.com:port/) \
+                  [c](<https://a.test:$PORT/x>) [d](https://zz.nope/%7Bid%7D)\n";
     let dir = tree(&[("a.md", source)]);
     let report = run(dir.path(), options()).await.unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
@@ -736,6 +757,10 @@ async fn names_reserved_for_examples_are_not_checked() {
     let s = MockServer::start().await;
     let gone = check_one(options(), &format!("{}/example.com", s.uri())).await;
     assert!(matches!(gone, Verdict::Broken(_)), "{gone:?}");
+    for url in ["http://myexample.com:PORT/", "http://localhost.a.b:PORT/"] {
+        let bad = check_one(options(), url).await;
+        assert!(matches!(bad, Verdict::Broken(_)), "{url}: {bad:?}");
+    }
 }
 
 #[tokio::test]

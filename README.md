@@ -77,7 +77,9 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
-After applying fixes, run `check` again to see what still needs attention.
+If a document or the target of a local link changes while `fix` runs, it writes
+nothing and exits 2. Run it again. After applying fixes, run `check` to see what
+still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
 
@@ -391,9 +393,11 @@ redirect. **Read the pull request before merging it.**
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
-- Web addresses with `{` or `}` are templates, and `localhost`, `example.com`,
-  `example.net`, `example.org` and names under them or ending in `.test`,
-  `.example` or `.invalid` are examples. They are neither requested nor changed.
+- Web addresses with `{`, `}`, `<` or `>` are templates, and `localhost`,
+  `example.com`, `example.net`, `example.org` and names under them or ending in
+  `.test`, `.example` or `.invalid` are examples. They are neither requested,
+  reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
+  checked like any address.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
