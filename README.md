@@ -115,8 +115,8 @@ After applying fixes, run `check` to see what still needs attention.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `BROKEN` | 404 or 410, no connection, missing file or missing anchor, and no replacement that can be applied safely. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout, redirect loop or rate limit. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 

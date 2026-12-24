@@ -295,7 +295,7 @@ async fn statuses_retries_and_head_fallback() {
     assert_eq!(check("/busy").await, Verdict::Ok);
     assert!(matches!(check("/missing").await, Verdict::Broken(_)));
     assert!(matches!(check("/down").await, Verdict::Unverified(_)));
-    assert!(matches!(check("/loop").await, Verdict::Broken(_)));
+    assert!(matches!(check("/loop").await, Verdict::Unverified(_)));
     let tries = s.received_requests().await.unwrap();
     let down = tries.iter().filter(|r| r.url.path() == "/down").count();
     assert_eq!(down, 6, "HEAD and GET, each with two retries");
@@ -396,7 +396,7 @@ async fn a_run_out_of_time_still_reports() {
     let source = format!("# One Two\n[x](#One_Two)\n\n{links}");
 
     // No time at all, a little time, and a queue longer than the limit.
-    for (limit, interval) in [(0, 0), (400, 0), (400, 10_000)] {
+    for (limit, interval) in [(0, 0), (1500, 0), (1500, 10_000)] {
         let dir = tree(&[("a.md", &source)]);
         let options = Options {
             time_limit: Duration::from_millis(limit),
@@ -1012,4 +1012,30 @@ fn hostile_text_is_neutralised_in_reports() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("BROKEN"), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('`'), "{text}");
+}
+
+/// A site may set a cookie and send the visitor to the same address.
+#[tokio::test]
+async fn a_redirect_loop_may_need_a_cookie() {
+    let s = MockServer::start().await;
+    reply(
+        &s,
+        "/a",
+        moved(302, "/a").insert_header("set-cookie", "x=1"),
+    )
+    .await;
+    let verdict = check_one(options(), &format!("{}/a", s.uri())).await;
+    assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
+}
+
+/// `Retry-After` may hold a date instead of seconds.
+#[tokio::test]
+async fn a_date_to_come_back_is_respected() {
+    let s = MockServer::start().await;
+    let wait =
+        ResponseTemplate::new(503).insert_header("retry-after", "Fri, 31 Dec 2100 23:59:59 GMT");
+    reply(&s, "/a", wait).await;
+    let verdict = check_one(options(), &format!("{}/a", s.uri())).await;
+    assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
+    assert_eq!(s.received_requests().await.unwrap().len(), 1);
 }

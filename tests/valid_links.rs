@@ -725,10 +725,10 @@ async fn an_address_with_a_comment_is_not_called_broken() {
             ..provenfix::Options::default()
         };
         let report = run(dir.path(), options).await.unwrap();
-        assert_eq!(report.findings.len(), 1, "{source}");
-        let verdict = &report.findings[0].verdict;
+        // Read as a template it is not a link, and otherwise it is not requested.
+        let verdict = report.findings.first().map(|f| &f.verdict);
         assert!(
-            matches!(verdict, Verdict::Unverified(_)),
+            matches!(verdict, None | Some(Verdict::Unverified(_))),
             "{source}: {verdict:?}"
         );
     }

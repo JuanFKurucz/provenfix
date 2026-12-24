@@ -236,8 +236,9 @@ struct HostGate {
     paused_until: [Mutex<Option<Instant>>; 2],
     /// Requests without an answer since the last answer.
     unanswered: AtomicU32,
-    /// Answers with status 429 since the last other answer.
-    limited: AtomicU32,
+    /// Answers with status 429 since the last other answer, without and with
+    /// the token.
+    limited: [AtomicU32; 2],
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
@@ -319,7 +320,7 @@ impl Net {
                     next: Mutex::new(Instant::now()),
                     paused_until: Default::default(),
                     unanswered: AtomicU32::new(0),
-                    limited: AtomicU32::new(0),
+                    limited: Default::default(),
                 })
             })
             .clone()
@@ -335,6 +336,7 @@ impl Net {
         } else {
             None
         };
+        let limited = &gate.limited[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
         let mut attempt = 0;
         loop {
@@ -380,8 +382,8 @@ impl Net {
                 Ok(response) => {
                     gate.unanswered.store(0, Ordering::Relaxed);
                     if response.status() != StatusCode::TOO_MANY_REQUESTS {
-                        gate.limited.store(0, Ordering::Relaxed);
-                    } else if gate.limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
+                        limited.store(0, Ordering::Relaxed);
+                    } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
                         *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
                     }
                 }
@@ -529,7 +531,13 @@ fn pause_for(status: u16, quota_spent: bool, asked: Option<Duration>) -> Option<
 
 fn retry_after(response: &Response) -> Option<Duration> {
     let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
-    value.trim().parse().ok().map(Duration::from_secs)
+    // shortcut: a date counts as a long wait. Read it if sites send near ones.
+    Some(
+        value
+            .trim()
+            .parse()
+            .map_or(QUOTA_PAUSE, Duration::from_secs),
+    )
 }
 
 fn classify(error: &reqwest::Error) -> Failure {
