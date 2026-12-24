@@ -840,6 +840,12 @@ async fn addresses_of_a_local_network_are_not_checked() {
         "{:?}",
         report.findings
     );
+    // Written twice, the scheme is taken for a host.
+    let source = "[x](https://https://a.b/c)\n";
+    let report = run(tree(&[("a.md", source)]).path(), Options::default())
+        .await
+        .unwrap();
+    assert_eq!(report.external, 1);
     // An address with dots is checked, also one that is a number.
     let source = "http://1.2.3:PORT/x <http://[::1]/>\n";
     let report = run(tree(&[("a.md", source)]).path(), Options::default())
