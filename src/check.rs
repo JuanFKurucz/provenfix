@@ -483,6 +483,11 @@ fn local(
         return Verdict::Ok;
     }
     let name = real.strip_prefix(root).unwrap_or(&real).to_string_lossy();
+    if anchors.may_contain(&wanted) {
+        return Verdict::Unverified(format!(
+            "#{wanted} is only in a part of {name} that may not be shown, such as a comment"
+        ));
+    }
     match anchors.candidate(&wanted) {
         Some(anchor)
             if anchor

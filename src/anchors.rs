@@ -121,6 +121,11 @@ impl Anchors {
         anchors
     }
 
+    /// Whether the anchor is only in a part that may not be shown.
+    pub(crate) fn may_contain(&self, fragment: &str) -> bool {
+        self.rivals.contains(fragment)
+    }
+
     fn add(&mut self, anchor: String, hidden: bool) {
         if hidden {
             self.rivals.insert(anchor.clone());
