@@ -439,6 +439,21 @@ fn code_of_site_generators_has_no_links() {
 }
 
 #[test]
+fn an_editable_address_is_the_text_of_the_file() {
+    for (source, editable) in [
+        // Read as a comment by one reading only.
+        ("<a href=\"\r\n</title><a href=\"{/**/}\"", false),
+        ("<a href=\"https://a.test/{/* x */}\">x</a>\n", true),
+    ] {
+        let links = mdx(source);
+        assert_eq!(links.iter().any(|l| l.editable), editable, "{links:?}");
+        for link in links.iter().filter(|l| l.editable) {
+            assert_eq!(source[link.range.clone()], link.url);
+        }
+    }
+}
+
+#[test]
 fn anchors() {
     let a = Anchors::of("# C++ API\n## Getting Started!\n## Setup\n## Setup\n<a id=\"x\"></a>\n");
     assert!(a.contains("c-api") && a.contains("setup-1") && a.contains("x"));
