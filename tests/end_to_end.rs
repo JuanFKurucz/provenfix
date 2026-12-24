@@ -621,6 +621,98 @@ async fn writing_refuses_a_file_that_changed() {
 }
 
 #[tokio::test]
+async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
+    let page = |heading: &str, link: &str| format!("{heading}\n\n[x]({link})\n");
+    let mkdocs = ("mkdocs.yml", "site_name: x\n");
+    let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let search = ("mkdocs.yml", "- search:\n    separator: '[\\s\\-]+'\n");
+    let none = ("other.txt", "");
+    // An id in a form that is not read, on any site.
+    for (config, text, expected) in [
+        (
+            none,
+            page("## Set up\n{: #set_it}", "#set_it"),
+            "unverified",
+        ),
+        (
+            none,
+            page("## Set up {: .big #set_it}", "#set_it"),
+            "unverified",
+        ),
+        (none, page("(set_it)=\n## Set up", "#set_it"), "unverified"),
+        (
+            none,
+            page("## Set up <!-- #set_it -->", "#set_it"),
+            "unverified",
+        ),
+        (none, page("[](){#set_it}", "#set_it"), "unverified"),
+        // The link itself declares nothing.
+        (none, page("## Set up", "#set_it"), "broken"),
+        (
+            none,
+            "## Set up\n\n[x][r]\n\n[r]: #set_it\n".into(),
+            "broken",
+        ),
+        // Other generators may build the page.
+        (none, page("## 1. Install", "#_1-install"), "unverified"),
+        (none, page("## Vue.js", "#vue-js"), "unverified"),
+        // Letters that they write in different ways.
+        (
+            mkdocs,
+            page("## Instalaci\u{f3}n", "#instalacion"),
+            "unverified",
+        ),
+        (none, page("## Instalaci\u{f3}n", "#instalacion"), "broken"),
+        (mkdocs, page("## Install", "#gone"), "broken"),
+        // Settings of the site.
+        (settings, page("## Set up", "#set_up"), "unverified"),
+        (settings, page("## Set up", "#gone"), "unverified"),
+        (search, page("## Set up", "#gone"), "broken"),
+        // Content of another file.
+        (none, page("-8<- \"p.md\"", "#gone"), "unverified"),
+        (none, page("::include{file=p.md}", "#gone"), "unverified"),
+        (
+            none,
+            page("{%-\n  include-markdown \"p.md\"\n%}", "#gone"),
+            "unverified",
+        ),
+        (none, page("We include tests.", "#gone"), "broken"),
+        // A route of an application.
+        (none, page("## Guide", "#/guide"), "fine"),
+        (none, page("## Guide", "#!/guide"), "fine"),
+        // Nobody uses the definition.
+        (none, "# Set up\n\n[r]: #Set_up\n".into(), "fine"),
+        (
+            none,
+            "# Set up\n\n![x][r]\n\n[r]: #Set_up\n".into(),
+            "broken",
+        ),
+    ] {
+        let dir = tree(&[config, ("a.md", &text)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let found: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|f| match f.verdict {
+                Verdict::Broken(_) => "broken",
+                Verdict::Unverified(_) => "unverified",
+                _ => "other",
+            })
+            .collect();
+        let expected = if expected == "fine" {
+            vec![]
+        } else {
+            vec![expected]
+        };
+        assert_eq!(
+            found, expected,
+            "{} {text}: {:?}",
+            config.0, report.findings
+        );
+    }
+}
+
+#[tokio::test]
 async fn allowed_prefixes_are_left_alone() {
     let s = MockServer::start().await;
     let options = Options {

@@ -133,7 +133,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         definitions.push((label(name), destination(body, span, after, &def.dest)));
     }
     // Labels used by links, not only by images.
-    let mut used = HashSet::new();
+    let (mut used, mut used_by_image) = (HashSet::new(), HashSet::new());
     // Raw text elements, whose content holds no definitions either.
     let mut skipped: Vec<Range<usize>> = Vec::new();
 
@@ -179,8 +179,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 },
             ) => {
                 let image = body[range.clone()].starts_with('!');
-                if !image && !id.is_empty() {
-                    used.insert(label(&id));
+                if !id.is_empty() {
+                    let of = if image { &mut used_by_image } else { &mut used };
+                    of.insert(label(&id));
                 }
                 quiet += 1;
                 // Reference uses are checked once, at their definition.
@@ -233,22 +234,20 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     }
     links.extend(definitions.into_iter().filter_map(|(name, mut link)| {
         // An image shows no heading, and without a use nothing is broken.
-        link.editable &= used.contains(&name) || !names_a_heading(&link.url);
+        if names_a_heading(&link.url) {
+            link.editable &= used.contains(&name);
+            if !used.contains(&name) && !used_by_image.contains(&name) {
+                return None;
+            }
+        }
         let at = link.range.start;
         let next = skipped.partition_point(|range| range.end <= at);
         let shown = skipped.get(next).is_none_or(|range| at < range.start);
         shown.then_some(link)
     }));
-    // Jekyll shows the content of this block as code.
-    for (from, _) in body.match_indices("{% highlight") {
-        let end = body[from..].find("{% endhighlight");
-        let code = from..end.map_or(body.len(), |n| from + n);
-        for link in links.iter_mut().filter(|l| code.contains(&l.range.start)) {
-            link.editable = false;
-        }
-        if end.is_none() {
-            break;
-        }
+    let code = highlighted(body);
+    if !code.is_empty() {
+        links.retain(|link| !code.iter().any(|block| block.contains(&link.range.start)));
     }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
@@ -256,6 +255,51 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         }
     }
     finish(links, bom)
+}
+
+/// The blocks that Jekyll and Hugo show as code.
+fn highlighted(body: &str) -> Vec<Range<usize>> {
+    let tag = |text: &str| {
+        let text = text.trim_start_matches(['-', '<', '%']).trim_start();
+        let (text, end) = match text.strip_prefix('/') {
+            Some(rest) => (rest.trim_start(), true),
+            None => (
+                text.strip_prefix("end").unwrap_or(text),
+                text.starts_with("end"),
+            ),
+        };
+        let rest = text.strip_prefix("highlight")?;
+        rest.starts_with(|c: char| c.is_whitespace() || "%->".contains(c))
+            .then_some(end)
+    };
+    let mut blocks = Vec::new();
+    let mut open = None;
+    let mut last = 0;
+    for (at, _) in body.match_indices('{') {
+        // `{{<` and `{{%` are one tag.
+        if at < last {
+            continue;
+        }
+        let rest = &body[at + 1..];
+        let inner = ["{<", "{%", "%"]
+            .iter()
+            .find_map(|start| rest.strip_prefix(start));
+        let Some(end) = inner.and_then(tag) else {
+            continue;
+        };
+        last = at + 2;
+        match (open, end) {
+            (None, false) => open = Some(at),
+            (Some(from), true) => {
+                blocks.push(from..at);
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    // Without an end, nobody can tell what the rest is.
+    blocks.extend(open.map(|from| from..body.len()));
+    blocks
 }
 
 /// What a pass over the text outside code finds before Markdown is parsed.
@@ -513,6 +557,17 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
 /// The end of the YAML or TOML frontmatter, or `first` if there is none.
 fn frontmatter_end(source: &str, first: usize) -> usize {
     let mut lines = source[first..].split_inclusive('\n');
+    // Hugo also reads JSON.
+    if source[first..].starts_with("{\n") || source[first..].starts_with("{\r\n") {
+        let mut end = first;
+        for line in lines.by_ref() {
+            end += line.len();
+            if line.trim_end() == "}" {
+                return end;
+            }
+        }
+        return first;
+    }
     let Some(open) = lines
         .next()
         .filter(|l| matches!(l.trim_end(), "---" | "+++"))
@@ -702,7 +757,14 @@ pub fn rst(source: &str) -> Vec<Link> {
         for (index, part) in line.split("``").enumerate() {
             code ^= index > 0;
             if !code {
+                let first = links.len();
                 bare_urls(body, at..at + part.len(), !title && !in_table, &mut links);
+                // A final underscore belongs to a plain address.
+                for link in &mut links[first..] {
+                    let more = run_length(&body.as_bytes()[link.range.end..], b'_');
+                    link.range.end += more;
+                    link.url.push_str(&"_".repeat(more));
+                }
             }
             at += part.len() + 2;
         }
@@ -1009,7 +1071,7 @@ fn tag_name(bytes: &[u8], names: &[&str]) -> Option<usize> {
 
 /// Decodes the character references of an HTML attribute value. The flag tells
 /// that parsers may disagree on the result.
-fn decode_references(value: &str) -> (String, bool) {
+pub(crate) fn decode_references(value: &str) -> (String, bool) {
     let mut out = String::with_capacity(value.len());
     let mut ambiguous = false;
     // Names seen so far and what they decode to.
@@ -1194,6 +1256,17 @@ fn tag_separator(byte: u8) -> bool {
 }
 
 /// Finds URLs written as plain text. Template placeholders are skipped.
+/// Whether the text has a character reference other than `&amp;`.
+fn has_reference(text: &str) -> bool {
+    text.split('&').skip(1).any(|part| {
+        part.split_once(';').is_some_and(|(name, _)| {
+            name != "amp"
+                && !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
+        })
+    })
+}
+
 fn bare_urls(body: &str, range: Range<usize>, editable: bool, out: &mut Vec<Link>) {
     let slice = &body[range.clone()];
     let mut from = 0;
@@ -1236,6 +1309,9 @@ fn bare_urls(body: &str, range: Range<usize>, editable: bool, out: &mut Vec<Link
         let bracketed = slice[..start].ends_with('<');
         let url = if bracketed && next == Some('>') {
             &rest[..end]
+        } else if rest[..end].replace("&amp;", "").contains('&') && has_reference(&rest[..end]) {
+            // A character reference, such as `&nbsp;`, most often ends it.
+            continue;
         } else if bracketed && matches!(next, None | Some('\r' | '\n')) {
             // The rest of a wrapped address is on the next line.
             continue;

@@ -1,6 +1,8 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
-use crate::extract::{RawText, Scan, body_options, has_raw_text, html_attributes, strip_front};
+use crate::extract::{
+    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
+};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -35,6 +37,12 @@ pub struct Anchors {
     pub(crate) partial: bool,
     /// The site is built by a generator with its own anchor rules.
     pub(crate) other_generator: bool,
+    /// The settings of the site change its anchors.
+    pub(crate) custom: bool,
+    /// Even renderers with the same rules may differ on a heading here.
+    uncertain: bool,
+    /// Generators differ on how they write letters that are not ASCII.
+    not_ascii: bool,
 }
 
 impl Anchors {
@@ -81,6 +89,8 @@ impl Anchors {
         self.foreign.extend(other.foreign);
         self.declared.extend(other.declared);
         self.partial |= other.partial;
+        self.uncertain |= other.uncertain;
+        self.not_ascii |= other.not_ascii;
     }
 
     fn collect(scan: &Scan, mdx: bool, skip_raw: bool) -> Self {
@@ -89,11 +99,15 @@ impl Anchors {
         let mut read = HashSet::new();
         let mut anchors = Self {
             declared: declared(&scan.text),
-            partial: scan.text.lines().any(includes),
+            partial: includes(&scan.text),
+            // A term of a definition list has an anchor in some generators.
+            uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
             ..Self::default()
         };
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut heading: Option<String> = None;
+        // The same heading with the text of its images, as Docusaurus reads it.
+        let mut with_images = String::new();
         let mut image = 0usize;
         let mut quotes = 0usize;
         let mut raw = if skip_raw {
@@ -109,6 +123,7 @@ impl Anchors {
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
                     heading = Some(String::new());
+                    with_images.clear();
                     unsure = false;
                     hidden = range.start < raw.until || scan.in_doubt(range.start + bom);
                     if let Some(id) = id {
@@ -126,15 +141,29 @@ impl Anchors {
                             let whole = format!("{} {braces}", text.trim());
                             anchors.variants.insert(slug(&whole));
                         }
+                        if with_images != text {
+                            anchors.foreign.insert(slug(&with_images));
+                        }
                         let hidden = hidden || unsure || braces.is_some();
                         anchors.add_heading(&text, hidden, &mut seen);
                     }
                 }
                 Event::Start(Tag::Image { .. }) => image += 1,
                 Event::End(TagEnd::Image) => image = image.saturating_sub(1),
-                Event::Text(t) | Event::Code(t) if image == 0 => {
+                Event::Text(t) | Event::Code(t) => {
                     if let Some(h) = &mut heading {
-                        h.push_str(&t);
+                        with_images.push_str(&t);
+                        if image == 0 {
+                            h.push_str(&t);
+                        }
+                    }
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    if let Some(h) = &mut heading {
+                        // Renderers write the line break in different ways.
+                        h.push(' ');
+                        with_images.push(' ');
+                        unsure = true;
                     }
                 }
                 Event::FootnoteReference(_) => unsure = true,
@@ -225,8 +254,16 @@ impl Anchors {
             let first = join(&base, false);
             self.foreign.insert(format!("{first}_{number}"));
         }
-        // VitePress puts a hyphen for each sign, and `_` before a first digit.
-        let signs = |c: char| if c.is_alphanumeric() { c } else { '-' };
+        // VitePress puts a hyphen for each ASCII sign or quote, keeps the rest,
+        // and puts `_` before a first digit.
+        let signs = |c: char| {
+            let sign = c.is_whitespace() || c.is_ascii_punctuation();
+            if sign || matches!(c, '\u{2018}'..='\u{201d}') {
+                '-'
+            } else {
+                c
+            }
+        };
         let vitepress: String = text.to_lowercase().chars().map(signs).collect();
         let vitepress = join(&vitepress, true);
         let digit = vitepress.starts_with(|c: char| c.is_ascii_digit());
@@ -239,9 +276,17 @@ impl Anchors {
             vitepress
         });
         // The renderers differ in which of these characters they keep.
-        let unsure = |c: char| !c.is_ascii() && !c.is_alphabetic() && !removed(c) && !joins(c);
+        let unsure = |c: char| {
+            !c.is_ascii() && !c.is_alphabetic() && !joins(c) && (!removed(c) || c.is_numeric())
+        };
         let hidden = hidden || text.chars().any(unsure);
+        self.not_ascii |= !text.is_ascii();
+        if base.chars().all(|c| c == '-') {
+            // mdBook and Hugo.
+            self.foreign.extend(["section".into(), "heading".into()]);
+        }
         if text.chars().any(unsure) {
+            self.uncertain = true;
             let all = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii();
             let kept = text.trim().to_lowercase().replace(' ', "-");
             self.variants
@@ -277,12 +322,39 @@ impl Anchors {
             || fragment.strip_prefix("user-content-").is_some_and(has)
     }
 
+    /// Why a link to this anchor may work, although the anchor was not found.
+    pub(crate) fn doubt(&self, fragment: &str) -> Option<&'static str> {
+        if self.unreadable || self.declared.contains(fragment) {
+            Some("an id may be set in a form that is not read")
+        } else if self.custom {
+            Some("the settings of the site change its anchors")
+        } else if self.foreign.contains(fragment) {
+            Some("some site generators create it")
+        } else if self.only_letters_differ(fragment) {
+            Some("site generators write some of its headings in different ways")
+        } else {
+            None
+        }
+    }
+
+    /// Whether the only doubt is how a heading of this document is written.
+    fn only_letters_differ(&self, fragment: &str) -> bool {
+        (self.uncertain || (self.other_generator && self.not_ascii))
+            && !self.unreadable
+            && !self.custom
+            && !self.declared.contains(fragment)
+            && !self.foreign.contains(fragment)
+    }
+
     /// The only anchor whose heading or id has the same letters, digits and
     /// signs as `fragment`. `None` when there are zero or several, also counting
     /// those that only may exist, or when the document has an id that could not
     /// be read.
     pub fn candidate(&self, fragment: &str) -> Option<&str> {
-        if self.unreadable || self.partial || self.declared.contains(fragment) {
+        if self.doubt(fragment).is_some() && !self.only_letters_differ(fragment) {
+            return None;
+        }
+        if self.partial {
             return None;
         }
         let wanted = key(fragment);
@@ -312,31 +384,44 @@ fn is_line_reference(fragment: &str) -> bool {
     })
 }
 
-/// Whether the line includes another document.
-fn includes(line: &str) -> bool {
-    let line = line.trim_start();
-    (line.starts_with("import ") && line.contains(".md"))
-        || [
-            "--8<--",
-            "{{#include",
-            "{% include",
-            "{{< include",
-            "<!--@include:",
-            "<!-- @include:",
-            "```{include}",
-            ":::{include}",
-        ]
-        .iter()
-        .any(|start| line.starts_with(start))
+/// Whether the text includes another document, in the syntax of any generator.
+fn includes(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let import = line.starts_with("import ") || line.contains(" from ");
+        (import && line.contains(".md"))
+            || line.trim_start_matches('-').starts_with("8<-")
+            || line.starts_with("include-markdown ")
+            || (line.starts_with(['{', ':', '`', '<']) && {
+                let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
+                word.starts_with("include")
+            })
+    })
 }
 
-/// The words right after a quote, `=` or `{#`, where an id would be.
+/// The words where an id would be: right after a quote or `=`, after a `#` in
+/// braces or in a comment, and in `(id)=` at the start of a line.
 fn declared(source: &str) -> HashSet<String> {
     let ends = |c: char| c.is_whitespace() || "\"'`<>{}=".contains(c);
     let mut words = HashSet::new();
+    for line in source.lines() {
+        if let Some((id, _)) = line
+            .trim_start()
+            .strip_prefix('(')
+            .and_then(|l| l.split_once(")="))
+        {
+            words.insert(id.to_owned());
+        }
+    }
     let mut previous = ' ';
+    // Whether a brace is open on this line.
+    let mut brace = false;
     for (at, c) in source.char_indices() {
-        let opens = matches!(c, '"' | '\'' | '=') || (previous == '{' && matches!(c, '#' | '`'));
+        brace = (brace || c == '{') && !matches!(c, '}' | '\n');
+        let id = c == '#'
+            && (previous == '{' || previous == ':' || previous.is_whitespace())
+            && (brace || source[..at].trim_end().ends_with("<!--"));
+        let opens = matches!(c, '"' | '\'' | '=') || (previous == '{' && c == '`') || id;
         previous = c;
         if opens {
             let word = source[at + 1..].split(ends).next().unwrap_or_default();
@@ -369,7 +454,7 @@ fn html_headings(body: &str, range: &Range<usize>) -> Vec<String> {
             .split('<')
             .filter_map(|part| part.split_once('>').map(|(_, shown)| shown))
             .collect();
-        found.push(shown.trim().to_owned());
+        found.push(decode_references(shown.trim()).0);
     }
     found
 }

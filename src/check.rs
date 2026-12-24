@@ -17,7 +17,8 @@ mod index;
 const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
-/// from ignore files of an enclosing repository, and nothing is written.
+/// from ignore files of an enclosing repository and the settings of a site
+/// generator in the folder that holds `root`, and nothing is written.
 pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -391,11 +392,32 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Checks a link to a file in the tree, including its heading anchor.
-/// Whether the site that holds `file` is built by a generator whose anchors
-/// differ from GitHub's.
-fn other_generator(tree: &Tree<'_>, file: &Path) -> bool {
-    const CONFIG: [&str; 14] = [
+/// Whether a generator with its own anchor rules builds the page, and whether
+/// the settings of the site change its anchors. The settings are looked for from
+/// the page up to the folder that holds the root, and only searched for a word.
+fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
+    // This one has the anchors of GitHub, unless its settings change them.
+    const DOCUSAURUS: [&str; 4] = [
+        "docusaurus.config.js",
+        "docusaurus.config.ts",
+        "docusaurus.config.mjs",
+        "docusaurus.config.cjs",
+    ];
+    const CONFIG: [&str; 28] = [
+        ".vitepress/config/index.js",
+        ".vitepress/config/index.mjs",
+        ".vitepress/config/index.ts",
+        ".vitepress/config/index.mts",
+        ".vuepress/config.js",
+        ".vuepress/config.mjs",
+        ".vuepress/config.ts",
+        "hugo.json",
+        "config.toml",
+        "config.yaml",
+        "config/_default/hugo.toml",
+        "config/_default/hugo.yaml",
+        "config/_default/config.toml",
+        "config/_default/config.yaml",
         "mkdocs.yml",
         "mkdocs.yaml",
         "_config.yml",
@@ -411,15 +433,43 @@ fn other_generator(tree: &Tree<'_>, file: &Path) -> bool {
         ".vitepress/config.ts",
         ".vitepress/config.mts",
     ];
-    let has = |folder: &Path| CONFIG.iter().any(|name| tree.is_file(&folder.join(name)));
+    let mut custom = false;
+    let mut has = |folder: &Path| {
+        let mut other = false;
+        for name in DOCUSAURUS.iter().chain(&CONFIG) {
+            let path = folder.join(name);
+            // A symbolic link could lead outside the root.
+            if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
+                other |= CONFIG.contains(name);
+                custom |= tree.read(&path).is_ok_and(|text| {
+                    text.lines().any(|line| {
+                        line.contains("slugify")
+                            || line.contains("maintainCase")
+                            // The search of a theme has a pattern in brackets.
+                            || (line.contains("separator") && !line.contains('['))
+                    })
+                });
+            }
+        }
+        other
+    };
     // The configuration is often next to the scanned folder, as in `docs`.
-    file.ancestors()
-        .skip(1)
-        .take_while(|folder| folder.starts_with(tree.root()))
-        .any(has)
-        || (matches!(tree, Tree::Disk(_)) && tree.root().parent().is_some_and(has))
+    let mut other = false;
+    for folder in file.ancestors().skip(1) {
+        if !folder.starts_with(tree.root()) {
+            break;
+        }
+        other |= has(folder);
+    }
+    if matches!(tree, Tree::Disk(_))
+        && let Some(folder) = tree.root().parent()
+    {
+        other |= has(folder);
+    }
+    (other, custom)
 }
 
+/// Checks a link to a file in the tree, including its heading anchor.
 fn local(
     tree: &Tree<'_>,
     file: &Path,
@@ -492,6 +542,10 @@ fn local(
         return Verdict::Ok;
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
+    if wanted.starts_with(['/', '!']) {
+        // A route of a page that runs as an application.
+        return Verdict::Ok;
+    }
     if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
@@ -502,7 +556,7 @@ fn local(
         } else {
             Anchors::of(&source)
         };
-        anchors.other_generator = other_generator(tree, &real);
+        (anchors.other_generator, anchors.custom) = generator(tree, &real);
         Some(anchors)
     });
     let Some(anchors) = anchors else {
@@ -557,6 +611,9 @@ fn local(
                 ),
             }
         }
-        _ => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+        _ => match anchors.doubt(&wanted) {
+            Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
+            None => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+        },
     }
 }
