@@ -119,6 +119,47 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
     }
 }
 
+/// Plain addresses in the text of a document. In MDX, text after a quote in the
+/// same paragraph may be a string of an expression, so it is not edited, and one
+/// in backticks goes on after an empty line. `quoted` is `None` in Markdown, or how
+/// far the text was read, whether it had a quote, and whether a backtick is open.
+fn prose_urls(
+    body: &str,
+    range: Range<usize>,
+    editable: bool,
+    unread: &mut usize,
+    quoted: &mut Option<(usize, bool, bool)>,
+    links: &mut Vec<Link>,
+) {
+    let first = links.len();
+    bare_urls(body, range, MARKDOWN_END, editable, unread, links);
+    let Some((read, quoted, open)) = quoted else {
+        return;
+    };
+    for link in &mut links[first..] {
+        let mut before = body[..*read].chars().next_back();
+        for (at, c) in body[*read..link.range.start].char_indices() {
+            let mut after = body[*read + at + c.len_utf8()..].chars();
+            *open ^= c == '`';
+            *quoted |= match c {
+                // Not the apostrophe of a word.
+                '\'' => {
+                    !(before.is_some_and(char::is_alphanumeric)
+                        && after.next().is_some_and(char::is_alphanumeric))
+                }
+                _ => matches!(c, '"' | '`'),
+            };
+            let line = c == '\n';
+            if line && after.find(|c| !matches!(c, ' ' | '\t' | '\r')) == Some('\n') {
+                *quoted = *open;
+            }
+            before = Some(c);
+        }
+        *read = link.range.start;
+        link.editable &= !*quoted;
+    }
+}
+
 /// With `skip_raw`, the content of raw text elements is not read.
 fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let (bom, body) = strip_front(source);
@@ -129,6 +170,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     } else {
         RawText::default()
     };
+    let mut quoted = mdx.then_some((0, false, false));
     // Addresses shown in a heading are part of its anchor and must stay.
     let mut heading = false;
     // Open tags with code or output, whose addresses are part of it. Those in a
@@ -166,7 +208,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
                         if let Some(done) = text.replace(range) {
-                            bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
+                            prose_urls(body, done, editable, &mut unread, &mut quoted, &mut links);
                         }
                     }
                 }
@@ -174,7 +216,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             continue;
         }
         if let Some(done) = text.take() {
-            bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
+            prose_urls(body, done, editable, &mut unread, &mut quoted, &mut links);
         }
         match &event {
             Event::Start(Tag::HtmlBlock) => count_code(&body[range.clone()], &mut code_block),
@@ -256,7 +298,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     }
     if let Some(done) = text {
         let editable = !heading && code_block + code_inline == 0;
-        bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
+        prose_urls(body, done, editable, &mut unread, &mut quoted, &mut links);
     }
     links.extend(definitions.into_iter().filter_map(|(name, mut link)| {
         // An image shows no heading, and without a use nothing is broken.
