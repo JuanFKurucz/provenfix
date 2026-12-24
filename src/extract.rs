@@ -548,6 +548,68 @@ const RST_CODE: [&str; 17] = [
     "prompt",
 ];
 
+/// Directives whose content is prose, besides those of a domain, such as
+/// `py:function`. Extensions add others for code, so only these are edited.
+const RST_PROSE: &[&str] = &[
+    "admonition",
+    "attention",
+    "caution",
+    "danger",
+    "error",
+    "hint",
+    "important",
+    "note",
+    "tip",
+    "warning",
+    "seealso",
+    "todo",
+    "deprecated",
+    "versionadded",
+    "versionchanged",
+    "versionremoved",
+    "container",
+    "compound",
+    "topic",
+    "sidebar",
+    "epigraph",
+    "highlights",
+    "pull-quote",
+    "rubric",
+    "centered",
+    "class",
+    "rst-class",
+    "only",
+    "hlist",
+    "glossary",
+    "image",
+    "figure",
+    "table",
+    "list-table",
+    "csv-table",
+    "replace",
+    "contents",
+    "toctree",
+    "footer",
+    "header",
+    "function",
+    "method",
+    "module",
+    "attribute",
+    "data",
+    "exception",
+    "option",
+    "envvar",
+    "tab",
+    "tabs",
+    "group-tab",
+    "tab-set",
+    "tab-item",
+    "grid",
+    "card",
+    "grid-item-card",
+    "dropdown",
+];
+
 /// Extracts `http` and `https` links from reStructuredText, ignoring literal
 /// blocks, inline literals and doctest blocks.
 pub fn rst(source: &str) -> Vec<Link> {
@@ -560,6 +622,8 @@ pub fn rst(source: &str) -> Vec<Link> {
     let (mut doctest, mut code) = (false, false);
     // Whether the literal block of a `::` has had no content yet.
     let mut expected = false;
+    // Indentation of the directive whose content may be code.
+    let mut unknown: Option<usize> = None;
     // End of the last plain address that was skipped.
     let mut unread = 0;
     // Indentation of a target whose address starts on the next line.
@@ -587,6 +651,7 @@ pub fn rst(source: &str) -> Vec<Link> {
             doctest |= std::mem::take(&mut expected)
                 && trimmed.starts_with(|c: char| c.is_ascii_punctuation());
         }
+        unknown = unknown.filter(|outer| indent > *outer);
         doctest |= trimmed.starts_with(">>>");
         if doctest {
             continue;
@@ -604,6 +669,11 @@ pub fn rst(source: &str) -> Vec<Link> {
                 .and_then(|rest| rest.split_once("| "))
                 .map_or(directive, |(_, rest)| rest);
             let (name, kind) = directive.split_once("::").unwrap_or_default();
+            let prose = |p: &&str| p.eq_ignore_ascii_case(name);
+            let named = !name.is_empty() && !name.contains([' ', ':', '`']);
+            if unknown.is_none() && named && !RST_PROSE.iter().any(prose) {
+                unknown = Some(indent);
+            }
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {
                 literal = Some(indent);
                 if name.eq_ignore_ascii_case("raw") && kind.trim().eq_ignore_ascii_case("html") {
@@ -648,7 +718,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                 links.push(Link {
                     range: start + at..start + at + url.len(),
                     url: url.to_owned(),
-                    editable: !in_table,
+                    editable: !in_table && unknown.is_none(),
                 });
             }
             if wrapped {
@@ -661,7 +731,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         let title = rule.len() > 1
             && rule.as_bytes()[0].is_ascii_punctuation()
             && run_length(rule.as_bytes(), rule.as_bytes()[0]) == rule.len();
-        let editable = !title && !in_table;
+        let editable = !title && !in_table && unknown.is_none();
         let first = links.len();
         let mut at = 0;
         for (mark, _) in line.match_indices("``") {
