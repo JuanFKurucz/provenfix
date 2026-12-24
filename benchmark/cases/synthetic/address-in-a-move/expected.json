@@ -1,0 +1,36 @@
+{
+  "about": "The line tells that the address changed. With the new address in both places it says nothing.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/guide",
+      "nth": 1,
+      "kind": "address",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/guide/",
+      "kind": "address",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "https://a.example/guide",
+      "nth": 1,
+      "kind": "web",
+      "answer": "fine"
+    },
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "https://a.example/guide/",
+      "kind": "web",
+      "answer": "fine"
+    }
+  ]
+}

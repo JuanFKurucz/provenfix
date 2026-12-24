@@ -1,0 +1,3 @@
+[Manual](https://a.example/user guide.pdf)
+
+[m]: https://a.example/user guide.pdf

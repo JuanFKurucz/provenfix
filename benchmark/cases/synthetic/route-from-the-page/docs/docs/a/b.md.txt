@@ -1,0 +1,3 @@
+<a id="Foo_Bar"></a>
+
+Some text.

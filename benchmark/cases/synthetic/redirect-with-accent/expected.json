@@ -1,0 +1,15 @@
+{
+  "about": "The page moved to the same address with a slash. The letters that people can read must stay as they are.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "https://a.example/Ñandú",
+      "kind": "web",
+      "answer": "repair",
+      "to": "https://a.example/Ñandú/",
+      "works": true
+    }
+  ]
+}

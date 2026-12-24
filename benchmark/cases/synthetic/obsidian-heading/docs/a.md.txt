@@ -1,0 +1,3 @@
+[x](b.md#Getting%20Started)
+
+[y](b.md#^getting-started)

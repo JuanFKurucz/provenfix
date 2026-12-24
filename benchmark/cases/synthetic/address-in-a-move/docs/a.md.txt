@@ -1,0 +1,3 @@
+The guide moved from https://a.example/guide to https://a.example/guide/ today.
+
+Replace [the old one](https://a.example/guide) with [the new one](https://a.example/guide/).
