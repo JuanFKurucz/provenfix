@@ -3,7 +3,7 @@
 provenfix is a code and documentation quality tool. Its first feature, and so
 far its only one, is link fixes: it finds broken links in Markdown, MDX and
 reStructuredText, and looks for proof of the new address before it rewrites one.
-It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists the cases
+It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists cases
 where it still makes a wrong edit, so read the diff before you apply it.
 
 There is also a GitHub Action that keeps one pull request with the fixes open. It
@@ -214,8 +214,8 @@ For a new hook that runs both checks, use
 ## What counts as proof
 
 Here and in the reports, *proven* means that a repair meets one of the rules
-below. A rule can still be wrong:
-[known-wrong.txt](benchmark/known-wrong.txt) lists the known cases.
+below. A rule can still be wrong, as in the cases of
+[known-wrong.txt](benchmark/known-wrong.txt).
 
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes or HTML
