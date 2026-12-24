@@ -29,7 +29,7 @@ tree with the same server answers gives the same result.
 
 ## Install
 
-provenfix needs a Rust toolchain with edition 2024 support.
+provenfix needs Rust 1.88 or newer.
 
 ```sh
 cargo install --locked --git https://github.com/JuanFKurucz/provenfix
@@ -391,6 +391,9 @@ redirect. **Read the pull request before merging it.**
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
+- Web addresses with `{` or `}` are templates, and `localhost`, `example.com`,
+  `example.net`, `example.org` and names under them or ending in `.test`,
+  `.example` or `.invalid` are examples. They are neither requested nor changed.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.

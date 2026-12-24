@@ -1,8 +1,10 @@
 //! Applies proven fixes. Only the bytes of each link change; line endings,
 //! byte order marks and everything else stay as they were.
 
+use crate::check::still_proven;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
@@ -30,6 +32,8 @@ pub struct Change<'a> {
     pub before: &'a str,
     /// Content with every proven fix applied.
     pub after: String,
+    /// Address and replacement of each fix, to prove again before writing.
+    fixes: Vec<(&'a str, &'a str)>,
 }
 
 /// The documents a report would change.
@@ -53,6 +57,13 @@ pub fn changes(report: &Report) -> Vec<Change<'_>> {
                 file,
                 before,
                 after: apply(before, &edits),
+                fixes: findings
+                    .iter()
+                    .filter_map(|f| match &f.verdict {
+                        Verdict::Fix { new, .. } => Some((f.url.as_str(), new.as_str())),
+                        _ => None,
+                    })
+                    .collect(),
             })
         })
         .collect()
@@ -95,7 +106,8 @@ fn diff_path(prefix: &str, path: &Path) -> String {
 }
 
 /// Writes the changes below `root`. Refuses, before writing anything, if a
-/// file is no longer the regular file that was scanned.
+/// file is no longer the regular file that was scanned, or if a local link
+/// would not get the same repair now, because its target changed.
 pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
     let root = root.canonicalize()?;
     let mut targets: Vec<(PathBuf, &str)> = Vec::new();
@@ -110,6 +122,18 @@ pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
             );
         }
         targets.push((path, &change.after));
+    }
+    let mut anchors = HashMap::new();
+    for ((path, _), change) in targets.iter().zip(changes) {
+        for (url, new) in &change.fixes {
+            if !still_proven(&root, path, url, new, &mut anchors) {
+                return Err(format!(
+                    "{}: the target of {url} changed during the run; nothing written",
+                    path.display()
+                )
+                .into());
+            }
+        }
     }
     for (path, content) in targets {
         fs::write(path, content)?;
