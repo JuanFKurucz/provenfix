@@ -1,21 +1,40 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
-use crate::extract::{RawText, Scan, has_raw_text, html_attributes, markdown_options, strip_bom};
+use crate::extract::{RawText, Scan, body_options, has_raw_text, html_attributes, strip_front};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+
+/// Why an anchor may be proposed.
+#[derive(Debug)]
+struct Proof {
+    /// The [`key`] of the heading or id that the anchor belongs to.
+    key: String,
+    /// All generators known here give this heading the same anchor.
+    plain: bool,
+}
 
 /// The anchors a Markdown document offers.
 #[derive(Debug, Default)]
 pub struct Anchors {
     /// Anchors that may be proposed as a replacement.
-    canonical: BTreeSet<String>,
+    canonical: BTreeMap<String, Proof>,
     /// Spellings other renderers generate; accepted, never proposed.
     variants: HashSet<String>,
-    /// Anchors that may exist, such as those in what looks like a comment. They
-    /// prove nothing, but one that is similar to a repair makes it uncertain.
-    rivals: HashSet<String>,
+    /// Spellings that count only if the site is not built like GitHub's.
+    foreign: HashSet<String>,
+    /// Anchors that may exist, such as those in what looks like a comment, with
+    /// their keys. They prove nothing, but one that is similar to a repair makes
+    /// it uncertain.
+    rivals: HashSet<(String, String)>,
+    /// Words that may be ids in a form that is not read, such as `id={"x"}`.
+    declared: HashSet<String>,
     /// An `id` or `name` could not be read, so any link may be valid.
     unreadable: bool,
+    /// The document includes another one, which may have the anchor.
+    pub(crate) partial: bool,
+    /// The site is built by a generator with its own anchor rules.
+    pub(crate) other_generator: bool,
 }
 
 impl Anchors {
@@ -43,25 +62,36 @@ impl Anchors {
     /// Proposes only what another reading of the document has too. An anchor
     /// that only the other one has makes a similar repair uncertain.
     fn confirm(&mut self, other: Self) {
-        let (agreed, doubtful) = std::mem::take(&mut self.canonical)
-            .into_iter()
-            .partition(|a| other.canonical.contains(a));
-        self.canonical = agreed;
-        for anchor in doubtful {
-            self.add(anchor, true);
+        for (anchor, proof) in std::mem::take(&mut self.canonical) {
+            if other.canonical.contains_key(&anchor) {
+                self.canonical.insert(anchor, proof);
+            } else {
+                self.hide(anchor, proof.key);
+            }
         }
-        let more = other.variants.into_iter();
-        self.rivals
-            .extend(more.filter(|a| !self.variants.contains(a)));
-        self.rivals.extend(other.canonical);
+        for anchor in other.variants {
+            if !self.variants.contains(&anchor) {
+                let key = key(&anchor);
+                self.rivals.insert((anchor, key));
+            }
+        }
+        let more = other.canonical.into_iter();
+        self.rivals.extend(more.map(|(a, proof)| (a, proof.key)));
         self.rivals.extend(other.rivals);
+        self.foreign.extend(other.foreign);
+        self.declared.extend(other.declared);
+        self.partial |= other.partial;
     }
 
     fn collect(scan: &Scan, mdx: bool, skip_raw: bool) -> Self {
-        let (bom, body) = strip_bom(&scan.text);
+        let (bom, body) = strip_front(&scan.text);
         // Where the values that were read start.
         let mut read = HashSet::new();
-        let mut anchors = Self::default();
+        let mut anchors = Self {
+            declared: declared(&scan.text),
+            partial: scan.text.lines().any(includes),
+            ..Self::default()
+        };
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut heading: Option<String> = None;
         let mut image = 0usize;
@@ -73,17 +103,30 @@ impl Anchors {
         };
         // The current heading is in a raw text element or a possible comment.
         let mut hidden = false;
-        for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
+        // Something in the heading is not read like GitHub or a generator does.
+        let mut unsure = false;
+        for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
                     heading = Some(String::new());
+                    unsure = false;
                     hidden = range.start < raw.until || scan.in_doubt(range.start + bom);
                     if let Some(id) = id {
-                        anchors.add(id.into_string(), hidden);
+                        anchors.add_id(id.into_string(), hidden);
                     }
                 }
                 Event::End(TagEnd::Heading(_)) => {
                     if let Some(text) = heading.take() {
+                        // Braces are text on GitHub and hold an id elsewhere.
+                        let braces = body[range.clone()].rfind('{').map(|at| {
+                            let rest = &body[range.start + at..range.end];
+                            rest.split('}').next().unwrap_or_default()
+                        });
+                        if let Some(braces) = braces {
+                            let whole = format!("{} {braces}", text.trim());
+                            anchors.variants.insert(slug(&whole));
+                        }
+                        let hidden = hidden || unsure || braces.is_some();
                         anchors.add_heading(&text, hidden, &mut seen);
                     }
                 }
@@ -94,21 +137,35 @@ impl Anchors {
                         h.push_str(&t);
                     }
                 }
+                Event::FootnoteReference(_) => unsure = true,
                 Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
+                    unsure = true;
+                    for text in html_headings(body, &range) {
+                        anchors.hide(slug(&text), key(&text));
+                    }
                     let names = &["id", "name"];
                     let mut found = Vec::new();
                     // GitHub escapes raw text tags, which makes their content real.
                     html_attributes(body, range.clone(), quotes, names, None, &mut found);
                     read.extend(found.iter().map(|l| l.range.start + bom));
                     for link in found.drain(..) {
-                        anchors.add(link.url, true);
+                        let key = key(&link.url);
+                        anchors.hide(link.url, key);
                     }
+                    let start = range.start;
                     anchors.unreadable |=
                         html_attributes(body, range, quotes, names, Some(&mut raw), &mut found);
+                    let mut previous = None;
                     for link in found {
                         // An unquoted value could be text in a script.
                         let hidden = !link.editable || scan.in_doubt(link.range.start + bom);
-                        anchors.add(link.url, hidden);
+                        // A browser reads the first of two equal attributes, and
+                        // `name` only on a link.
+                        let attribute = attribute(body, start, link.range.start);
+                        let counts = attribute.is_some_and(|(_, name, a)| a || !name)
+                            && attribute != previous;
+                        previous = attribute;
+                        anchors.add_id(link.url, hidden || !counts);
                     }
                 }
                 Event::Start(Tag::BlockQuote(_)) => quotes += 1,
@@ -121,77 +178,276 @@ impl Anchors {
         anchors
     }
 
-    fn add(&mut self, anchor: String, hidden: bool) {
+    fn add_id(&mut self, id: String, hidden: bool) {
+        let key = key(&id);
         if hidden {
-            self.rivals.insert(anchor.clone());
-            self.variants.insert(anchor);
+            self.hide(id, key);
         } else {
-            self.canonical.insert(anchor);
+            self.canonical.insert(id, Proof { key, plain: true });
         }
+    }
+
+    /// Accepts an anchor that must not be proposed.
+    fn hide(&mut self, anchor: String, key: String) {
+        self.rivals.insert((anchor.clone(), key));
+        self.variants.insert(anchor);
     }
 
     fn add_heading(&mut self, text: &str, hidden: bool, seen: &mut HashMap<String, usize>) {
         let base = slug(text);
         let mut unique = base.clone();
+        let mut number = 0;
         while seen.contains_key(&unique) {
             let n = seen.entry(base.clone()).or_default();
             *n += 1;
+            number = *n;
             unique = format!("{base}-{n}");
         }
         seen.insert(unique.clone(), 0);
+        let join = |s: &str, trim: bool| {
+            let mut joined = String::new();
+            for c in s.chars() {
+                if c != '-' || !joined.ends_with('-') {
+                    joined.push(c);
+                }
+            }
+            if trim {
+                joined = joined.trim_matches('-').to_owned();
+            }
+            joined
+        };
         // Python-Markdown (MkDocs) collapses runs of separators.
-        let collapsed: Vec<&str> = unique.split('-').filter(|p| !p.is_empty()).collect();
-        self.variants.insert(collapsed.join("-"));
-        self.add(unique, hidden);
+        self.variants.insert(join(&unique, true));
+        self.variants.insert(join(&unique, false));
+        // GitHub keeps the space next to a tag or comment that shows nothing.
+        self.variants.insert(slug_untrimmed(text));
+        if number > 0 {
+            let first = join(&base, false);
+            self.foreign.insert(format!("{first}_{number}"));
+        }
+        // VitePress puts a hyphen for each sign, and `_` before a first digit.
+        let signs = |c: char| if c.is_alphanumeric() { c } else { '-' };
+        let vitepress: String = text.to_lowercase().chars().map(signs).collect();
+        let vitepress = join(&vitepress, true);
+        let digit = vitepress.starts_with(|c: char| c.is_ascii_digit());
+        // kramdown (Jekyll) starts with the first letter.
+        let letter = base.trim_start_matches(|c: char| !c.is_alphabetic());
+        self.foreign.insert(letter.to_owned());
+        self.foreign.insert(if digit {
+            format!("_{vitepress}")
+        } else {
+            vitepress
+        });
+        // The renderers differ in which of these characters they keep.
+        let unsure = |c: char| !c.is_ascii() && !c.is_alphabetic() && !removed(c) && !joins(c);
+        let hidden = hidden || text.chars().any(unsure);
+        if text.chars().any(unsure) {
+            let all = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii();
+            let kept = text.trim().to_lowercase().replace(' ', "-");
+            self.variants
+                .insert(kept.chars().filter(|&c| all(c)).collect());
+        }
+        // The number of a repeated heading depends on the ones before it.
+        if hidden || number > 0 {
+            let key = key(if number > 0 { &unique } else { text });
+            self.hide(unique, key);
+        } else {
+            let plain = text.starts_with(|c: char| c.is_ascii_alphabetic())
+                && text
+                    .split(' ')
+                    .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric()));
+            let key = key(text);
+            self.canonical.insert(unique, Proof { key, plain });
+        }
     }
 
     /// Whether a (percent-decoded) fragment resolves in this document.
     pub fn contains(&self, fragment: &str) -> bool {
-        let fragment = fragment.strip_prefix("user-content-").unwrap_or(fragment);
-        let line_reference = fragment
-            .strip_prefix('L')
-            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+        // `#id:~:text=...` names an id and a text to highlight.
+        let fragment = fragment.split(":~:").next().unwrap_or_default();
+        let has = |anchor: &str| {
+            self.canonical.contains_key(anchor)
+                || self.variants.contains(anchor)
+                || (self.other_generator && self.foreign.contains(anchor))
+        };
         fragment.is_empty()
             || fragment == "top"
-            || fragment.starts_with(":~:")
-            || line_reference
-            || self.canonical.contains(fragment)
-            || self.variants.contains(fragment)
+            || is_line_reference(fragment)
+            || has(fragment)
+            || fragment.strip_prefix("user-content-").is_some_and(has)
     }
 
-    /// The only anchor spelling the same letters and digits as `fragment`,
-    /// ignoring case and punctuation. `None` when there are zero or several,
-    /// also counting those that only may exist, or when the document has an `id` or `name` that could not be read.
+    /// The only anchor whose heading or id has the same letters, digits and
+    /// signs as `fragment`. `None` when there are zero or several, also counting
+    /// those that only may exist, or when the document has an id that could not
+    /// be read.
     pub fn candidate(&self, fragment: &str) -> Option<&str> {
-        if self.unreadable {
+        if self.unreadable || self.partial || self.declared.contains(fragment) {
             return None;
         }
-        let wanted = letters(fragment);
-        let mut matches = self.canonical.iter().filter(|a| letters(a) == wanted);
-        match (wanted.is_empty(), matches.next(), matches.next()) {
-            (false, Some(only), None) => {
-                let mut rivals = self.rivals.iter().filter(|a| *a != only);
-                (!rivals.any(|a| letters(a) == wanted)).then_some(only)
+        let wanted = key(fragment);
+        if !wanted.contains(char::is_alphanumeric) {
+            return None;
+        }
+        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
+        let mut matches = self.canonical.iter().filter(|(a, p)| same(a, &p.key));
+        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+            return None;
+        };
+        let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        (!rival && (proof.plain || !self.other_generator)).then_some(only)
+    }
+}
+
+/// `L10`, `L10C2`, `L10-L20` or `L10C2-L20C4`, which name lines of a file.
+fn is_line_reference(fragment: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let place = |s: &str| {
+        let (line, column) = s.split_once('C').unwrap_or((s, "1"));
+        number(line) && number(column)
+    };
+    fragment.strip_prefix('L').is_some_and(|rest| {
+        let (from, to) = rest.split_once('-').unwrap_or((rest, "1"));
+        place(from) && place(to.strip_prefix('L').unwrap_or(to))
+    })
+}
+
+/// Whether the line includes another document.
+fn includes(line: &str) -> bool {
+    let line = line.trim_start();
+    (line.starts_with("import ") && line.contains(".md"))
+        || [
+            "--8<--",
+            "{{#include",
+            "{% include",
+            "{{< include",
+            "<!--@include:",
+            "<!-- @include:",
+            "```{include}",
+            ":::{include}",
+        ]
+        .iter()
+        .any(|start| line.starts_with(start))
+}
+
+/// The words right after a quote, `=` or `{#`, where an id would be.
+fn declared(source: &str) -> HashSet<String> {
+    let ends = |c: char| c.is_whitespace() || "\"'`<>{}=".contains(c);
+    let mut words = HashSet::new();
+    let mut previous = ' ';
+    for (at, c) in source.char_indices() {
+        let opens = matches!(c, '"' | '\'' | '=') || (previous == '{' && matches!(c, '#' | '`'));
+        previous = c;
+        if opens {
+            let word = source[at + 1..].split(ends).next().unwrap_or_default();
+            if !word.is_empty() {
+                words.insert(word.to_owned());
             }
-            _ => None,
         }
     }
+    words
+}
+
+/// The text of the `<h1>` to `<h6>` elements that open in `range`.
+fn html_headings(body: &str, range: &Range<usize>) -> Vec<String> {
+    let html = &body[range.clone()];
+    let mut found = Vec::new();
+    for (at, _) in html.match_indices(['h', 'H']) {
+        let bytes = &html.as_bytes()[..];
+        let level = matches!(bytes.get(at + 1), Some(b'1'..=b'6'));
+        let ends = matches!(bytes.get(at + 2), Some(b) if b.is_ascii_whitespace() || *b == b'>');
+        if at == 0 || bytes[at - 1] != b'<' || !level || !ends {
+            continue;
+        }
+        // shortcut: a longer heading is not seen, raise it if one turns up.
+        let text = body[range.start + at..]
+            .chars()
+            .take(1000)
+            .collect::<String>();
+        let text = text.split("</h").next().unwrap_or_default();
+        let shown: String = text
+            .split('<')
+            .filter_map(|part| part.split_once('>').map(|(_, shown)| shown))
+            .collect();
+        found.push(shown.trim().to_owned());
+    }
+    found
+}
+
+/// For the attribute value at `at`: where its tag starts, whether the attribute
+/// is `name`, and whether the tag is `<a>`.
+fn attribute(body: &str, from: usize, at: usize) -> Option<(usize, bool, bool)> {
+    let bytes = body.as_bytes();
+    // shortcut: ids further into a tag are not proposed, raise it if one is.
+    let from = from.max(at.saturating_sub(1000));
+    let tag = from + bytes[from..at].iter().rposition(|&b| b == b'<')?;
+    let before = bytes[tag..at].trim_ascii_end();
+    let before = before
+        .strip_suffix(b"\"")
+        .or(before.strip_suffix(b"'"))
+        .unwrap_or(before)
+        .trim_ascii_end();
+    let before = before.strip_suffix(b"=")?.trim_ascii_end();
+    let name = before.len() >= 4 && before[before.len() - 4..].eq_ignore_ascii_case(b"name");
+    let link = matches!(bytes.get(tag + 1), Some(b'a' | b'A'))
+        && bytes.get(tag + 2).is_some_and(u8::is_ascii_whitespace);
+    Some((tag, name, link))
 }
 
 /// GitHub's heading slug, without the duplicate suffix.
 pub fn slug(heading: &str) -> String {
+    slug_untrimmed(heading.trim())
+}
+
+fn slug_untrimmed(heading: &str) -> String {
     heading
-        .trim()
         .to_lowercase()
         .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .filter(|&c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') || joins(c))
         .map(|c| if c == ' ' { '-' } else { c })
         .collect()
 }
 
-fn letters(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect()
+/// Accents written as their own character and the emoji selector, which GitHub
+/// keeps.
+fn joins(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{fe0f}')
+}
+
+/// Punctuation, symbols and emoji that all renderers here drop.
+fn removed(c: char) -> bool {
+    matches!(c,
+        '\u{a1}'..='\u{a9}' | '\u{ab}'..='\u{b1}' | '\u{b4}' | '\u{b6}'..='\u{b8}'
+        | '\u{bb}' | '\u{bf}' | '\u{d7}' | '\u{f7}' | '\u{2010}'..='\u{2027}'
+        | '\u{2030}'..='\u{205e}' | '\u{20a0}'..='\u{20cf}' | '\u{2190}'..='\u{23ff}'
+        | '\u{2500}'..='\u{2bff}' | '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}'
+        | '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{1f000}'..='\u{1faff}')
+}
+
+/// What must be equal in a link and in the heading or id that it means: the
+/// letters and digits without case, where numbers split, a minus before a
+/// number, and `+` and `#`, as in C++ and C#.
+fn key(s: &str) -> String {
+    let mut key = String::new();
+    let mut split = false;
+    let mut chars = s.chars().flat_map(char::to_lowercase).peekable();
+    let mut previous = ' ';
+    while let Some(c) = chars.next() {
+        let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
+        if c.is_alphanumeric() || joins(c) && c != '\u{fe0f}' {
+            if split && c.is_numeric() && digit(key.chars().next_back()) {
+                key.push('.');
+            }
+            key.push(c);
+            split = false;
+        } else {
+            split = true;
+            let minus = c == '-' && !previous.is_alphanumeric() && digit(chars.peek().copied());
+            if minus || matches!(c, '+' | '#') {
+                key.push(c);
+            }
+        }
+        previous = c;
+    }
+    key
 }

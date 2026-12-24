@@ -392,6 +392,34 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// Checks a link to a file in the tree, including its heading anchor.
+/// Whether the site that holds `file` is built by a generator whose anchors
+/// differ from GitHub's.
+fn other_generator(tree: &Tree<'_>, file: &Path) -> bool {
+    const CONFIG: [&str; 14] = [
+        "mkdocs.yml",
+        "mkdocs.yaml",
+        "_config.yml",
+        "_config.yaml",
+        "book.toml",
+        "conf.py",
+        "hugo.toml",
+        "hugo.yaml",
+        "antora.yml",
+        "_quarto.yml",
+        ".vitepress/config.js",
+        ".vitepress/config.mjs",
+        ".vitepress/config.ts",
+        ".vitepress/config.mts",
+    ];
+    let has = |folder: &Path| CONFIG.iter().any(|name| tree.is_file(&folder.join(name)));
+    // The configuration is often next to the scanned folder, as in `docs`.
+    file.ancestors()
+        .skip(1)
+        .take_while(|folder| folder.starts_with(tree.root()))
+        .any(has)
+        || (matches!(tree, Tree::Disk(_)) && tree.root().parent().is_some_and(has))
+}
+
 fn local(
     tree: &Tree<'_>,
     file: &Path,
@@ -436,7 +464,19 @@ fn local(
             candidates.push(target.with_extension(extension));
         }
     }
-    let Some(real) = candidates.iter().find_map(|c| tree.resolve(c)) else {
+    // An exact file name leaves no doubt.
+    let mut found: Vec<PathBuf> = Vec::new();
+    for candidate in &candidates {
+        if let Some(real) = tree.resolve(candidate)
+            && !found.contains(&real)
+        {
+            found.push(real);
+            if candidate == &target {
+                break;
+            }
+        }
+    }
+    let Some(real) = found.first().cloned() else {
         return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
@@ -451,25 +491,58 @@ fn local(
     let Some(fragment) = fragment else {
         return Verdict::Ok;
     };
+    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
     let anchors = cache.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
-        Some(if has_extension(&real, &["mdx"]) {
+        let mut anchors = if has_extension(&real, &["mdx"]) {
             Anchors::of_mdx(&source)
         } else {
             Anchors::of(&source)
-        })
+        };
+        anchors.other_generator = other_generator(tree, &real);
+        Some(anchors)
     });
     let Some(anchors) = anchors else {
         return Verdict::Unverified("the target file cannot be read".into());
     };
-    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     if anchors.contains(&wanted) {
         return Verdict::Ok;
     }
-    let name = real.strip_prefix(root).unwrap_or(&real).to_string_lossy();
+    let name = |real: &Path| {
+        let name = real.strip_prefix(root).unwrap_or(real);
+        name.to_string_lossy().into_owned()
+    };
+    if let [first, second, ..] = &found[..] {
+        return Verdict::Broken(format!(
+            "no anchor #{wanted} in {}, and {} can also be the target",
+            name(first),
+            name(second)
+        ));
+    }
+    let name = name(&real);
+    if anchors.partial {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but it includes another document"
+        ));
+    }
+    // The page that includes such a part may have the anchor.
+    let part = real
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with('_'));
+    if part && path.is_empty() {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, which is a part of other pages"
+        ));
+    }
+    // GitHub starts at the root of the repository, a site at its own root.
+    if rooted && tree.resolve(&root.join(".git")).is_none() && matches!(tree, Tree::Disk(_)) {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but the path may start at another folder"
+        ));
+    }
     match anchors.candidate(&wanted) {
         Some(anchor)
             if anchor

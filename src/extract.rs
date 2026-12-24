@@ -31,6 +31,13 @@ pub(crate) fn markdown_options() -> Options {
         | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
 }
 
+/// The options for text whose frontmatter was split off by [`strip_front`].
+pub(crate) fn body_options() -> Options {
+    markdown_options()
+        - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        - Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+}
+
 /// Splits off a UTF-8 byte order mark, returning its length and the rest.
 pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
     match source.strip_prefix('\u{feff}') {
@@ -39,7 +46,15 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
     }
 }
 
-/// Extracts links from MDX: like [`markdown`], without comments in braces.
+/// Splits off the byte order mark and the frontmatter. The Markdown parser
+/// would take two rules in the middle of a page for frontmatter too.
+pub(crate) fn strip_front(source: &str) -> (usize, &str) {
+    let at = frontmatter_end(source, strip_bom(source).0);
+    (at, &source[at..])
+}
+
+/// Extracts links from MDX: like [`markdown`], without comments in braces and
+/// without the strings of `import` and `export` statements.
 pub fn mdx(source: &str) -> Vec<Link> {
     let scan = Scan::new(source, true);
     let mut found = links(&scan.text, true, true);
@@ -54,6 +69,24 @@ pub fn mdx(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, true, false));
     }
+    let mut code = Vec::new();
+    let (mut at, body) = strip_front(source);
+    let (mut start, mut statement) = (true, false);
+    for line in body.split_inclusive('\n') {
+        let blank = is_blank(line);
+        let opens = line.starts_with("import ") || line.starts_with("export ");
+        statement = !blank && (statement || (start && opens));
+        if statement {
+            code.push(at..at + line.len());
+        }
+        start = blank;
+        at += line.len();
+    }
+    found.retain(|link| {
+        let next = code.partition_point(|range| range.end <= link.range.start);
+        code.get(next)
+            .is_none_or(|range| link.range.start < range.start)
+    });
     found
 }
 
@@ -81,8 +114,8 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
 
 /// With `skip_raw`, the content of raw text elements is not read.
 fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
-    let (bom, body) = strip_bom(source);
-    let parser = Parser::new_ext(body, markdown_options());
+    let (bom, body) = strip_front(source);
+    let parser = Parser::new_ext(body, body_options());
     let mut links = Vec::new();
     let mut raw = if skip_raw {
         RawText::new(body, mdx)
@@ -93,12 +126,14 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let mut heading = false;
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
-    for (_, def) in parser.reference_definitions().iter() {
+    let mut definitions = Vec::new();
+    for (name, def) in parser.reference_definitions().iter() {
         let span = def.span.clone();
         let after = after_ref_label(body, &span);
-        links.push(destination(body, span, after, &def.dest));
+        definitions.push((label(name), destination(body, span, after, &def.dest)));
     }
-    let definitions = std::mem::take(&mut links);
+    // Labels used by links, not only by images.
+    let mut used = HashSet::new();
     // Raw text elements, whose content holds no definitions either.
     let mut skipped: Vec<Range<usize>> = Vec::new();
 
@@ -133,14 +168,20 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 Tag::Link {
                     link_type,
                     dest_url,
+                    id,
                     ..
                 }
                 | Tag::Image {
                     link_type,
                     dest_url,
+                    id,
                     ..
                 },
             ) => {
+                let image = body[range.clone()].starts_with('!');
+                if !image && !id.is_empty() {
+                    used.insert(label(&id));
+                }
                 quiet += 1;
                 // Reference uses are checked once, at their definition.
                 let real = range.start >= raw.until;
@@ -151,10 +192,10 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 }
                 // The link text ends at its last child; until a child is seen
                 // it ends right after the opening `[` (or `![`).
-                last_end = range.start + 1 + usize::from(body[range.clone()].starts_with('!'));
+                last_end = range.start + 1 + usize::from(image);
                 open.push((real && link_type == LinkType::Inline).then_some((range, dest_url)));
             }
-            Event::End(TagEnd::Link | TagEnd::Image) => {
+            Event::End(end @ (TagEnd::Link | TagEnd::Image)) => {
                 quiet = quiet.saturating_sub(1);
                 if let Some(Some((element, dest))) = open.pop() {
                     // The destination follows the `](` that closes the text, not
@@ -163,11 +204,13 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                         .get(previous_end..element.end)
                         .is_some_and(|rest| rest.starts_with("]("))
                         .then_some(previous_end + 2);
-                    links.push(destination(body, element, after, &dest));
+                    let mut link = destination(body, element, after, &dest);
+                    link.editable &= end == TagEnd::Link || !names_a_heading(&link.url);
+                    links.push(link);
                 }
             }
-            Event::Start(Tag::CodeBlock(_) | Tag::MetadataBlock(_)) => quiet += 1,
-            Event::End(TagEnd::CodeBlock | TagEnd::MetadataBlock(_)) => {
+            Event::Start(Tag::CodeBlock(_)) => quiet += 1,
+            Event::End(TagEnd::CodeBlock) => {
                 quiet = quiet.saturating_sub(1);
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
@@ -188,11 +231,25 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     if let Some(done) = text {
         bare_urls(body, done, !heading, &mut links);
     }
-    links.extend(definitions.into_iter().filter(|link| {
+    links.extend(definitions.into_iter().filter_map(|(name, mut link)| {
+        // An image shows no heading, and without a use nothing is broken.
+        link.editable &= used.contains(&name) || !names_a_heading(&link.url);
         let at = link.range.start;
         let next = skipped.partition_point(|range| range.end <= at);
-        skipped.get(next).is_none_or(|range| at < range.start)
+        let shown = skipped.get(next).is_none_or(|range| at < range.start);
+        shown.then_some(link)
     }));
+    // Jekyll shows the content of this block as code.
+    for (from, _) in body.match_indices("{% highlight") {
+        let end = body[from..].find("{% endhighlight");
+        let code = from..end.map_or(body.len(), |n| from + n);
+        for link in links.iter_mut().filter(|l| code.contains(&l.range.start)) {
+            link.editable = false;
+        }
+        if end.is_none() {
+            break;
+        }
+    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
@@ -448,10 +505,15 @@ fn frontmatter_end(source: &str, first: usize) -> usize {
     else {
         return first;
     };
+    // A rule is followed by an empty line, frontmatter is not.
+    if lines.clone().next().is_none_or(is_blank) {
+        return first;
+    }
     let mut end = first + open.len();
     for line in lines {
         end += line.len();
-        if line.trim_end() == open.trim_end() {
+        let line = line.trim_end();
+        if line == open.trim_end() || (line == "..." && open.starts_with('-')) {
             return end;
         }
     }
@@ -663,6 +725,17 @@ fn finish(mut links: Vec<Link>, bom: usize) -> Vec<Link> {
     links
 }
 
+/// Whether a repair of this address could only change its anchor.
+fn names_a_heading(url: &str) -> bool {
+    url.contains('#') && !url.starts_with("http")
+}
+
+/// The form in which labels of references are compared.
+fn label(name: &str) -> String {
+    let words: Vec<_> = name.split_whitespace().map(str::to_lowercase).collect();
+    words.join(" ")
+}
+
 /// Finds the byte right after the unescaped `]:` of a reference definition.
 fn after_ref_label(body: &str, span: &Range<usize>) -> Option<usize> {
     let bytes = body.get(span.clone())?.as_bytes();
@@ -823,7 +896,7 @@ impl RawText {
         if !tags.is_empty() {
             let mut tags = tags.into_iter().peekable();
             let mut block = 0;
-            for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
+            for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
                 match event {
                     Event::Start(Tag::HtmlBlock) => block = range.start,
                     Event::InlineHtml(_) => {}
