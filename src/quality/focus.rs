@@ -96,8 +96,8 @@ fn focused(word: &str, mut js: Tokens<'_>) -> bool {
     }
 }
 
-/// The rest of the text, and whether a value came right before it. After a value
-/// `/` divides, and elsewhere it opens a regular expression.
+/// The rest of the text, and whether `/` divides there. After signs and words that
+/// need a value it opens a regular expression.
 #[derive(Clone, Copy)]
 struct Tokens<'a>(&'a str, bool);
 
@@ -114,8 +114,8 @@ impl<'a> Tokens<'a> {
                 break;
             }
         }
-        let after_value = std::mem::replace(&mut self.1, true);
-        if self.0.starts_with('/') && !after_value {
+        let divides = std::mem::replace(&mut self.1, true);
+        if self.0.starts_with('/') && !divides {
             let (mut escaped, mut class) = (false, false);
             let end = self.0[1..]
                 .chars()
@@ -159,9 +159,19 @@ impl<'a> Tokens<'a> {
         };
         let (token, rest) = self.0.split_at(end);
         self.0 = rest;
-        let word = !matches!(
+        // Others, such as `}` and `<`, also come before `/` in JSX.
+        self.1 = !matches!(
             token,
-            "return"
+            "(" | ","
+                | "="
+                | ":"
+                | "["
+                | "&"
+                | "|"
+                | "?"
+                | "{"
+                | ";"
+                | "return"
                 | "typeof"
                 | "case"
                 | "in"
@@ -173,9 +183,7 @@ impl<'a> Tokens<'a> {
                 | "do"
                 | "await"
                 | "yield"
-                | "new"
-        );
-        self.1 = identifier(first) && word || matches!(first, ')' | ']');
+        ) && !(token == "!" && rest.starts_with('/'));
         token
     }
 }
@@ -221,6 +229,10 @@ describe.only("suite", () => {
             "expect(x).toMatch(/don't/);\ntest.only('x', run);",
             "const a = /[/'\"]\\/`/g;\ntest.only('x', run);",
             "const a = b / c; const d = 'e' / 2;\ntest.only('x', run);",
+            "i++ / 2; const s = \"a/b\";\ntest.only('x', run);",
+            "const a = b! / 2; const s = \"a/b\";\ntest.only('x', run);",
+            "r(<Input v={v} /><Link to=\"/home\">x</Link>);\ntest.only('x', run);",
+            "r(<p>x</p> <img src=\"/a.png\" />);\ntest.only('x', run);",
         ] {
             assert_eq!(findings("a.test.js", text).len(), 1, "{text}");
         }
