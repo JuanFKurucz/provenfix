@@ -1,17 +1,21 @@
 # provenfix
 
 provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is proven link fixes: it finds broken links in Markdown, MDX
-and reStructuredText, and rewrites **only the links whose replacement it can
-prove**. Everything else goes into a report. Run it locally, or let its GitHub
-Action keep one pull request with the proven fixes open in your repository.
+far its only one, is link fixes: it finds broken links in Markdown, MDX and
+reStructuredText, and looks for proof of the new address before it rewrites one.
+It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists cases
+where it still makes a wrong edit, so read the diff before you apply it.
+
+There is also a GitHub Action that keeps one pull request with the fixes open. It
+has not been run on GitHub yet
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
 
 The project was called linkmender. If you used it under that name, update the
 command and the `uses:` line, and close any pull request left open from the
 `linkmender/fixes` branch: the Action now uses `provenfix/fixes`.
 
-It is deterministic: no heuristics that guess a destination, no AI, and the same
-tree with the same server answers gives the same result.
+It is deterministic: no AI, and the same tree with the same server answers gives
+the same result.
 
 ## Contents
 
@@ -52,7 +56,7 @@ provenfix check --staged --incoming # include regressions in unchanged pages
 provenfix quality [ROOT]            # offline source and documentation checks
 provenfix quality --staged          # inspect staged blobs only
 provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
-provenfix fix [ROOT]                # apply the proven fixes, print the report
+provenfix fix [ROOT]                # apply the fixes, print the report
 ```
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
@@ -78,16 +82,17 @@ For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
 If a document or the target of a local link changes while `fix` runs, or a
-document cannot be written, it writes nothing and exits 2. Run it again. Each new
-text goes into a temporary file beside its document, `.provenfix-*`, and then takes
-its place, so a document is never empty or cut. If one document changes or fails
-at that last step, it stays as it is and the error names the files that were
-written and the ones that were not. Still, do not save documents while `fix` runs:
-a moment remains between the last look and the change. A file whose owner, group or
-permission bits cannot be kept is not written. A hard link to it keeps the old
-text. Access rules or other data attached to that one file are lost, so if it had
-stricter rules than its folder, others may be able to read it. If `fix` is
-stopped, `.provenfix-*` files can stay: delete them.
+document cannot be written, it writes nothing and exits 2. After a change, run it
+again; for a document that cannot be written, first correct what the error names.
+Each new text goes into a temporary file beside its document, `.provenfix-*`, and
+then takes its place, so a document is never empty or cut. If one document changes
+or fails at that last step, it stays as it is and the error names the files that
+were written and the ones that were not. Still, do not save documents while `fix`
+runs: a moment remains between the last look and the change. A file whose owner,
+group or permission bits cannot be kept is one that cannot be written. A hard link
+to it keeps the old text. Access rules or other data attached to that one file are
+lost, so if it had stricter rules than its folder, others may be able to read it.
+If `fix` is stopped, `.provenfix-*` files can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
@@ -155,8 +160,8 @@ provenfix check --staged
 provenfix install-hook
 ```
 
-Each commit now runs the same read-only check. A broken link or a proven
-repair blocks the commit. Review the report, edit the link, stage your
+Each commit now runs the same read-only check. A broken link or one
+with a repair blocks the commit. Review the report, edit the link, stage your
 correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
@@ -220,6 +225,10 @@ For a new hook that runs both checks, use
 
 ## What counts as proof
 
+Here and in the reports, *proven* means that a repair meets one of the rules
+below. A rule can still be wrong, as in the cases of
+[known-wrong.txt](benchmark/known-wrong.txt).
+
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes, HTML
 entities or an unquoted HTML attribute is reported, never rewritten.
@@ -266,6 +275,11 @@ digits, ignoring case and punctuation: `#Getting_Started` becomes
 `#getting-started`. A renamed heading is not guessed.
 
 ## GitHub Action
+
+The Action has not been run on GitHub yet
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)). Its script is tested
+only on a local repository, with a stand-in for `gh`. What follows is how it is
+meant to work.
 
 Start with a read-only preview. Open the run summary to inspect the
 evidence and patch before granting write access.
@@ -316,8 +330,8 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links, blocked requests and missing totals. Any of these
-  makes the run fail and leaves the PR open. Review the job summary and
+  unverified links, blocked requests, sites that it could not connect to
+  and missing totals. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
@@ -426,7 +440,7 @@ a cold `check` took 711 s, about 6 URLs a second. Most of those URLs are on
 github.com. The original report with the breakdown by finding is unavailable.
 To measure a new run against a local checkout of that revision, use
 `env -u GITHUB_TOKEN provenfix check /path/to/cargo/doc > cargo-report.txt`.
-The final line counts broken links, proven fixes and notes, including
+The final line counts broken links, fixes and notes, including
 refused rewrites. Use `tail -n 1 cargo-report.txt` to inspect the counts.
 
 Time is dominated by the network: requests to one host are spaced 50 ms apart
