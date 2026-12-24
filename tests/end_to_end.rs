@@ -630,7 +630,14 @@ async fn addresses_with_braces_are_never_requested_or_changed() {
         "[x]({base}/{{user}}/a) ![x]({base}/{{user}}/a)\n<a href=\"{base}/{{user}}/a\">x</a>\n\n\
          [r]\n\n[r]: {base}/{{user}}/a\n"
     );
-    let dir = tree(&[("a.md", &source)]);
+    let double = format!("[x]({base}/{{{{VERSION}}}}/guide)\n\n<{base}/{{{{VERSION}}}}/guide>\n");
+    let rst = format!("`x <{base}/{{user}}/a>`_\n\n.. _n: {base}/{{user}}/a\n");
+    let dir = tree(&[
+        ("a.md", &source),
+        ("b.mdx", &source),
+        ("c.md", &double),
+        ("d.rst", &rst),
+    ]);
     let report = run(dir.path(), options()).await.unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
     assert_eq!((report.external, fix::changes(&report).len()), (0, 0));
