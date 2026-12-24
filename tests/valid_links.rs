@@ -12,7 +12,9 @@ const LINK: &str = "[go](#Getting_Started)\n";
 async fn scan(files: &[(&str, &str)]) -> Report {
     let dir = TempDir::new().unwrap();
     for (name, content) in files {
-        fs::write(dir.path().join(name), content).unwrap();
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
     }
     run(dir.path(), provenfix::Options::default())
         .await
@@ -345,6 +347,42 @@ async fn code_samples_in_mdx_are_not_edited() {
         let source = format!("{HEADING}{open}\n\n```mdx\n{{/* a comment */}}\n{LINK}```\n");
         let (_, diff) = outcome("a.mdx", &source).await;
         assert_eq!(diff, "", "{source}");
+    }
+}
+
+/// Docusaurus reads a path without an extension from the address of the page, not
+/// from its folder: <https://docusaurus.io/docs/markdown-features/links>.
+#[tokio::test]
+async fn a_route_of_a_site_is_not_taken_for_a_file() {
+    for (page, link, other, label) in [
+        ("docs/a/x.md", "../b#Foo_Bar", "docs/a/b.md", "UNVERIFIED"),
+        ("docs/a/x.mdx", "../b#Foo_Bar", "docs/a/b.mdx", "UNVERIFIED"),
+        ("docs/a/README.md", "../b#Foo_Bar", "b.md", "UNVERIFIED"),
+        (
+            "docs/a/x.md",
+            "../b#Foo_Bar",
+            "docs/a/b/index.md",
+            "UNVERIFIED",
+        ),
+        ("docs/a/x.md", "../b.md#Foo_Bar", "docs/a/b.md", "FIX"),
+        ("docs/a/x.md", "../b#Foo_Bar", "docs/a/c.md", "FIX"),
+    ] {
+        let source = format!("[x]({link})\n");
+        let files = [
+            (page, &*source),
+            ("docs/b.md", "# Foo Bar\n"),
+            (other, "Text.\n"),
+        ];
+        let report = scan(&files).await;
+        let [finding] = &report.findings[..] else {
+            panic!("{page} {link}: {:?}", report.findings)
+        };
+        let found = match finding.verdict {
+            Verdict::Fix { .. } => "FIX",
+            Verdict::Unverified(_) => "UNVERIFIED",
+            _ => "wrong",
+        };
+        assert_eq!(found, label, "{page} {link}");
     }
 }
 

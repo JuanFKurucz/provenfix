@@ -370,6 +370,9 @@ redirect. **Read the pull request before merging it.**
   repository, also above `ROOT`, and only searched for a few words. Settings in
   another folder, or in a file that the main one imports, are not seen. A
   working anchor can then be reported as broken, or be changed.
+- A site may follow a path without an extension, such as `../b#part`, from the
+  address of the page and not from its folder. If that leads to another page of
+  the tree, a missing anchor is `UNVERIFIED`.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as

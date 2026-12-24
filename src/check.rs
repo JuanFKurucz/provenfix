@@ -732,6 +732,34 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
             "no anchor #{wanted} in {name}, but the path may start at another folder"
         ));
     }
+    // A site gives a page a folder of its own, and an index page that of its
+    // folder. A path without an extension starts there, not at the file.
+    if !rooted && !path.is_empty() && !has_extension(&target, &MARKDOWN) {
+        let page = file.with_extension("");
+        let index = page
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("index") || n.eq_ignore_ascii_case("readme"));
+        let start = if index {
+            file.parent().and_then(Path::parent)
+        } else {
+            Some(&*page)
+        };
+        let other = start.and_then(|start| join_inside(root, start, &path));
+        let another = other.is_some_and(|other| {
+            [".md", ".mdx", "/index.md", "/index.mdx", "/README.md"]
+                .iter()
+                .any(|end| {
+                    let mut other = other.clone().into_os_string();
+                    other.push(end);
+                    tree.resolve(Path::new(&other)).is_some_and(|o| o != real)
+                })
+        });
+        if another {
+            return Verdict::Unverified(format!(
+                "no anchor #{wanted} in {name}, but a site may follow the path to another page"
+            ));
+        }
+    }
     match anchors.candidate(&wanted) {
         Some(anchor)
             if anchor
