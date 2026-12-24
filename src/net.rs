@@ -9,6 +9,7 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER}
 use reqwest::{Method, Response, StatusCode, redirect};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
@@ -21,6 +22,9 @@ const RETRIES: u32 = 2;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Pause for a host whose quota is spent: longer than any run should take.
 const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
+/// Requests in a row, retries included, that a host may leave without an answer
+/// or answer with 429 before it is left alone.
+const MAX_REFUSALS: u32 = 10;
 const GLOBAL_CONCURRENCY: usize = 32;
 const HOST_CONCURRENCY: usize = 8;
 
@@ -37,6 +41,8 @@ pub struct Options {
     pub github_api: Url,
     /// Total time allowed for one request.
     pub timeout: Duration,
+    /// Time after which a run starts no new request.
+    pub time_limit: Duration,
     /// First retry delay; doubles on each further retry.
     pub backoff: Duration,
     /// Minimum spacing between two requests to the same host.
@@ -55,6 +61,7 @@ impl Default for Options {
             github_web: constant("https://github.com"),
             github_api: constant("https://api.github.com"),
             timeout: Duration::from_secs(20),
+            time_limit: Duration::from_secs(15 * 60),
             backoff: Duration::from_millis(500),
             host_interval: Duration::from_millis(50),
             allow_loopback_for_tests: false,
@@ -146,6 +153,10 @@ pub enum Failure {
     BadRedirect,
     /// The host asked to be left alone for longer than a run waits.
     RateLimited,
+    /// Earlier requests to the host got no answer.
+    Silent,
+    /// The run reached its time limit.
+    OutOfTime,
 }
 
 impl std::fmt::Display for Failure {
@@ -156,6 +167,8 @@ impl std::fmt::Display for Failure {
             Self::Timeout => "timed out or connection broke off",
             Self::BadRedirect => "redirect loop or invalid redirect",
             Self::RateLimited => "not requested: the host is rate limiting",
+            Self::Silent => "not requested: the host did not answer earlier requests",
+            Self::OutOfTime => "not checked: the run reached its time limit",
         })
     }
 }
@@ -221,12 +234,17 @@ struct HostGate {
     next: Mutex<Instant>,
     /// Without and with the token, which have separate quotas.
     paused_until: [Mutex<Option<Instant>>; 2],
+    /// Requests without an answer since the last answer.
+    unanswered: AtomicU32,
+    /// Answers with status 429 since the last other answer.
+    limited: AtomicU32,
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
 pub struct Net {
     client: reqwest::Client,
     options: Options,
+    deadline: Instant,
     global: Semaphore,
     hosts: Mutex<HashMap<String, Arc<HostGate>>>,
     refused: Refused,
@@ -257,6 +275,7 @@ impl Net {
             .build()?;
         Ok(Self {
             client,
+            deadline: Instant::now() + options.time_limit,
             options,
             global: Semaphore::new(GLOBAL_CONCURRENCY),
             hosts: Mutex::new(HashMap::new()),
@@ -299,6 +318,8 @@ impl Net {
                     slots: Semaphore::new(HOST_CONCURRENCY),
                     next: Mutex::new(Instant::now()),
                     paused_until: Default::default(),
+                    unanswered: AtomicU32::new(0),
+                    limited: AtomicU32::new(0),
                 })
             })
             .clone()
@@ -326,11 +347,18 @@ impl Net {
                     *next = start + self.options.host_interval;
                     start
                 };
-                tokio::time::sleep_until(start).await;
+                // Many links to one host can queue beyond the end of the run.
+                tokio::time::sleep_until(start.min(self.deadline)).await;
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
+                if gate.unanswered.load(Ordering::Relaxed) >= MAX_REFUSALS {
+                    return Err(Failure::Silent);
+                }
                 let _global = self.global.acquire().await;
+                if Instant::now() >= self.deadline {
+                    return Err(Failure::OutOfTime);
+                }
                 // crates.io, among others, answers 404 unless HTML is accepted.
                 let mut request = self
                     .client
@@ -347,6 +375,22 @@ impl Net {
                     .is_some_and(|h| lock(&self.refused).contains(h))
             {
                 return Err(Failure::Blocked("host resolves to a non-public address"));
+            }
+            match &outcome {
+                Ok(response) => {
+                    gate.unanswered.store(0, Ordering::Relaxed);
+                    if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                        gate.limited.store(0, Ordering::Relaxed);
+                    } else if gate.limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
+                        *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                    }
+                }
+                // Retries count: they wait behind the first request of every
+                // other link, so giving up on one link comes late.
+                Err(Failure::Timeout) => {
+                    gate.unanswered.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(_) => {}
             }
             if let Ok(response) = &outcome
                 && let Some(pause) = pause_asked(response)
@@ -366,7 +410,13 @@ impl Net {
                     tokio::time::sleep(retry_delay(asked, self.options.backoff, attempt)).await;
                     attempt += 1;
                 }
-                _ => return outcome,
+                _ => {
+                    // It still refuses after the retries, so stop asking.
+                    if matches!(&outcome, Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS) {
+                        *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                    }
+                    return outcome;
+                }
             }
         }
     }
