@@ -480,9 +480,13 @@ async fn a_route_of_a_site_is_not_taken_for_a_file() {
 /// The second of two headings with one anchor gets a number.
 #[tokio::test]
 async fn different_headings_with_one_anchor_prove_nothing() {
-    for (first, second, link) in [("foo", "foo()", "#foo()"), ("-f", "-F", "#-F")] {
+    // markdown-it-anchor keeps the signs, so `#foo()` may work on some site.
+    for (first, second, link, label) in [
+        ("foo", "foo()", "#foo()", "UNVERIFIED"),
+        ("-f", "-F", "#-F", "BROKEN"),
+    ] {
         let source = format!("### `{first}`\n\n### `{second}`\n\n[x]({link})\n");
-        assert_unedited("a.md", &source, &[&format!("BROKEN 5 {link}")]).await;
+        assert_unedited("a.md", &source, &[&format!("{label} 5 {link}")]).await;
     }
     // The same heading twice is one text, and a link means the first.
     let source = "## Part One\n\n## Part One\n\n[x](#Part_One)\n";
