@@ -535,8 +535,11 @@ fn code_of_site_generators_has_no_links() {
         let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
         let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
         assert_eq!(marked(markdown(&source)), ["b.md", "c.md"], "{source}");
-        // Without an end, nothing after it is read.
-        let source = format!("[b](b.md)\n\n{open}\n{code}");
+        // Without an end, nothing after it is edited.
+        let source = format!("[b](b.md)\n\n{open}\n[c](c.md)\n");
+        assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
+        // Prose may name the tags.
+        let source = format!("Write `{open}`.\n\n[b](b.md)\n\nThen `{close}`.\n");
         assert_eq!(marked(markdown(&source)), ["b.md"], "{source}");
     }
     // Other tags are not code.

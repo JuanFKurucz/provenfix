@@ -247,9 +247,15 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let shown = skipped.get(next).is_none_or(|range| at < range.start);
         shown.then_some(link)
     }));
-    let code = highlighted(body);
+    let (code, unclosed) = highlighted(body);
     if !code.is_empty() {
         links.retain(|link| !code.iter().any(|block| block.contains(&link.range.start)));
+    }
+    // Nobody can tell what follows, so it is reported and not edited.
+    if let Some(from) = unclosed {
+        for link in links.iter_mut().filter(|l| l.range.start >= from) {
+            link.editable = false;
+        }
     }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
@@ -259,8 +265,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     finish(links, bom)
 }
 
-/// The blocks that Jekyll and Hugo show as code.
-fn highlighted(body: &str) -> Vec<Range<usize>> {
+/// The blocks that Jekyll and Hugo show as code, and where one starts that has
+/// no end. A tag starts its line, because prose may only mention it.
+fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
     let tag = |text: &str| {
         let text = text.trim_start_matches(['-', '<', '%']).trim_start();
         let (text, end) = match text.strip_prefix('/') {
@@ -277,7 +284,14 @@ fn highlighted(body: &str) -> Vec<Range<usize>> {
     let mut blocks = Vec::new();
     let mut open = None;
     let mut last = 0;
+    // How far was read, and whether a tag there is the first text of its line.
+    let (mut seen, mut first) = (0, true);
     for (at, _) in body.match_indices('{') {
+        let part = &body[seen..at];
+        let line = part.rfind('\n').map(|end| &part[end + 1..]);
+        let marks = |c: char| c.is_whitespace() || ">-*+".contains(c);
+        first = (first || line.is_some()) && line.unwrap_or(part).chars().all(marks);
+        seen = at;
         // `{{<` and `{{%` are one tag.
         if at < last {
             continue;
@@ -291,7 +305,7 @@ fn highlighted(body: &str) -> Vec<Range<usize>> {
         };
         last = at + 2;
         match (open, end) {
-            (None, false) => open = Some(at),
+            (None, false) if first => open = Some(at),
             (Some(from), true) => {
                 blocks.push(from..at);
                 open = None;
@@ -299,9 +313,7 @@ fn highlighted(body: &str) -> Vec<Range<usize>> {
             _ => {}
         }
     }
-    // Without an end, nobody can tell what the rest is.
-    blocks.extend(open.map(|from| from..body.len()));
-    blocks
+    (blocks, open)
 }
 
 /// What a pass over the text outside code finds before Markdown is parsed.
