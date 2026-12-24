@@ -8,6 +8,7 @@ use percent_encoding::percent_decode_str;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -47,14 +48,74 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         let (url, verdict) = done?;
         verdicts.insert(url, verdict);
     }
-    for (file, line, link) in remote {
-        match verdicts.get(&link.url) {
+    let left: Vec<_> = (0..remote.len())
+        .map(|i| left_as_written(&remote, i, &report, &verdicts))
+        .collect();
+    for ((file, line, link), left) in remote.into_iter().zip(left) {
+        match left.as_ref().or(verdicts.get(&link.url)) {
             Some(Verdict::Ok) | None => {}
             Some(verdict) => push(&mut report, &file, line, link, verdict.clone()),
         }
     }
 
     Ok(finish(report))
+}
+
+/// Why a proven repair would still harm the text: letters that people can read
+/// get lost, or the text tells about the move and would name one address twice.
+fn left_as_written(
+    remote: &[(PathBuf, usize, Link)],
+    at: usize,
+    report: &Report,
+    verdicts: &BTreeMap<String, Verdict>,
+) -> Option<Verdict> {
+    let new_of = |link: &Link| match verdicts.get(&link.url) {
+        Some(Verdict::Fix { new, .. }) => Some(new.as_str()),
+        _ => None,
+    };
+    let (file, _, link) = &remote[at];
+    let new = new_of(link)?;
+    if !link.url.is_ascii() && new.is_ascii() {
+        let why = format!("moved to {new}, not rewritten: its letters would be encoded");
+        return Some(Verdict::Notice(why));
+    }
+    let source = report.originals.get(file)?;
+    let near = lines_around(source, &link.range);
+    let named = source[near.clone()].match_indices(new).any(|(n, _)| {
+        let start = near.start + n;
+        !link.range.contains(&start) && ends_address(&source[start + new.len()..])
+    });
+    let beside =
+        |other: &&(PathBuf, usize, Link)| other.0 == *file && near.contains(&other.2.range.start);
+    let before = remote[..at].iter().rev().take_while(beside);
+    let after = remote[at + 1..].iter().take_while(beside);
+    let twin = before
+        .chain(after)
+        .any(|(_, _, other)| other.url != link.url && new_of(other) == Some(new));
+    (named || twin).then(|| {
+        let why = "not rewritten: the text beside it would name one address twice";
+        Verdict::Notice(format!("moved to {new}, {why}"))
+    })
+}
+
+/// The lines of `range` and up to two on each side, in the same paragraph.
+fn lines_around(source: &str, range: &Range<usize>) -> Range<usize> {
+    let text = |line: &&str| !line.trim().trim_start_matches(['>', ' ']).is_empty();
+    let start = source[..range.start].rfind('\n').map_or(0, |n| n + 1);
+    let end = source[range.end..]
+        .find('\n')
+        .map_or(source.len(), |n| range.end + n + 1);
+    let above = source[..start].split_inclusive('\n').rev();
+    let below = source[end..].split_inclusive('\n');
+    let above: usize = above.take(2).take_while(text).map(str::len).sum();
+    let below: usize = below.take(2).take_while(text).map(str::len).sum();
+    start - above..end + below
+}
+
+/// Whether an address ends here, apart from the signs of the sentence.
+fn ends_address(rest: &str) -> bool {
+    let next = rest.trim_start_matches(['.', ',', ':', ';', '!', '*', '_']);
+    !next.starts_with(|c: char| c.is_alphanumeric() || "/-~%?#&=+@$".contains(c))
 }
 
 /// Check local links in staged documents against the current Git index.

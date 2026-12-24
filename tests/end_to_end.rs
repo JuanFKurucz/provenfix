@@ -55,6 +55,62 @@ async fn check_one(options: Options, url: &str) -> Verdict {
         .map_or(Verdict::Ok, |f| f.verdict.clone())
 }
 
+/// A text that names the old and the new address tells about the move. With one
+/// address in both places it says nothing.
+#[tokio::test]
+async fn a_text_that_tells_a_move_is_left_alone() {
+    let s = MockServer::start().await;
+    for (from, to) in [("/x", "/x/"), ("/X", "/x/"), ("/y", "/y/"), ("/z/", "/z")] {
+        reply(&s, from, moved(301, to)).await;
+    }
+    reply(&s, "/z", ok()).await;
+    reply(&s, "/x/", ok()).await;
+    reply(&s, "/y/", ok()).await;
+    let at = s.uri();
+    for (source, kept) in [
+        (format!("Moved from {at}/x to {at}/x/ today.\n"), true),
+        (format!("Moved from {at}/x\nto [here]({at}/x/).\n"), true),
+        (format!("|Old|New|\n|-|-|\n|{at}/x|{at}/x/|\n"), true),
+        (format!("> From {at}/x\n> to `{at}/x/`\n"), true),
+        // Both would become the same address.
+        (format!("Renamed from {at}/X to {at}/x\n"), true),
+        // Other addresses, and other paragraphs, say nothing about this one.
+        (format!("See {at}/x and {at}/x again.\n"), false),
+        (format!("See {at}/z/ and {at}/z/, {at}/z.html\n"), false),
+        (format!("From {at}/z/ to {at}/z.\n"), true),
+        (
+            format!("From {at}/x\nfor\nyears\nand years\nto {at}/x/\n"),
+            false,
+        ),
+        (format!("See {at}/x and {at}/y/\n"), false),
+        (format!("See {at}/x and {at}/x/more\n"), false),
+        (format!("See {at}/x\n\nSee {at}/x/\n"), false),
+        (format!("See {at}/x\r\n\r\nSee {at}/x/\r\n"), false),
+    ] {
+        let dir = tree(&[("a.md", &source)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let diff = fix::diff(&fix::changes(&report));
+        assert_eq!(diff.is_empty(), kept, "{source}{:?}", report.findings);
+        let noted = |f: &provenfix::Finding| matches!(&f.verdict, Verdict::Notice(why) if why.contains("moved to"));
+        assert_eq!(report.findings.iter().any(noted), kept, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn letters_that_people_can_read_are_not_encoded() {
+    let s = MockServer::start().await;
+    reply(&s, "/%C3%91", moved(301, "/%C3%91/")).await;
+    reply(&s, "/%C3%91/", ok()).await;
+    let plain = check_one(options(), &format!("{}/Ñ", s.uri())).await;
+    assert!(
+        matches!(&plain, Verdict::Notice(why) if why.contains("/%C3%91/")),
+        "{plain:?}"
+    );
+    // One that is encoded already loses nothing.
+    let encoded = check_one(options(), &format!("{}/%C3%91", s.uri())).await;
+    assert!(matches!(encoded, Verdict::Fix { .. }), "{encoded:?}");
+}
+
 #[tokio::test]
 async fn permanent_redirects() {
     let s = MockServer::start().await;
