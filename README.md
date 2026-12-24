@@ -224,6 +224,13 @@ Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes, HTML
 entities or an unquoted HTML attribute is reported, never rewritten.
 
+A proven new web address is still not written, and is listed as `NOTE`, in two
+cases. The text tells about the move: it names the new address too, on the same
+line or up to two lines away in the same paragraph, or two addresses there would
+become one. Or the link has letters such as `ñ`, which the new address would show
+as `%C3%B1`. If the old address returns 404, the link is listed as `BROKEN`
+instead, with the new address to write by hand.
+
 ### Permanent redirect
 
 Every hop is 301 or 308 and the last answer is 200. Refused when:

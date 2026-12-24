@@ -169,6 +169,10 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     let mut api_note = None;
     if status == 404 || (moved && repository_of(&url) != repository_of(&chain.url)) {
         match github(net, raw, &url).await {
+            Ok(Some(Verdict::Fix { new, evidence })) if status == 404 => {
+                let evidence = evidence + OLD_IS_GONE;
+                return Verdict::Fix { new, evidence };
+            }
             Ok(Some(fix)) => return fix,
             Ok(None) => {}
             Err(note) => api_note = Some(note),
@@ -315,6 +319,9 @@ async fn ask(net: &Net, path: &str) -> ApiAnswer {
     let json = serde_json::from_slice(&body).map_err(|_| "GitHub API answer is not JSON")?;
     Ok(Some((redirected, json)))
 }
+
+/// Ends the evidence for a repair whose old address does not work any more.
+pub(crate) const OLD_IS_GONE: &str = "; the old link returns 404";
 
 /// A GitHub owner, repository or branch name safe to splice into a path.
 fn plain_segment(s: &str) -> bool {

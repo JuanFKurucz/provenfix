@@ -8,6 +8,7 @@ use percent_encoding::percent_decode_str;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -47,14 +48,90 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         let (url, verdict) = done?;
         verdicts.insert(url, verdict);
     }
-    for (file, line, link) in remote {
-        match verdicts.get(&link.url) {
+    let news: Vec<_> = remote
+        .iter()
+        .map(|(_, _, link)| match verdicts.get(&link.url) {
+            Some(Verdict::Fix { new, evidence }) => Some((new.as_str(), evidence.as_str())),
+            _ => None,
+        })
+        .collect();
+    let left: Vec<_> = (0..remote.len())
+        .map(|i| left_as_written(&remote, &news, i, &report))
+        .collect();
+    for ((file, line, link), left) in remote.into_iter().zip(left) {
+        match left.as_ref().or(verdicts.get(&link.url)) {
             Some(Verdict::Ok) | None => {}
             Some(verdict) => push(&mut report, &file, line, link, verdict.clone()),
         }
     }
 
     Ok(finish(report))
+}
+
+/// Why a proven repair would still harm the text: letters that people can read
+/// get lost, or the text tells about the move and would name one address twice.
+/// `news` holds the new address and the evidence for each link of `remote`.
+fn left_as_written(
+    remote: &[(PathBuf, usize, Link)],
+    news: &[Option<(&str, &str)>],
+    at: usize,
+    report: &Report,
+) -> Option<Verdict> {
+    let (file, _, link) = &remote[at];
+    let (new, evidence) = news[at]?;
+    let source = report.originals.get(file)?;
+    let near = lines_around(source, &link.range);
+    let named = || {
+        source[near.clone()].match_indices(new).any(|(n, _)| {
+            let start = near.start + n;
+            !link.range.contains(&start) && ends_address(&source[start + new.len()..])
+        })
+    };
+    let twin = || {
+        let beside = |&i: &usize| remote[i].0 == *file && near.contains(&remote[i].2.range.start);
+        let before = (0..at).rev().take_while(beside);
+        let after = (at + 1..remote.len()).take_while(beside);
+        before
+            .chain(after)
+            .any(|i| news[i].is_some_and(|(n, _)| n == new) && remote[i].2.url != link.url)
+    };
+    let why = if !link.url.is_ascii() && new.is_ascii() {
+        "its letters would be encoded"
+    } else if named() || twin() {
+        "the text beside it would name one address twice"
+    } else {
+        return None;
+    };
+    Some(if evidence.ends_with(prove::OLD_IS_GONE) {
+        Verdict::Broken(format!(
+            "should be {new} ({evidence}), not rewritten: {why}; edit by hand"
+        ))
+    } else {
+        Verdict::Notice(format!("moved to {new}, not rewritten: {why}"))
+    })
+}
+
+/// The lines of `range` and up to two on each side, in the same paragraph.
+/// shortcut: 4 KiB on each side, so that one huge line stays fast. Look further
+/// if real pages tell about a move from more than that away.
+fn lines_around(source: &str, range: &Range<usize>) -> Range<usize> {
+    const REACH: usize = 4096;
+    let text = |line: &&str| !line.trim().trim_start_matches(['>', ' ']).is_empty();
+    let before =
+        &source[source.floor_char_boundary(range.start.saturating_sub(REACH))..range.start];
+    let after = &source[range.end..source.ceil_char_boundary(range.end + REACH)];
+    let (above, start) = before.split_at(before.rfind('\n').map_or(0, |n| n + 1));
+    let (end, below) = after.split_at(after.find('\n').map_or(after.len(), |n| n + 1));
+    let above = above.split_inclusive('\n').rev().take(2).take_while(text);
+    let below = below.split_inclusive('\n').take(2).take_while(text);
+    range.start - start.len() - above.map(str::len).sum::<usize>()
+        ..range.end + end.len() + below.map(str::len).sum::<usize>()
+}
+
+/// Whether an address ends here, apart from the signs of the sentence.
+fn ends_address(rest: &str) -> bool {
+    let next = rest.trim_start_matches(['.', ',', ':', ';', '!', '*', '_']);
+    !next.starts_with(|c: char| c.is_alphanumeric() || "/-~%?#&=+@$".contains(c))
 }
 
 /// Check local links in staged documents against the current Git index.
@@ -301,8 +378,8 @@ fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verd
         Verdict::Fix { new, evidence } if !link.editable => {
             let why =
                 format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
-            // An old web address still redirects; a missing anchor is broken.
-            if is_web(&link.url) {
+            // Most old web addresses still redirect; a missing anchor is broken.
+            if is_web(&link.url) && !evidence.ends_with(prove::OLD_IS_GONE) {
                 Verdict::Notice(why)
             } else {
                 Verdict::Broken(why)
