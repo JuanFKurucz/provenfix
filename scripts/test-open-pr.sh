@@ -330,7 +330,8 @@ for reason in \
   'cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: timed out or connection broke off' \
-  'HTTP 404; GitHub API answered 403 (rate limit or access)'; do
+  'HTTP 404; GitHub API answered 403 (rate limit or access)' \
+  'HTTP 404; GitHub API: not checked: the run reached its time limit'; do
   : >"$GH_LOG"
   REASON="$reason" PROVENFIX="$work/bin/unreachable-report" run && fail "accepted as proof: $reason"
   grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
