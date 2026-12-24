@@ -348,6 +348,25 @@ async fn code_samples_in_mdx_are_not_edited() {
     }
 }
 
+/// Obsidian finds a heading by its text and a block by its name:
+/// <https://obsidian.md/help/links>.
+#[tokio::test]
+async fn links_of_obsidian_are_not_edited() {
+    let source = format!(
+        "{HEADING}Text. ^getting-started\n\n[a](#Getting%20Started) [b](#^getting-started)\n\n\
+         [c](#Gone%20Part) [d](#Getting_Started)\n"
+    );
+    let (found, diff) = outcome("a.md", &source).await;
+    let expected = [
+        "OTHER 5 #Getting%20Started",
+        "OTHER 5 #^getting-started",
+        "BROKEN 7 #Gone%20Part",
+        "FIX 7 #Getting_Started",
+    ];
+    assert_eq!(found, expected);
+    assert!(!diff.contains("+[a]"), "{diff}");
+}
+
 /// A heading or id that only a code sample holds is no proof.
 #[tokio::test]
 async fn anchors_in_mdx_code_samples_are_never_proposed() {

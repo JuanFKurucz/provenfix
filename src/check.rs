@@ -733,6 +733,15 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, cache: &mut Cache) -> Verdict 
         ));
     }
     match anchors.candidate(&wanted) {
+        // The text of a heading, or `^` and the name of a block.
+        candidate
+            if wanted.starts_with('^')
+                || (candidate.is_some() && wanted.contains(char::is_whitespace)) =>
+        {
+            Verdict::Unverified(format!(
+                "no anchor #{wanted} in {name}, but Obsidian writes links like this"
+            ))
+        }
         Some(anchor)
             if anchor
                 .chars()
