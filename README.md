@@ -384,8 +384,9 @@ redirect. **Read the pull request before merging it.**
   containing `*` or `$`, are treated as templates and skipped. So are those that
   go on after a quote, `|`, `^`, a backtick or a backslash, and reST addresses
   that continue on the next line, because only a part of them would be checked.
-- URLs shown as text in a heading are reported and never rewritten, because the
-  heading's anchor would change.
+- URLs in reST tables, and those shown as text in a heading, are reported and
+  never rewritten: a longer URL could break the table, and a changed one moves
+  the anchor of the heading.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
