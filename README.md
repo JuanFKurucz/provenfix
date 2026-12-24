@@ -1,8 +1,8 @@
 # provenfix
 
-provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is link fixes: it finds broken links in Markdown, MDX and
-reStructuredText, and looks for proof of the new address before it rewrites one.
+provenfix is a code and documentation quality tool. Its main feature is link
+fixes: it finds broken links in Markdown, MDX and reStructuredText, and looks for
+proof of the new address before it rewrites one.
 It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists cases
 where it still makes a wrong edit, so read the diff before you apply it.
 
@@ -374,16 +374,17 @@ redirect. **Read the pull request before merging it.**
 
 ## How often it is wrong
 
-[The benchmark](benchmark/README.md) in this repository has 69 small cases with
-70 links and known answers. Most are traps, so the numbers do not show how often
-an ordinary link goes wrong. Today provenfix makes **48 wrong edits** there:
-links that it should not change, or that it changes to the wrong place. [The list](benchmark/known-wrong.txt) must
-be empty before a release.
+A wrong edit is a link that provenfix should not change, or that it changes to
+the wrong place. [The benchmark](benchmark/README.md) counts them in small cases
+with known answers, and [the results](benchmark/results.md) have a row for each
+measured version. Most cases are traps, so the numbers do not show how often an
+ordinary link goes wrong. [The list](benchmark/known-wrong.txt) of cases with a
+wrong edit must be empty before a release.
 
 A reviewer also wrote 69 small sites with 214 links to headings, for nine site
-generators and GitHub. There it makes **25 wrong edits** and calls 21 working
-links broken. Those sites are not in this repository, and the number is not
-independent: fixes that are being prepared came from the same sites. Before a
+generators and GitHub. Main at 5096b3a makes **25 wrong edits** there and calls 21
+working links broken. Those sites are not in this repository, and the number is
+not independent: fixes that are being prepared came from the same sites. Before a
 release, it will be measured on new sites that nobody has fixed anything against.
 
 ## Limits

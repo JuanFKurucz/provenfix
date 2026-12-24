@@ -12,8 +12,8 @@ mod hook;
 
 /// Code and documentation quality tool.
 ///
-/// Its first feature finds broken documentation links and applies only the
-/// fixes it can prove.
+/// Its main feature finds broken documentation links and looks for proof before
+/// it fixes one. Read the diff before you apply it.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
