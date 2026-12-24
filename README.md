@@ -89,7 +89,7 @@ still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, or an anchor that the site generator may create. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -343,7 +343,8 @@ Behaviour:
 
 Documentation is untrusted input, and so is every server it links to.
 
-- Nothing from the scanned tree is executed, and no setting is read from it.
+- Nothing from the scanned tree is executed, and it cannot change the settings of
+  provenfix. The settings of a site generator are only searched for a few words.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
   answers and on every redirect hop. Environment proxies are ignored.
@@ -361,8 +362,14 @@ redirect. **Read the pull request before merging it.**
 
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
-  HTML `id`/`name`; other generators may differ, and anchors produced by
-  includes or components are invisible.
+  HTML `id`/`name`. Anchors produced by components are invisible.
+- Site generators write some anchors in other ways. A missing anchor is listed
+  as `UNVERIFIED` when the page includes another one, when a generator that
+  provenfix knows may create it, or when the settings of the site change its
+  anchors. The settings are looked for from the page up to the top of the
+  repository, also above `ROOT`, and only searched for a few words. Settings in
+  another folder, or in a file that the main one imports, are not seen. A
+  working anchor can then be reported as broken, or be changed.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as

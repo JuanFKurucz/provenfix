@@ -817,6 +817,71 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             "unverified",
         ),
         (none, page("We include tests.", "#gone"), "broken"),
+        (none, page("{!parts/p.md!}", "#gone"), "unverified"),
+        (none, page("::: tool.runner", "#gone"), "unverified"),
+        (none, page("::: tip\nText\n:::", "#gone"), "broken"),
+        (none, page("{{% part \"p.md\" %}}", "#gone"), "unverified"),
+        (
+            none,
+            page("import {\n  P,\n} from './p.md'", "#gone"),
+            "unverified",
+        ),
+        // Words of an include in prose.
+        (none, page("Taken from [this](a.md).", "#gone"), "broken"),
+        (none, page("`include` is an option.", "#gone"), "broken"),
+        // Settings that change nothing, or belong to another program.
+        (
+            ("_config.yml", "title_separator: \"|\"\n"),
+            page("## Set up", "#gone"),
+            "broken",
+        ),
+        (
+            ("config.yaml", "export:\n  separator: \"|\"\n"),
+            page("## Vue.js", "#Vue_js"),
+            "other",
+        ),
+        (
+            ("mkdocs.yml", "# slugify: other\n"),
+            page("## Set up", "#gone"),
+            "broken",
+        ),
+        // Settings in one line, or in another file.
+        (
+            (
+                "mkdocs.yml",
+                "markdown_extensions: [{toc: {separator: _}}]\n",
+            ),
+            page("## Set up", "#set_up"),
+            "unverified",
+        ),
+        (
+            ("mkdocs.yml", "INHERIT: base.yml\n"),
+            page("## Set up", "#set_up"),
+            "unverified",
+        ),
+        (
+            ("conf.py", "myst_heading_slug_func = other\n"),
+            page("## Set up", "#SET-UP"),
+            "unverified",
+        ),
+        (
+            ("hugo.toml", "[parser]\nautoHeadingID = false\n"),
+            page("## Set up", "#Set_up"),
+            "unverified",
+        ),
+        // Sphinx finds the targets of all pages.
+        (
+            ("conf.py", "project = 'x'\n"),
+            page("## Set up", "#gone"),
+            "unverified",
+        ),
+        // Quarto keeps periods, and Jekyll fills in templates.
+        (
+            ("_quarto.yml", "project: x\n"),
+            page("## Node.js 1.0", "#node.js-1.0"),
+            "fine",
+        ),
+        (none, page("## For {{ site.name }}", "#for-x"), "unverified"),
         // A route of an application.
         (none, page("## Guide", "#/guide"), "fine"),
         (none, page("## Guide", "#!/guide"), "fine"),
@@ -849,6 +914,30 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             "{} {text}: {:?}",
             config.0, report.findings
         );
+    }
+}
+
+#[tokio::test]
+async fn settings_are_looked_for_up_to_the_top_of_the_repository() {
+    let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let link = "## Set up\n\n[x](#Set_up)\n";
+    // The settings are two folders above the scanned one.
+    for (git, fixed) in [(".git/HEAD", false), ("docs/en/.git/HEAD", true)] {
+        let dir = tree(&[settings, (git, ""), ("docs/en/a.md", link)]);
+        let report = run(&dir.path().join("docs/en"), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{git}");
+        let fix = matches!(report.findings[0].verdict, Verdict::Fix { .. });
+        assert_eq!(fix, fixed, "{git}: {:?}", report.findings);
+    }
+}
+
+#[tokio::test]
+async fn the_page_of_a_section_is_not_a_part() {
+    for (name, fixed) in [("_index.md", true), ("_part.md", false)] {
+        let dir = tree(&[(name, "## Set up\n\n[x](#Set_up)\n")]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let fix = matches!(report.findings[0].verdict, Verdict::Fix { .. });
+        assert_eq!(fix, fixed, "{name}: {:?}", report.findings);
     }
 }
 

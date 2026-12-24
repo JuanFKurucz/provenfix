@@ -1,11 +1,10 @@
 //! Applies proven fixes. Only the bytes of each link change; line endings,
 //! byte order marks and everything else stay as they were.
 
-use crate::check::still_proven;
+use crate::check::{Cache, still_proven};
 use crate::report::clean;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
@@ -111,11 +110,11 @@ fn diff_path(prefix: &str, path: &Path) -> String {
 /// if a file is no longer the regular file that was scanned.
 pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
     let root = root.canonicalize()?;
-    let mut anchors = HashMap::new();
+    let mut cache = Cache::default();
     for change in changes {
         let path = root.join(change.file);
         for (url, new) in &change.fixes {
-            if !still_proven(&root, &path, url, new, &mut anchors) {
+            if !still_proven(&root, &path, url, new, &mut cache) {
                 return Err(changed(change.file, &format!(": the target of {url}")));
             }
         }
