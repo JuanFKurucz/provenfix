@@ -195,6 +195,23 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let next = skipped.partition_point(|range| range.end <= at);
         skipped.get(next).is_none_or(|range| at < range.start)
     }));
+    if body.contains('$') {
+        // Only for this, because a price may look like the start of a formula.
+        let options = markdown_options() | Options::ENABLE_MATH;
+        let math = |e: &Event<'_>| matches!(e, Event::InlineMath(_) | Event::DisplayMath(_));
+        let mut formulas = Parser::new_ext(body, options).into_offset_iter();
+        let formulas: Vec<_> = formulas
+            .by_ref()
+            .filter(|(e, _)| math(e))
+            .map(|(_, r)| r)
+            .collect();
+        links.retain(|link| {
+            let next = formulas.partition_point(|range| range.end <= link.range.start);
+            formulas
+                .get(next)
+                .is_none_or(|range| link.range.start < range.start)
+        });
+    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;

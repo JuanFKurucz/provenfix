@@ -760,3 +760,15 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
 }
+
+/// <https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions>
+#[tokio::test]
+async fn formulas_hold_no_links() {
+    let source = "The mean $E[X](t)$ grows.\n\n$$\nf[n](x) = 1\n$$\n";
+    let (found, _) = outcome("a.md", source).await;
+    assert_eq!(found, [""; 0]);
+    // A price is no formula.
+    let source = "From $5 [x](y) to $6, or $5 [x](z).\n";
+    let (found, _) = outcome("a.md", source).await;
+    assert_eq!(found, ["BROKEN 1 y", "BROKEN 1 z"]);
+}
