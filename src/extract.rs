@@ -91,6 +91,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     };
     // Addresses shown in a heading are part of its anchor and must stay.
     let mut heading = false;
+    // Open tags with code or output, whose addresses are part of it. Those in a
+    // paragraph end with it, so that one without an end changes little.
+    let (mut code_block, mut code_inline) = (0usize, 0usize);
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
@@ -114,13 +117,14 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let mut last_end = 0;
     for (event, range) in parser.into_offset_iter() {
         let previous_end = std::mem::replace(&mut last_end, range.end);
+        let editable = !heading && code_block + code_inline == 0;
         if matches!(event, Event::Text(_)) {
             if quiet == 0 && range.start >= raw.until {
                 match &mut text {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
                         if let Some(done) = text.replace(range) {
-                            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+                            bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
                         }
                     }
                 }
@@ -128,7 +132,15 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             continue;
         }
         if let Some(done) = text.take() {
-            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+            bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
+        }
+        match &event {
+            Event::Start(Tag::HtmlBlock) => count_code(&body[range.clone()], &mut code_block),
+            Event::InlineHtml(_) => count_code(&body[range.clone()], &mut code_inline),
+            Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableCell,
+            ) => code_inline = 0,
+            _ => {}
         }
         match event {
             Event::Start(
@@ -188,7 +200,8 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         }
     }
     if let Some(done) = text {
-        bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+        let editable = !heading && code_block + code_inline == 0;
+        bare_urls(body, done, MARKDOWN_END, editable, &mut unread, &mut links);
     }
     links.extend(definitions.into_iter().filter(|link| {
         let at = link.range.start;
@@ -1226,6 +1239,24 @@ fn bare_urls(
         if at < *unread || before.is_some_and(|c| c.is_ascii_alphanumeric()) {
             continue;
         }
+        // Markdown refused this link, often for a space in its address, and
+        // nothing tells where the address ends.
+        let lead = body[..at].trim_end_matches(|c: char| c.is_whitespace() || c == '>');
+        let near = body[lead.len()..at].matches('\n').count() < 2;
+        // A label has at most 999 characters, and one with `^` is a footnote.
+        let label = |back: usize| lead.as_bytes().get(lead.len() - back) != Some(&b'^');
+        let definition = lead.ends_with("]:")
+            && lead
+                .bytes()
+                .rev()
+                .take(1002)
+                .position(|b| b == b'[')
+                .is_some_and(label);
+        if near && (lead.ends_with("](") || definition) {
+            let left = body[at..].find([')', '\n']).unwrap_or(body.len() - at);
+            *unread = at + left;
+            continue;
+        }
         let end = rest
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'`|{}\\^".contains(c))
             .unwrap_or(rest.len());
@@ -1265,6 +1296,23 @@ fn bare_urls(
             url: url.to_owned(),
             editable,
         });
+    }
+}
+
+/// Follows the tags that hold a command, typed text, output or a log.
+fn count_code(html: &str, open: &mut usize) {
+    for tag in html.split('<').skip(1) {
+        let (name, closes) = tag.strip_prefix('/').map_or((tag, false), |t| (t, true));
+        let end = name.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+        let name = &name[..end.unwrap_or(name.len())];
+        let names = ["code", "pre", "kbd", "samp", "tt", "var"];
+        if names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+            *open = if closes {
+                open.saturating_sub(1)
+            } else {
+                *open + 1
+            };
+        }
     }
 }
 

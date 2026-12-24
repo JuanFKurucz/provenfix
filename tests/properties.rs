@@ -488,6 +488,55 @@ fn plain_addresses_are_whole() {
         ("See https://a.test/Murphy\u{2019}s_law now\n", &[]),
         ("See https://a.test/a\u{2013}b now\n", &[]),
         ("See https://a.test/cafe\u{301} now\n", &[]),
+        // Not links because of a space, so where they end is not known.
+        ("[M](https://a.test/user guide.pdf)\n", &[]),
+        ("![M]( https://a.test/user guide.png)\n", &[]),
+        ("[**M** `x`](https://a.test/user guide.pdf)\n", &[]),
+        ("[m]: https://a.test/user guide.pdf\n", &[]),
+        ("[m]:\n  https://a.test/user guide.pdf\n", &[]),
+        (
+            "[M](https://a.test/?u= https://b.test/x) https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        ("> [m]:\n> https://a.test/user guide.pdf\n", &[]),
+        (
+            "As in [the note]:\n\nhttps://a.test/x\n",
+            &["https://a.test/x"],
+        ),
+        (
+            "x[^1]\n\n[^1]: https://a.test/x is a note\n",
+            &["https://a.test/x"],
+        ),
+        // Commands, output and logs in HTML tags are reported and not edited.
+        (
+            "Run <code>curl https://a.test/x -o f</code> https://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "<KBD class=\"k\">a <b>b</b> https://a.test/x c</KBD> https://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "The <code> tag, https://a.test/x now\n\nSee https://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "<details>\n<pre>\n\nGET https://a.test/x ok\n\nGET https://a.test/y ok\n\n</pre>\n</details>\n\nhttps://b.test/\n",
+            &["!https://a.test/x", "!https://a.test/y", "https://b.test/"],
+        ),
+        // A link inside them is still a link.
+        (
+            "<code>[x](https://a.test/x) <a href=\"https://a.test/y\">y</a></code>\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "- <code>a\n- https://a.test/x\n\n|a|b|\n|-|-|\n|<code>a|https://b.test/|\n",
+            &["https://a.test/x", "https://b.test/"],
+        ),
+        (
+            "<div>\n<code>a</code>\n</div>\n\nSee https://a.test/x <codec> now\n",
+            &["https://a.test/x"],
+        ),
         // Signs that close something.
         (
             "**https://a.test/x** _https://a.test/y_.\n",

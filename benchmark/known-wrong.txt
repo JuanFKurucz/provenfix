@@ -1,8 +1,6 @@
 # Cases that still have a wrong edit, with their number, such as synthetic/unquoted-id 1.
 # Remove a case here together with its fix. The list must be empty before a release.
 synthetic/address-in-a-move 2
-synthetic/address-in-code-tag 4
-synthetic/address-with-space 2
 synthetic/application-route 1
 synthetic/circled-number 1
 synthetic/combining-accent 1
