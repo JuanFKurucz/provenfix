@@ -88,8 +88,10 @@ grep -A 2 '^  dry-run:$' "$here/../action.yml" | grep -Fxq '    default: "true"'
 
 for value in true false; do
   INPUT_DRY_RUN=$value GITHUB_EVENT_NAME=pull_request_target run && fail "accepted pull_request_target"
+  grep -q '^provenfix: run on schedule' "$work/out.log" || fail "missing event diagnostic"
 done
 GITHUB_EVENT_NAME=pull_request run && fail "accepted writing on a pull_request event"
+grep -Fxq 'provenfix: on pull_request, dry-run must be true' "$work/out.log" || fail "missing pull request diagnostic"
 [[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "a refused event had side effects"
 INPUT_DRY_RUN=true GITHUB_EVENT_NAME=pull_request run || fail "refused a preview on a pull_request event"
 [[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "a preview on a pull request had side effects"

@@ -365,7 +365,8 @@ Behaviour:
   `github.token`. If required checks must run, close and reopen the pull request
   or pass a token of your own.
 - The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
-  github.com. On `pull_request` it only previews. To maintain a pull request,
+  github.com. On `pull_request` it only previews, and it
+  stops if `dry-run` is `false`. To maintain a pull request,
   check out a branch, not a tag or a commit.
 - It builds provenfix from source on the runner (Linux).
 
