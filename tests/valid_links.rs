@@ -1,6 +1,7 @@
 //! A repair must never touch a link that already works, nor text that only
 //! looks like a link: HTML attributes, raw text elements and MDX comments.
 
+use provenfix::extract::mdx;
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
@@ -648,4 +649,13 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert_eq!(go(&["fix"]).status.code(), Some(0));
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
+}
+
+#[test]
+fn many_tags_on_one_line_are_fast() {
+    let source = "x {% highlight %} ".repeat(110_000);
+    let start = std::time::Instant::now();
+    assert_eq!(mdx(&source).len(), 0);
+    let time = start.elapsed();
+    assert!(time.as_secs() < 5, "{time:?}");
 }
