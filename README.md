@@ -77,7 +77,9 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
-After applying fixes, run `check` again to see what still needs attention.
+If a document or the target of a local link changes while `fix` runs, it writes
+nothing and exits 2. Run it again. After applying fixes, run `check` to see what
+still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
 

@@ -668,6 +668,25 @@ async fn a_target_that_changed_stops_every_write() {
 }
 
 #[tokio::test]
+async fn files_are_compared_after_the_proofs() {
+    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1, "{:?}", report.findings);
+    fs::write(dir.path().join("a.md"), "edited meanwhile\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(why.starts_with("a.md changed during the run"), "{why}");
+    // With both changed, the proof is the one that refuses first.
+    fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
+    let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+    assert!(
+        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
 async fn nested_repositories_are_left_alone() {
     // A submodule has a `.git` file and a clone has a folder.
     let dir = tree(&[
