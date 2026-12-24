@@ -320,6 +320,8 @@ fn marked(links: Vec<Link>) -> Vec<String> {
 fn rst_addresses_are_whole() {
     for (source, expected) in [
         (".. _n: https://a.test/x_\n", &["https://a.test/x_"][..]),
+        // Markdown links mean nothing here.
+        ("[INFO]: https://a.test/x now\n", &["https://a.test/x"]),
         (".. _n:\n   https://a.test/x_\n", &["https://a.test/x_"]),
         ("__ https://a.test/x_\n", &["https://a.test/x_"]),
         (
@@ -499,6 +501,38 @@ fn plain_addresses_are_whole() {
             &["https://c.test/"],
         ),
         ("> [m]:\n> https://a.test/user guide.pdf\n", &[]),
+        ("- [m]: https://a.test/user guide.pdf\n", &[]),
+        ("[M](https://a.test/user\nguide.pdf)\n", &[]),
+        // What is joined to a refused link is not read alone.
+        ("[M](https://a.test/a(b)/https://b.test/x c)\n", &[]),
+        ("[M](https://a.test/a b)/https://b.test/x c\n", &[]),
+        ("\\[x](https://a.test/{v})/https://b.test/x c\n", &[]),
+        // Nothing goes on after these, so they are whole.
+        (
+            "Sources:\n[1]: https://a.test/x\n[2]: https://b.test/y\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "See [docs]: https://a.test/x for more, [log]: https://b.test/y\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "[a [b](https://a.test/x) c](https://b.test/y)\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "\\[x](https://a.test/x) and https://b.test/y\n",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        // A comment opens no tag, and a paragraph can close one.
+        (
+            "<!-- use <code> here -->\n\nhttps://a.test/x\n",
+            &["https://a.test/x"],
+        ),
+        (
+            "<details>\n<pre>\n\nGET https://a.test/x\n</pre>\n\nhttps://b.test/\n",
+            &["!https://a.test/x", "https://b.test/"],
+        ),
         (
             "As in [the note]:\n\nhttps://a.test/x\n",
             &["https://a.test/x"],

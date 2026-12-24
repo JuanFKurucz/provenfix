@@ -136,7 +136,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         }
         match &event {
             Event::Start(Tag::HtmlBlock) => count_code(&body[range.clone()], &mut code_block),
-            Event::InlineHtml(_) => count_code(&body[range.clone()], &mut code_inline),
+            // A paragraph can also hold the end of a block that was open.
+            Event::InlineHtml(tag) if code_inline == 0 && tag.starts_with("</") => {
+                count_code(tag, &mut code_block);
+            }
+            Event::InlineHtml(tag) => count_code(tag, &mut code_inline),
             Event::End(
                 TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableCell,
             ) => code_inline = 0,
@@ -1239,27 +1243,16 @@ fn bare_urls(
         if at < *unread || before.is_some_and(|c| c.is_ascii_alphanumeric()) {
             continue;
         }
-        // Markdown refused this link, often for a space in its address, and
-        // nothing tells where the address ends.
-        let lead = body[..at].trim_end_matches(|c: char| c.is_whitespace() || c == '>');
-        let near = body[lead.len()..at].matches('\n').count() < 2;
-        // A label has at most 999 characters, and one with `^` is a footnote.
-        let label = |back: usize| lead.as_bytes().get(lead.len() - back) != Some(&b'^');
-        let definition = lead.ends_with("]:")
-            && lead
-                .bytes()
-                .rev()
-                .take(1002)
-                .position(|b| b == b'[')
-                .is_some_and(label);
-        if near && (lead.ends_with("](") || definition) {
-            let left = body[at..].find([')', '\n']).unwrap_or(body.len() - at);
-            *unread = at + left;
-            continue;
-        }
         let end = rest
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'`|{}\\^".contains(c))
             .unwrap_or(rest.len());
+        // reST has no such links.
+        if signs == MARKDOWN_END
+            && let Some(until) = refused(body, at, at + end)
+        {
+            *unread = until;
+            continue;
+        }
         from = start + end;
         // What follows the URL, looking past this text event.
         let after = &body[range.start + start + end..];
@@ -1299,9 +1292,51 @@ fn bare_urls(
     }
 }
 
+/// Where a link ends that Markdown refused for a space in its address, as in
+/// `[x](https://a.b/c d)` or `[x]: https://a.b/c d`. The address goes on after
+/// `end`, and nothing tells how far.
+fn refused(body: &str, at: usize, end: usize) -> Option<usize> {
+    let lead = body[..at].trim_end_matches(|c: char| c.is_whitespace() || c == '>');
+    if body[lead.len()..at].matches('\n').count() > 1 {
+        return None;
+    }
+    let (address, next) = (&body[at..end], &body[end..]);
+    if lead.ends_with("](") {
+        // With its own `)` the address is whole.
+        let open = address.matches('(').count() >= address.matches(')').count();
+        if !open || !next.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let close = end + next.find([')', '\n']).unwrap_or(next.len());
+        let joined = body[close..].find(char::is_whitespace);
+        return Some(joined.map_or(body.len(), |n| close + n));
+    }
+    let line = &next[..next.find('\n').unwrap_or(next.len())];
+    if !lead.ends_with("]:") || !line.starts_with([' ', '\t']) || line.trim().is_empty() {
+        return None;
+    }
+    // A label has at most 999 characters, and one with `^` is a footnote.
+    let back = lead.bytes().rev().take(1002).position(|b| b == b'[')?;
+    let label = lead.len() - 1 - back;
+    // A definition starts its line, apart from the marks of a quote or a list.
+    let mut before = lead.as_bytes()[..label].iter().rev();
+    let starts = before
+        .by_ref()
+        .take_while(|b| **b != b'\n')
+        .all(|b| b.is_ascii_whitespace() || b.is_ascii_digit() || b">-*+.)".contains(b));
+    (starts && !lead[label..].starts_with("[^")).then_some(end + line.len())
+}
+
 /// Follows the tags that hold a command, typed text, output or a log.
 fn count_code(html: &str, open: &mut usize) {
-    for tag in html.split('<').skip(1) {
+    let mut shown = String::new();
+    let mut rest = html;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        shown.push_str(before);
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    shown.push_str(rest);
+    for tag in shown.split('<').skip(1) {
         let (name, closes) = tag.strip_prefix('/').map_or((tag, false), |t| (t, true));
         let end = name.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
         let name = &name[..end.unwrap_or(name.len())];
