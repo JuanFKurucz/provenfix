@@ -29,12 +29,10 @@ synthetic/jekyll-code 1
 synthetic/jekyll-highlight-dashes 2
 synthetic/jekyll-raw-address 2
 synthetic/json-front-matter 1
-synthetic/jsx-id-after-list-fence 1
 synthetic/jsx-id-in-quote 1
 synthetic/kramdown-attribute-line 1
 synthetic/link-in-a-part 1
 synthetic/mdbook-two-line-heading 1
-synthetic/mdx-code-in-component 1
 synthetic/mdx-import-many-lines 1
 synthetic/meta-name 1
 synthetic/mkdocs-include-two-lines 1
