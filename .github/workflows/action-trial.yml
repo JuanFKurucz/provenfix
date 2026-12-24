@@ -5,13 +5,12 @@ on:
     types: [labeled]
 permissions:
   contents: read
-concurrency:
-  group: action-trial
 jobs:
   preview:
     if: github.event.label.name == 'try-action'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency: action-trial
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

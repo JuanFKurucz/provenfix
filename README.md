@@ -12,9 +12,10 @@ has not been run on GitHub yet
 
 The project was called linkmender. If you used it under that name, update the
 command and the `uses:` line, and close any pull request left open from the
-`linkmender/fixes` branch: the Action now uses `provenfix/fixes`. Both `fix` and
-the Action wrote by default before. Now they only show the changes: add `--write`
-to the command, or set `dry-run: "false"` in the Action.
+`linkmender/fixes` branch: the Action now uses `provenfix/fixes`.
+
+Before, `fix` and the Action changed files by default. Now they only show the
+changes: add `--write` to the command, or set `dry-run: "false"` in the Action.
 
 It is deterministic: no AI, and the same tree with the same server answers gives
 the same result.
@@ -98,12 +99,13 @@ again; for a document that cannot be written, first correct what the error names
 Each new text goes into a temporary file beside its document, `.provenfix-*`, and
 then takes its place, so a document is never empty or cut. If one document changes
 or fails at that last step, it stays as it is and the error names the files that
-were written and the ones that were not. Still, do not save documents while `fix --write`
-runs: a moment remains between the last look and the change. A file whose owner,
-group or permission bits cannot be kept is one that cannot be written. A hard link
-to it keeps the old text. Access rules or other data attached to that one file are
-lost, so if it had stricter rules than its folder, others may be able to read it.
-If `fix --write` is stopped, `.provenfix-*` files can stay: delete them.
+were written and the ones that were not. Still, do not save documents while `fix
+--write` runs: a moment remains between the last look and the change. A file whose
+owner, group or permission bits cannot be kept is one that cannot be written. A
+hard link to a repaired document keeps the old text. Access rules or other data
+attached to the document are lost, so if it had stricter rules than its folder,
+others may be able to read it. If `fix --write` is stopped, `.provenfix-*` files
+can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
 
 `git apply` accepts the diff when run from `ROOT`.
@@ -386,7 +388,8 @@ Behaviour:
   `github.token`. If required checks must run, close and reopen the pull request
   or pass a token of your own.
 - The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
-  github.com. On `pull_request` it only previews. To maintain a pull request,
+  github.com. On `pull_request` it only previews, and it
+  stops if `dry-run` is `false`. To maintain a pull request,
   check out a branch, not a tag or a commit.
 - It builds provenfix from source on the runner (Linux).
 
