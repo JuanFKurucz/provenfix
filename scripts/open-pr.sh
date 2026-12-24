@@ -188,7 +188,7 @@ if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
 fi
 
 status=0
-GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status=$?
+GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --write "${args[@]}" >"$report" 2>&1 || status=$?
 {
   printf '### provenfix\n\n'
   quote "$report" 800000

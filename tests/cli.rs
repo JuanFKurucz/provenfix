@@ -110,7 +110,7 @@ fn preview_patch_preserves_literal_filenames() {
         String::from_utf8_lossy(&applied.stderr)
     );
 
-    let repaired = run(direct.path(), &["fix"]);
+    let repaired = run(direct.path(), &["fix", "--write"]);
     assert!(
         repaired.status.success(),
         "{}",
