@@ -402,11 +402,25 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 let certain = i >= frontmatter && !quoting.open();
                 i += 1;
                 depth += 1;
-                let start = bytes.len() - bytes[i..].trim_ascii_start().len();
-                if !certain && i >= doubtful && bytes[start..].starts_with(b"//") {
-                    let end = source[start..].find('\n');
-                    doubtful = end.map_or(bytes.len(), |n| start + n);
-                    doubt.push(start..doubtful);
+                if !certain && i >= doubtful {
+                    // The comments that start the expression, if it is one.
+                    let mut end = i;
+                    loop {
+                        let next = bytes.len() - bytes[end..].trim_ascii_start().len();
+                        let rest = &source[next..];
+                        end = if rest.starts_with("//") {
+                            next + rest.find('\n').unwrap_or(rest.len())
+                        } else if next < last_close && rest.starts_with("/*") {
+                            let close = rest[2..].find("*/");
+                            close.map_or(bytes.len(), |n| next + n + 4)
+                        } else {
+                            break;
+                        };
+                    }
+                    if end > i {
+                        doubt.push(i..end);
+                        doubtful = end;
+                    }
                 }
                 loop {
                     if !certain || i < doubtful {
