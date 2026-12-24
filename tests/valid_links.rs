@@ -453,6 +453,30 @@ async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {
     }
 }
 
+/// What was taken for a comment may be text, so a link to it is not broken.
+#[tokio::test]
+async fn an_exact_anchor_in_a_possible_comment_is_not_called_broken() {
+    for open in [
+        "export const start = /[{/*]/",
+        "<Files title=\"the pages' list\" glob='{/*.md,x}' />",
+        "{/* a real comment",
+    ] {
+        let source = format!(
+            "{open}\n\n{HEADING}<a id=\"help\"></a>\n\n{{/* real */}}\n\n\
+             [a](#getting-started) [b](#help) [c](#gone)\n"
+        );
+        let (found, diff) = outcome("a.mdx", &source).await;
+        let line = source.lines().count();
+        let expected = [
+            format!("OTHER {line} #getting-started"),
+            format!("OTHER {line} #help"),
+            format!("BROKEN {line} #gone"),
+        ];
+        assert_eq!(found, expected, "{source}");
+        assert_eq!(diff, "", "{source}");
+    }
+}
+
 #[tokio::test]
 async fn a_link_to_a_folder_named_like_a_tag_is_no_tag() {
     let dir = TempDir::new().unwrap();
