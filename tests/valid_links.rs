@@ -1,6 +1,7 @@
 //! A repair must never touch a link that already works, nor text that only
 //! looks like a link: HTML attributes, raw text elements and MDX comments.
 
+use provenfix::extract::mdx;
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
@@ -645,6 +646,24 @@ async fn other_mdx_comment_forms_are_not_edited() {
     assert_eq!(found, ["FIX 5 #Getting_Started"]);
     let source = format!("{{x /*\n{HEADING}*/}}\n\n{LINK}");
     assert_unedited("a.mdx", &source, &["BROKEN 6 #Getting_Started"]).await;
+}
+
+/// Without the comment the address has other text, which is not in the file.
+#[test]
+fn a_comment_in_an_address_gives_no_edit() {
+    for source in [
+        "[(]: {/*\r\n*/}",
+        "[r]: https://a.example/{/* x */}",
+        "[r]: https://a.example/{/*x*/}",
+        "[r]: https://a.example/{/*\n*/}",
+        "[x](https://a.example/{/* x */})",
+        "[x](https://a.example/{/*x*/})",
+        "<https://a.example/{/*x*/}>",
+    ] {
+        let links = mdx(source);
+        assert_eq!(links.len(), 1, "{source:?}");
+        assert!(!links[0].editable, "{source:?}: {links:?}");
+    }
 }
 
 /// The link is broken for readers, so `check` must fail even without a repair.
