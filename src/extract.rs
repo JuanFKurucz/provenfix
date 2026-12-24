@@ -89,6 +89,8 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     } else {
         RawText::default()
     };
+    // Addresses shown in a heading are part of its anchor and must stay.
+    let mut heading = false;
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
     let mut quotes = 0usize;
     for (_, def) in parser.reference_definitions().iter() {
@@ -116,7 +118,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
                         if let Some(done) = text.replace(range) {
-                            bare_urls(body, done, &mut links);
+                            bare_urls(body, done, !heading, &mut links);
                         }
                     }
                 }
@@ -124,7 +126,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             continue;
         }
         if let Some(done) = text.take() {
-            bare_urls(body, done, &mut links);
+            bare_urls(body, done, !heading, &mut links);
         }
         match event {
             Event::Start(
@@ -143,12 +145,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 // Reference uses are checked once, at their definition.
                 let real = range.start >= raw.until;
                 if real && link_type == LinkType::Autolink {
-                    links.push(destination(
-                        body,
-                        range.clone(),
-                        Some(range.start),
-                        &dest_url,
-                    ));
+                    let mut link = destination(body, range.clone(), Some(range.start), &dest_url);
+                    link.editable &= !heading;
+                    links.push(link);
                 }
                 // The link text ends at its last child; until a child is seen
                 // it ends right after the opening `[` (or `![`).
@@ -181,11 +180,13 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             }
             Event::Start(Tag::BlockQuote(_)) => quotes += 1,
             Event::End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
+            Event::Start(Tag::Heading { .. }) => heading = true,
+            Event::End(TagEnd::Heading(_)) => heading = false,
             _ => {}
         }
     }
     if let Some(done) = text {
-        bare_urls(body, done, &mut links);
+        bare_urls(body, done, !heading, &mut links);
     }
     links.extend(definitions.into_iter().filter(|link| {
         let at = link.range.start;
@@ -510,43 +511,146 @@ fn run_length(bytes: &[u8], wanted: u8) -> usize {
     bytes.iter().take_while(|&&b| b == wanted).count()
 }
 
+/// Directives whose content is code or data.
+const RST_CODE: [&str; 12] = [
+    "code-block",
+    "code",
+    "sourcecode",
+    "parsed-literal",
+    "math",
+    "raw",
+    "doctest",
+    "testcode",
+    "testoutput",
+    "testsetup",
+    "testcleanup",
+    "prompt",
+];
+
 /// Extracts `http` and `https` links from reStructuredText, ignoring literal
-/// blocks, inline literals and doctest lines.
+/// blocks, inline literals and doctest blocks.
 pub fn rst(source: &str) -> Vec<Link> {
     let (bom, body) = strip_bom(source);
     let mut links = Vec::new();
     // Indentation of the line that opened the current literal block.
     let mut literal: Option<usize> = None;
+    // Whether a doctest block, or an inline literal, is open. Both end at the
+    // latest with the paragraph.
+    let (mut doctest, mut code) = (false, false);
+    // Indentation of a target whose address starts on the next line.
+    let mut target: Option<usize> = None;
     let mut offset = 0;
-    for line in body.split_inclusive('\n') {
+    let mut lines = body.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
         let start = offset;
         offset += line.len();
         let trimmed = line.trim();
-        let indent = line.len() - line.trim_start().len();
+        let indent = indentation(line);
+        if trimmed.is_empty() {
+            (doctest, code) = (false, false);
+            continue;
+        }
         if let Some(outer) = literal {
-            if trimmed.is_empty() || indent > outer {
+            if indent > outer {
                 continue;
             }
             literal = None;
         }
-        let code_directive = ["code-block", "code", "sourcecode", "parsed-literal", "math"]
-            .iter()
-            .any(|name| trimmed.starts_with(&format!(".. {name}::")));
-        if code_directive || (!trimmed.starts_with(".. ") && trimmed.ends_with("::")) {
-            literal = Some(indent);
-        }
-        if trimmed.starts_with(">>>") {
+        doctest |= trimmed.starts_with(">>>");
+        if doctest {
             continue;
         }
+        let next = lines.peek().copied().unwrap_or_default();
+        if let Some(directive) = trimmed.strip_prefix(".. ") {
+            // `.. |name| image:: url` defines a substitution.
+            let directive = directive
+                .strip_prefix('|')
+                .and_then(|rest| rest.split_once("| "))
+                .map_or(directive, |(_, rest)| rest);
+            let name = directive.split_once("::").map(|(name, _)| name);
+            if name.is_some_and(|name| RST_CODE.contains(&name)) {
+                literal = Some(indent);
+                if directive.starts_with("raw:: html") {
+                    let content: usize = body[offset..]
+                        .split_inclusive('\n')
+                        .take_while(|l| l.trim().is_empty() || indentation(l) > indent)
+                        .map(str::len)
+                        .sum();
+                    let first = links.len();
+                    let content = offset..offset + content;
+                    html_attributes(body, content, 0, &["href", "src"], None, &mut links);
+                    let mut at = 0;
+                    links.retain_mut(|link| {
+                        at += 1;
+                        let web = ["http://", "https://"]
+                            .iter()
+                            .any(|s| link.url.starts_with(s));
+                        link.editable &= at <= first;
+                        at <= first || web
+                    });
+                }
+            }
+        } else if trimmed.ends_with("::") {
+            literal = Some(indent);
+        }
+        let opened = target.take();
+        // The rest of a wrapped address is on the next line.
+        let outer = opened.unwrap_or(indent);
+        let wrapped = !next.trim().is_empty()
+            && indentation(next) > outer
+            && !next.trim_start().starts_with(':');
+        if wrapped && trimmed.starts_with(".. _") && trimmed.ends_with(':') {
+            target = Some(indent);
+            continue;
+        }
+        if let Some(at) = rst_destination(line, opened.is_some()) {
+            let url = line[at..].trim_end();
+            let plain = |c: char| c.is_ascii_graphic() && !"<>\"`{}\\*$".contains(c);
+            if !wrapped && url.chars().all(plain) {
+                links.push(Link {
+                    range: start + at..start + at + url.len(),
+                    url: url.to_owned(),
+                    editable: true,
+                });
+            }
+            continue;
+        }
+        // Editing a title would change its anchor and need another underline.
+        let rule = next.trim();
+        let title = rule.len() > 1
+            && rule.as_bytes()[0].is_ascii_punctuation()
+            && run_length(rule.as_bytes(), rule.as_bytes()[0]) == rule.len();
         let mut at = start;
         for (index, part) in line.split("``").enumerate() {
-            if index % 2 == 0 {
-                bare_urls(body, at..at + part.len(), &mut links);
+            code ^= index > 0;
+            if !code {
+                bare_urls(body, at..at + part.len(), !title, &mut links);
             }
             at += part.len() + 2;
         }
     }
     finish(links, bom)
+}
+
+fn indentation(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Where the address starts on a line that holds nothing but one: a target, an
+/// image or a `:target:` option. All its characters belong to it.
+fn rst_destination(line: &str, target: bool) -> Option<usize> {
+    let text = line.trim_start();
+    let starts = [".. _", "__ ", ".. image:: ", ".. figure:: ", ":target: "];
+    let explicit = target
+        || starts.iter().any(|start| text.starts_with(start))
+        || (text.starts_with(".. |") && text.contains("| image:: "));
+    let at = line
+        .match_indices("http")
+        .map(|(at, _)| at)
+        .find(|&at| line[at..].starts_with("http://") || line[at..].starts_with("https://"))?;
+    let before = line[..at].trim();
+    (explicit && (before.ends_with(':') || before == "__" || (target && before.is_empty())))
+        .then_some(at)
 }
 
 /// Orders links, drops overlapping ones and accounts for the byte order mark.
@@ -974,7 +1078,7 @@ fn tag_separator(byte: u8) -> bool {
 }
 
 /// Finds URLs written as plain text. Template placeholders are skipped.
-fn bare_urls(body: &str, range: Range<usize>, out: &mut Vec<Link>) {
+fn bare_urls(body: &str, range: Range<usize>, editable: bool, out: &mut Vec<Link>) {
     let slice = &body[range.clone()];
     let mut from = 0;
     while let Some(found) = slice[from..].find("http") {
@@ -998,12 +1102,29 @@ fn bare_urls(body: &str, range: Range<usize>, out: &mut Vec<Link>) {
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'`|{}\\^".contains(c))
             .unwrap_or(rest.len());
         from = start + end;
-        // The character after the URL, looking past this text event.
-        let next = body[range.start + start + end..].chars().next();
+        // The characters after the URL, looking past this text event.
+        let mut after = body[range.start + start + end..].chars();
+        let next = after.next();
         if next.is_some_and(|c| c == '<' || c == '{' || (!c.is_ascii() && c.is_alphanumeric())) {
             continue;
         }
-        let url = trim_punctuation(&rest[..end]);
+        // The address goes on after a character that most often ends one.
+        let more = after
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let inside = end < rest.len() && matches!(next, Some('\'' | '|' | '^' | '`'));
+        if more && (inside || next == Some('\\')) {
+            continue;
+        }
+        let bracketed = slice[..start].ends_with('<');
+        let url = if bracketed && next == Some('>') {
+            &rest[..end]
+        } else if bracketed && matches!(next, None | Some('\r' | '\n')) {
+            // The rest of a wrapped address is on the next line.
+            continue;
+        } else {
+            trim_punctuation(&rest[..end])
+        };
         if url.len() <= rest.len() - authority.len() || url.contains(['*', '$']) {
             continue;
         }
@@ -1011,7 +1132,7 @@ fn bare_urls(body: &str, range: Range<usize>, out: &mut Vec<Link>) {
         out.push(Link {
             range: at..at + url.len(),
             url: url.to_owned(),
-            editable: true,
+            editable,
         });
     }
 }

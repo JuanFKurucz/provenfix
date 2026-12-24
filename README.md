@@ -375,7 +375,11 @@ redirect. **Read the pull request before merging it.**
 - Relative links that only work in the published site, such as into a sibling
   book outside the scanned root, are listed as `UNVERIFIED` and left alone.
 - Plain-text URLs followed directly by `<`, `{` or a non-ASCII letter, or
-  containing `*` or `$`, are treated as templates and skipped.
+  containing `*` or `$`, are treated as templates and skipped. So are those that
+  go on after a quote, `|`, `^`, a backtick or a backslash, and reST addresses
+  that continue on the next line, because only a part of them would be checked.
+- URLs shown as text in a heading are reported and never rewritten, because the
+  heading's anchor would change.
 - A server that answers 200 for missing pages is believed.
 - A permanent redirect from a "latest" alias to a numbered version would be
   applied. Use `--allow` for such links.

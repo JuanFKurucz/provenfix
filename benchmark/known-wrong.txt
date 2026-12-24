@@ -1,8 +1,5 @@
 # Cases that still have a wrong edit, with their number, such as synthetic/unquoted-id 1.
 # Remove a case here together with its fix. The list must be empty before a release.
-synthetic/address-in-heading 1
-synthetic/address-with-apostrophe 1
-synthetic/address-with-bar 1
 synthetic/clone-address 1
 synthetic/combining-accent 1
 synthetic/emoji-variation-selector 1
@@ -30,13 +27,7 @@ synthetic/redirect-other-page 1
 synthetic/repeated-heading-number 1
 synthetic/repeated-id-attribute 1
 synthetic/rooted-path 1
-synthetic/rst-doctest-output 1
-synthetic/rst-testcode 1
-synthetic/rst-trailing-underscore 1
-synthetic/rst-wrapped-address 1
-synthetic/rst-wrapped-literal 1
 synthetic/rule-before-heading 1
-synthetic/svg-namespace 1
 synthetic/target-changed 1
 synthetic/thai-heading 1
 synthetic/two-source-files 1

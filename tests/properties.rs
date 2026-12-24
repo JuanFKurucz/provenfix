@@ -310,6 +310,86 @@ fn rst_forms() {
     );
 }
 
+/// The addresses found, with a `!` before those that are never edited.
+fn marked(links: Vec<Link>) -> Vec<String> {
+    let mark = |l: Link| format!("{}{}", if l.editable { "" } else { "!" }, l.url);
+    links.into_iter().map(mark).collect()
+}
+
+#[test]
+fn rst_addresses_are_whole() {
+    for (source, expected) in [
+        (".. _n: https://a.test/x_\n", &["https://a.test/x_"][..]),
+        (".. _n:\n   https://a.test/x_\n", &["https://a.test/x_"]),
+        ("__ https://a.test/x_\n", &["https://a.test/x_"]),
+        (
+            ".. image:: https://a.test/x_\n   :alt: x\n",
+            &["https://a.test/x_"],
+        ),
+        (".. |i| image:: https://a.test/x_\n", &["https://a.test/x_"]),
+        ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
+        ("`n <https://a.test/x_>`_\n", &["https://a.test/x_"]),
+        (".. note:: See https://a.test/x.\n", &["https://a.test/x"]),
+        // Wrapped addresses.
+        ("`n <https://a.test/long-\nname>`_\n", &[]),
+        (".. _n: https://a.test/long-\n   name\n", &[]),
+        (".. _n:\n   https://a.test/long-\n   name\n", &[]),
+        // A label is not a target with an address.
+        (".. _n:\n\nSee https://a.test/x.\n", &["https://a.test/x"]),
+        // Code and data.
+        (
+            ">>> r.url\n'https://a.test/x'\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            ".. testcode::\n\n   get(\"https://a.test/x\")\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "Run ``curl\nhttps://a.test/x`` or https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "A lone `` here\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            ".. raw:: html\n\n   <svg xmlns=\"http://a.test/ns\"><a href=\"https://a.test/x\">x</a>\n\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        // A title.
+        (
+            "See https://a.test/x\n==================\n",
+            &["!https://a.test/x"],
+        ),
+    ] {
+        assert_eq!(marked(rst(source)), expected, "{source}");
+    }
+}
+
+#[test]
+fn plain_addresses_are_whole() {
+    for (source, expected) in [
+        ("See https://a.test/Murphy's_law now\n", &[][..]),
+        ("See https://a.test/A|B now\n", &[]),
+        ("See https://a.test/a\\_b now\n", &[]),
+        ("See 'https://a.test/x' now\n", &["https://a.test/x"]),
+        (
+            "|a|b|\n|-|-|\n|https://a.test/x|b|\n",
+            &["https://a.test/x"],
+        ),
+        ("# See https://a.test/x\n", &["!https://a.test/x"]),
+        ("# See <https://a.test/x>\n", &["!https://a.test/x"]),
+        (
+            "See https://a.test/x\n---\nhttps://a.test/y\n",
+            &["!https://a.test/x", "https://a.test/y"],
+        ),
+        ("# [See](https://a.test/x)\n", &["https://a.test/x"]),
+    ] {
+        assert_eq!(marked(markdown(source)), expected, "{source}");
+    }
+}
+
 #[test]
 fn anchors() {
     let a = Anchors::of("# C++ API\n## Getting Started!\n## Setup\n## Setup\n<a id=\"x\"></a>\n");
