@@ -1,7 +1,7 @@
 //! Behaviour of whole runs against local mock servers and temporary trees.
 
 use provenfix::net::{Chain, Failure, Net, Options};
-use provenfix::prove::{judge_target, same_page};
+use provenfix::prove::{external, judge_target, same_page};
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
@@ -330,7 +330,7 @@ async fn private_addresses_are_never_requested() {
         "http://169.254.169.254/latest/meta-data/".into(),
         "http://10.0.0.1/".into(),
     ] {
-        let verdict = check_one(strict(), &url).await;
+        let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
     assert!(s.received_requests().await.unwrap().is_empty());
@@ -618,6 +618,37 @@ async fn writing_refuses_a_file_that_changed() {
     let report: Report = run(dir.path(), options()).await.unwrap();
     fs::write(dir.path().join("a.md"), "edited meanwhile\n").unwrap();
     assert!(fix::write(dir.path(), &fix::changes(&report)).is_err());
+}
+
+#[tokio::test]
+async fn addresses_with_braces_are_never_requested_or_changed() {
+    let s = MockServer::start().await;
+    reply(&s, "/%7Buser%7D/a", moved(301, "/%7Buser%7D/a/")).await;
+    reply(&s, "/%7Buser%7D/a/", ok()).await;
+    let base = s.uri();
+    let source = format!(
+        "[x]({base}/{{user}}/a) ![x]({base}/{{user}}/a)\n<a href=\"{base}/{{user}}/a\">x</a>\n\n\
+         [r]\n\n[r]: {base}/{{user}}/a\n"
+    );
+    let dir = tree(&[("a.md", &source)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!((report.external, fix::changes(&report).len()), (0, 0));
+    assert!(s.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn names_reserved_for_examples_are_not_checked() {
+    let source = "https://api.example.com/v1 http://EXAMPLE.org. http://server.test/ \
+                  http://localhost:1/ http://app.localhost/ https://x.invalid/ https://x.example/\n";
+    let dir = tree(&[("a.md", source)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!(report.external, 0);
+    // Other names that end alike are checked.
+    let s = MockServer::start().await;
+    let gone = check_one(options(), &format!("{}/example.com", s.uri())).await;
+    assert!(matches!(gone, Verdict::Broken(_)), "{gone:?}");
 }
 
 #[tokio::test]

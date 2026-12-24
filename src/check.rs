@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
+use url::Url;
 
 mod index;
 
@@ -242,7 +243,7 @@ fn scan(
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
             let written = &source[link.range.clone()];
-            if allow.iter().any(|p| written.starts_with(p)) {
+            if allow.iter().any(|p| written.starts_with(p)) || is_placeholder(&link.url) {
                 continue;
             }
             if is_web(&link.url) {
@@ -350,6 +351,35 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
         return Err("larger than 2 MiB".into());
     }
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
+}
+
+/// A web address that stands for another one: it has braces, as in
+/// `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC 6761).
+fn is_placeholder(url: &str) -> bool {
+    if !is_web(url) {
+        return false;
+    }
+    if url.contains(['{', '}']) {
+        return true;
+    }
+    let Ok(url) = Url::parse(url) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    [
+        "localhost",
+        "test",
+        "example",
+        "invalid",
+        "example.com",
+        "example.net",
+        "example.org",
+    ]
+    .iter()
+    .any(|name| {
+        host.strip_suffix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
 }
 
 fn is_web(url: &str) -> bool {
