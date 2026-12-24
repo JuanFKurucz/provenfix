@@ -380,10 +380,12 @@ redirect. **Read the pull request before merging it.**
   no Markdown source is listed as `UNVERIFIED` for the same reason.
 - Relative links that only work in the published site, such as into a sibling
   book outside the scanned root, are listed as `UNVERIFIED` and left alone.
-- Plain-text URLs followed directly by `<`, `{` or a non-ASCII letter, or
-  containing `*` or `$`, are treated as templates and skipped. So are those that
-  go on after a quote, `|`, `^`, a backtick or a backslash, and reST addresses
-  that continue on the next line, because only a part of them would be checked.
+- Plain-text URLs followed directly by `<`, `>` or `{`, or containing `*` or
+  `$`, are treated as templates and skipped. So are those with emphasis, code,
+  a character reference such as `&amp;` or a non-ASCII letter inside, those that
+  go on after a quote, `|`, `^` or a backslash, and reST addresses that continue
+  on the next line, because only a part of them would be checked. An example is
+  `https://a.example/pkg/__init__.py`. Written as `<https://...>`, it is checked.
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.

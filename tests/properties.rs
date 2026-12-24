@@ -370,6 +370,49 @@ fn rst_addresses_are_whole() {
             "================  ===\nhttps://a.test/x  one\n================  ===\n\nhttps://a.test/y\n",
             &["!https://a.test/x", "https://a.test/y"],
         ),
+        // Marks that do not pair keep code and text apart.
+        (
+            "Use ``foo` to\nrun ``curl https://a.test/x`` or https://a.test/y``\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "A lone `` here\nrun ``curl https://a.test/x`` or https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "- Use ``foo\n- run ``curl https://a.test/x`` or https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        ("See https://a.test/v/``id``/x\n", &[]),
+        // The tail of a wrapped address may be an address itself.
+        (".. _n: https://a.test/2020/\n   https://b.test/\n", &[]),
+        (".. _n:\n   https://a.test/2020/\n   https://b.test/\n", &[]),
+        ("`n <https://a.test/2020/\nhttps://b.test/>`_\n", &[]),
+        ("`n <https://a.test/long- \nname>`_\n", &[]),
+        // The final `_` belongs to the address.
+        ("See https://a.test/x_.\n", &["https://a.test/x_"]),
+        (".. image::\n   https://a.test/x_\n", &["https://a.test/x_"]),
+        // More code.
+        (
+            ".. Code-Block:: sh\n\n   curl https://a.test/x\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "- .. code-block:: sh\n\n     curl https://a.test/x\n\n  https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "Example::\n\n> https://a.test/x\n> more\n\nhttps://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "Example::\n\n  code\n\n* https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        (
+            "==  ==\n.. image:: https://a.test/x\n==  ==\n",
+            &["!https://a.test/x"],
+        ),
         // A title.
         (
             "See https://a.test/x\n==================\n",
@@ -387,6 +430,40 @@ fn plain_addresses_are_whole() {
         ("See https://a.test/A|B now\n", &[]),
         ("See https://a.test/a\\_b now\n", &[]),
         ("|a|\n|-|\n|https://a.test/x\\|y|\n", &[]),
+        ("See https://a.test/pkg/__init__.py now\n", &[]),
+        ("See https://a.test/_static_/x now\n", &[]),
+        ("See https://a.test/~~a~~/x now\n", &[]),
+        ("See https://a.test/a*b*c now\n", &[]),
+        ("See https://a.test/v/`id`/x now\n", &[]),
+        ("See https://a.test/v/[id]/x now\n\n[id]: b.md\n", &["b.md"]),
+        ("See https://a.test/?q=\"a\"&n=2 now\n", &[]),
+        ("See https://a.test/?q=a'&n=2 now\n", &[]),
+        ("See https://a.test/a||b now\n", &[]),
+        ("See https://a.test/a}b now\n", &[]),
+        ("See https://a.test/x&nbsp;now\n", &[]),
+        ("See https://a.test/x&nbsp; now\n", &[]),
+        ("See https://a.test/?a=1&amp;b=2 now\n", &[]),
+        (
+            "See https://a.test/?a=1&b=2; now\n",
+            &["https://a.test/?a=1&b=2"],
+        ),
+        ("See https://a.test/a>b now\n", &[]),
+        ("See https://a.test/Murphy\u{2019}s_law now\n", &[]),
+        ("See https://a.test/a\u{2013}b now\n", &[]),
+        ("See https://a.test/cafe\u{301} now\n", &[]),
+        // Signs that close something.
+        (
+            "**https://a.test/x** _https://a.test/y_.\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "\"https://a.test/x\",\"https://a.test/y\"\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "\u{201c}https://a.test/x\u{201d}, (https://a.test/y).\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
         ("See https://a.test/x\\\nnow\n", &["https://a.test/x"]),
         ("See 'https://a.test/x' now\n", &["https://a.test/x"]),
         (
@@ -432,4 +509,14 @@ fn anchors() {
         Anchors::of("# Re sign\n# Resign\n").candidate("ReSign"),
         None
     );
+}
+
+#[test]
+fn long_documents_are_read_in_linear_time() {
+    let start = std::time::Instant::now();
+    markdown(&format!("https://a.test/{}\n", ")".repeat(300_000)));
+    markdown(&"\"https://a.test/".repeat(20_000));
+    let half = "https://a.test/x\n".repeat(20_000);
+    rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
