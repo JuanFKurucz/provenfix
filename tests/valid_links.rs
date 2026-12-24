@@ -959,3 +959,26 @@ async fn a_submodule_that_is_not_checked_out_is_not_broken() {
         assert_eq!(report.findings.len(), 2);
     }
 }
+
+/// A link in the code of a page is a value of the program, not text.
+#[tokio::test]
+async fn links_in_mdx_expressions_are_not_edited() {
+    let heading = "## Getting Started\n\n";
+    let mut edited = Vec::new();
+    for code in [
+        "export const a = {\n  b: 1,\n\n  tip: \"[go](#Getting_Started)\"\n}\n",
+        "export const a = `\nSee\n\n[go](#Getting_Started)\n`\n",
+        "{show(\"[go](#Getting_Started)\")}\n",
+        "<Tip text={\"[go](#Getting_Started)\"} />\n",
+        "Text {show(\"[go](#Getting_Started)\")} text.\n",
+    ] {
+        let (_, diff) = outcome("a.mdx", &format!("{heading}{code}")).await;
+        if !diff.is_empty() {
+            edited.push(code);
+        }
+    }
+    assert!(edited.is_empty(), "edited: {edited:#?}");
+    // Outside of an expression it is repaired.
+    let (_, diff) = outcome("a.mdx", &format!("{heading}[go](#Getting_Started)\n")).await;
+    assert!(diff.contains("+[go](#getting-started)"), "{diff}");
+}
