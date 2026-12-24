@@ -297,7 +297,8 @@ missing proves nothing. The rest of the link, including `#L10`, is kept.
 A relative link to a Markdown file (or `#anchor` within one) names an anchor the
 file does not have, and **exactly one** anchor in it has the same letters and
 digits, ignoring case and punctuation: `#Getting_Started` becomes
-`#getting-started`. A renamed heading is not guessed.
+`#getting-started`. A renamed heading is not guessed. Two headings with different
+texts and the same anchor, such as `foo` and `foo()`, prove nothing.
 
 ## GitHub Action
 
