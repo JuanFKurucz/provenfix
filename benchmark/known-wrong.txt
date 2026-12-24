@@ -2,7 +2,6 @@
 # Remove a case here together with its fix. The list must be empty before a release.
 synthetic/application-route 1
 synthetic/circled-number 1
-synthetic/clone-address 1
 synthetic/combining-accent 1
 synthetic/docusaurus-maintain-case 1
 synthetic/emoji-variation-selector 1
@@ -41,8 +40,6 @@ synthetic/mkdocs-slugify 1
 synthetic/mkdocs-snippet-dashes 1
 synthetic/myst-target 1
 synthetic/negative-number 1
-synthetic/redirect-landing-page 1
-synthetic/redirect-other-page 1
 synthetic/repeated-heading-number 1
 synthetic/repeated-id-attribute 1
 synthetic/rooted-path 1
