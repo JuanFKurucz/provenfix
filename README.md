@@ -1,17 +1,19 @@
 # provenfix
 
 provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is proven link fixes: it finds broken links in Markdown, MDX
-and reStructuredText, and rewrites **only the links whose replacement it can
-prove**. Everything else goes into a report. Run it locally, or let its GitHub
-Action keep one pull request with the proven fixes open in your repository.
+far its only one, is fixing links with evidence: it finds broken links in Markdown, MDX
+and reStructuredText, and changes a link **only when a written rule is met**, with
+the evidence next to it. Everything else goes into a report. The rules are
+[still wrong in some cases](#how-often-it-is-wrong), so read each change before
+you accept it. Run it locally, or let its GitHub
+Action keep one pull request with the fixes open in your repository.
 
 The project was called linkmender. If you used it under that name, update the
 command and the `uses:` line, and close any pull request left open from the
 `linkmender/fixes` branch: the Action now uses `provenfix/fixes`.
 
-It is deterministic: no heuristics that guess a destination, no AI, and the same
-tree with the same server answers gives the same result.
+It is deterministic: no AI, and the same tree with the same server answers gives
+the same result.
 
 ## Contents
 
@@ -21,11 +23,12 @@ tree with the same server answers gives the same result.
 4. [What counts as proof](#what-counts-as-proof)
 5. [GitHub Action](#github-action)
 6. [Security model](#security-model)
-7. [Limits](#limits)
-8. [Performance](#performance)
-9. [Releases](#releases)
-10. [Roadmap](#roadmap)
-11. [Credits](#credits)
+7. [How often it is wrong](#how-often-it-is-wrong)
+8. [Limits](#limits)
+9. [Performance](#performance)
+10. [Releases](#releases)
+11. [Roadmap](#roadmap)
+12. [Credits](#credits)
 
 ## Install
 
@@ -85,7 +88,7 @@ After applying fixes, run `check` again to see what still needs attention.
 
 | Label | Meaning |
 | --- | --- |
-| `FIX` | A replacement is proven. The line below it is the evidence. |
+| `FIX` | A [rule](#what-counts-as-proof) gives a replacement. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no proof of a replacement. |
 | `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
@@ -357,6 +360,14 @@ Documentation is untrusted input, and so is every server it links to.
 The threat model and the residual risks are in [SECURITY.md](SECURITY.md). The
 most important one: whoever controls a linked domain can issue a permanent
 redirect. **Read the pull request before merging it.**
+
+## How often it is wrong
+
+[The benchmark](benchmark/README.md) in this repository has 69 small cases with
+70 links and known answers. Most are traps, so the numbers do not show how often
+an ordinary link goes wrong. Today provenfix makes **48 wrong edits** there:
+links that it changes and should not. [The list](benchmark/known-wrong.txt) must
+be empty before a release.
 
 ## Limits
 
