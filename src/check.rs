@@ -231,6 +231,8 @@ fn scan(
         let is_rst = has_extension(&path, &["rst"]);
         let links = if is_rst {
             extract::rst(&source)
+        } else if has_extension(&path, &["mdx"]) {
+            extract::mdx(&source)
         } else {
             extract::markdown(&source)
         };
@@ -290,9 +292,16 @@ fn finish(mut report: Report) -> Report {
 
 fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
     let verdict = match verdict {
-        Verdict::Fix { new, evidence } if !link.editable => Verdict::Notice(format!(
-            "should be {new} ({evidence}), but is written with escapes; edit by hand"
-        )),
+        Verdict::Fix { new, evidence } if !link.editable => {
+            let why =
+                format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
+            // An old web address still redirects; a missing anchor is broken.
+            if is_web(&link.url) {
+                Verdict::Notice(why)
+            } else {
+                Verdict::Broken(why)
+            }
+        }
         other => other,
     };
     report.findings.push(Finding {
@@ -445,9 +454,14 @@ fn local(
     if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
-    let anchors = cache
-        .entry(real.clone())
-        .or_insert_with(|| tree.read(&real).ok().map(|s| Anchors::of(&s)));
+    let anchors = cache.entry(real.clone()).or_insert_with(|| {
+        let source = tree.read(&real).ok()?;
+        Some(if has_extension(&real, &["mdx"]) {
+            Anchors::of_mdx(&source)
+        } else {
+            Anchors::of(&source)
+        })
+    });
     let Some(anchors) = anchors else {
         return Verdict::Unverified("the target file cannot be read".into());
     };
@@ -456,6 +470,11 @@ fn local(
         return Verdict::Ok;
     }
     let name = real.strip_prefix(root).unwrap_or(&real).to_string_lossy();
+    if anchors.may_contain(&wanted) {
+        return Verdict::Unverified(format!(
+            "#{wanted} is only in a part of {name} that may not be shown, such as a comment"
+        ));
+    }
     match anchors.candidate(&wanted) {
         Some(anchor)
             if anchor
