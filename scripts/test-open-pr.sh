@@ -82,6 +82,10 @@ only_lookup() {
 
 [ "$(command -v gh)" = "$work/bin/gh" ] || fail "local gh stand-in is missing from PATH"
 
+# Without the input, the Action must not write.
+grep -A 2 '^  dry-run:$' "$here/../action.yml" | grep -Fxq '    default: "true"' ||
+  fail "the Action does not preview by default"
+
 GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
 for value in typo '' ' false' 'false ' 0 1; do

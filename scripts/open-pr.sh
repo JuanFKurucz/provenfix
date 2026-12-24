@@ -15,7 +15,7 @@ case "$GITHUB_EVENT_NAME" in
   schedule | workflow_dispatch | push) ;;
   *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
-# action.yml supplies false when omitted. An empty input must never imply write.
+# action.yml supplies true when omitted. An empty input must never imply write.
 dry_run=${INPUT_DRY_RUN-}
 case "${dry_run,,}" in
   true) dry_run=true ;;
@@ -188,7 +188,7 @@ if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
 fi
 
 status=0
-GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status=$?
+GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --write "${args[@]}" >"$report" 2>&1 || status=$?
 {
   printf '### provenfix\n\n'
   quote "$report" 800000

@@ -756,7 +756,7 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert!(text.contains("BROKEN a.md:3"), "{text}");
         assert!(text.contains("should be #one-two"), "{text}");
         assert!(go(&["fix", "--dry-run"]).stdout.is_empty());
-        assert_eq!(go(&["fix"]).status.code(), Some(0));
+        assert_eq!(go(&["fix", "--write"]).status.code(), Some(0));
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
 }
