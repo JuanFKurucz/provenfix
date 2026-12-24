@@ -1016,6 +1016,12 @@ async fn zola_is_a_generator() {
         ];
         assert_eq!(labels(&files).await, ["UNVERIFIED"], "{name}");
     }
+    // Also after a byte order mark.
+    let files = [
+        ("config.toml", "\u{feff}baseURL = \"https://a.b\"\n"),
+        ("content/a.md", "[x](#cafe)\n\n## Café\n"),
+    ];
+    assert_eq!(labels(&files).await, ["UNVERIFIED"]);
     // The settings of a program are none of a site.
     let files = [
         ("config.yaml", "api_base_url: https://a.b\n"),
