@@ -769,4 +769,16 @@ fn addresses_in_strings_of_mdx_are_not_edited() {
     let editable: Vec<_> = mdx(source).into_iter().filter(|l| l.editable).collect();
     let urls: Vec<_> = editable.iter().map(|l| l.url.as_str()).collect();
     assert_eq!(urls, ["http://a.b/four"]);
+    for source in [
+        "export const url=\"http://a.b/x\"\n",
+        "{x==\"http://a.b/x\"}\n",
+        "{t(\"Visit http://a.b/x\")}\n",
+        "export const a = {\n\n  text: `See\n  http://a.b/x`\n}\n",
+    ] {
+        let links = mdx(source);
+        assert!(links.iter().all(|l| !l.editable), "{source}: {links:?}");
+    }
+    let source =
+        "\"A\" and [x](http://a.b/1) <a href = \"http://a.b/2\">x</a>\n\nDon't use http://a.b/3\n";
+    assert_eq!(mdx(source).iter().filter(|l| l.editable).count(), 3);
 }

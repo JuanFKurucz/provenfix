@@ -43,12 +43,6 @@ pub(crate) fn strip_bom(source: &str) -> (usize, &str) {
 pub fn mdx(source: &str) -> Vec<Link> {
     let scan = Scan::new(source, true);
     let mut found = links(&scan.text, true, true);
-    // An address in quotes that is no attribute may be a string in an expression.
-    for link in &mut found {
-        let before = &scan.text[..link.range.start];
-        let string = before.strip_suffix(['"', '\'', '`']);
-        link.editable &= string.is_none_or(|before| before.ends_with('='));
-    }
     for link in &mut found {
         link.editable &= !scan.in_doubt(link.range.start);
     }
@@ -85,6 +79,45 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
     }
 }
 
+/// Plain addresses in the text of a document. In MDX, text after a quote in the
+/// same paragraph may be a string of an expression, so it is not edited. `quoted`
+/// is `None` in Markdown, or how far the text was read and whether it had a quote.
+fn prose_urls(
+    body: &str,
+    range: Range<usize>,
+    editable: bool,
+    unread: &mut usize,
+    quoted: &mut Option<(usize, bool)>,
+    links: &mut Vec<Link>,
+) {
+    let first = links.len();
+    bare_urls(body, range, MARKDOWN_END, editable, unread, links);
+    let Some((read, quoted)) = quoted else {
+        return;
+    };
+    for link in &mut links[first..] {
+        let mut before = body[..*read].chars().next_back();
+        for (at, c) in body[*read..link.range.start].char_indices() {
+            let mut after = body[*read + at + c.len_utf8()..].chars();
+            *quoted |= match c {
+                // Not the apostrophe of a word.
+                '\'' => {
+                    !(before.is_some_and(char::is_alphanumeric)
+                        && after.next().is_some_and(char::is_alphanumeric))
+                }
+                _ => matches!(c, '"' | '`'),
+            };
+            let line = c == '\n';
+            if line && after.find(|c| !matches!(c, ' ' | '\t' | '\r')) == Some('\n') {
+                *quoted = false;
+            }
+            before = Some(c);
+        }
+        *read = link.range.start;
+        link.editable &= !*quoted;
+    }
+}
+
 /// With `skip_raw`, the content of raw text elements is not read.
 fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     let (bom, body) = strip_bom(source);
@@ -95,6 +128,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     } else {
         RawText::default()
     };
+    let mut quoted = mdx.then_some((0, false));
     // Addresses shown in a heading are part of its anchor and must stay.
     let mut heading = false;
     // Blockquote nesting, whose markers may sit inside a multi-line HTML tag.
@@ -126,7 +160,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
                         if let Some(done) = text.replace(range) {
-                            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+                            prose_urls(body, done, !heading, &mut unread, &mut quoted, &mut links);
                         }
                     }
                 }
@@ -134,7 +168,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             continue;
         }
         if let Some(done) = text.take() {
-            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+            prose_urls(body, done, !heading, &mut unread, &mut quoted, &mut links);
         }
         match event {
             Event::Start(
@@ -194,7 +228,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         }
     }
     if let Some(done) = text {
-        bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
+        prose_urls(body, done, !heading, &mut unread, &mut quoted, &mut links);
     }
     links.extend(definitions.into_iter().filter(|link| {
         let at = link.range.start;
