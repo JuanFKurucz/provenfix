@@ -356,7 +356,7 @@ impl Anchors {
                 || (self.other_generator && self.foreign.contains(anchor))
         };
         fragment.is_empty()
-            || fragment == "top"
+            || fragment.eq_ignore_ascii_case("top")
             || is_line_reference(fragment)
             || has(fragment)
             || fragment.strip_prefix("user-content-").is_some_and(has)
