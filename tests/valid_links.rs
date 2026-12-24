@@ -403,6 +403,35 @@ async fn code_after_a_raw_text_element_is_not_edited() {
     assert_eq!(diff, "");
 }
 
+#[tokio::test]
+async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
+    let definition = "[ref]: #Getting_Started\n";
+    for name in ["title", "script", "style", "textarea"] {
+        let source = format!("{HEADING}<{name}>\n\n{definition}\n</{name}>\n");
+        for file in ["a.md", "a.mdx"] {
+            assert_unedited(file, &source, &[]).await;
+        }
+        let after = format!("{source}\n[after]: #Getting_Started\n");
+        let (found, diff) = outcome("a.md", &after).await;
+        assert_eq!(
+            (found.len(), diff.matches("\n+").count()),
+            (1, 2),
+            "{after}"
+        );
+    }
+    let hidden = "[go](#Getting_Started)";
+    for comment in [
+        format!("{{// {hidden}\n}}"),
+        format!("{{ // {hidden} /* {hidden}\n}}"),
+        format!("{{/* {hidden} */}}"),
+    ] {
+        let source = format!("{HEADING}Users' guide {comment} [x](gone.md)\n");
+        let (found, diff) = outcome("a.mdx", &source).await;
+        assert!(found.iter().any(|f| f.ends_with("gone.md")), "{source}");
+        assert_eq!(diff, "", "{source}");
+    }
+}
+
 /// Even where a string is not recognised, no valid link is edited.
 #[tokio::test]
 async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {

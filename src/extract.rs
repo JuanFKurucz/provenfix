@@ -96,6 +96,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let after = after_ref_label(body, &span);
         links.push(destination(body, span, after, &def.dest));
     }
+    let definitions = std::mem::take(&mut links);
+    // Raw text elements, whose content holds no definitions either.
+    let mut skipped: Vec<Range<usize>> = Vec::new();
 
     // Depth inside constructs whose text must not be scanned for bare URLs.
     let mut quiet = 0usize;
@@ -170,7 +173,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
                 let names = &["href", "src"];
+                let (start, until) = (range.start, raw.until);
                 html_attributes(body, range, quotes, names, Some(&mut raw), &mut links);
+                if raw.until > until {
+                    skipped.push(start..raw.until);
+                }
             }
             Event::Start(Tag::BlockQuote(_)) => quotes += 1,
             Event::End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
@@ -180,6 +187,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     if let Some(done) = text {
         bare_urls(body, done, &mut links);
     }
+    links.extend(definitions.into_iter().filter(|link| {
+        let at = link.range.start;
+        let next = skipped.partition_point(|range| range.end <= at);
+        skipped.get(next).is_none_or(|range| at < range.start)
+    }));
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
@@ -199,7 +211,7 @@ pub(crate) struct Scan {
     /// Where the value of everything that looks like an `id` or `name`
     /// attribute starts. The HTML scanner may be unable to read some of them.
     pub(crate) ids: Vec<usize>,
-    /// Text between `/*` and `*/` that may be a comment in an expression.
+    /// Text that may be a comment in an expression.
     doubt: Vec<Range<usize>>,
 }
 
@@ -332,6 +344,12 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 let certain = i >= frontmatter && !quoting.open();
                 i += 1;
                 depth += 1;
+                let start = bytes.len() - bytes[i..].trim_ascii_start().len();
+                if !certain && i >= doubtful && bytes[start..].starts_with(b"//") {
+                    let end = source[start..].find('\n');
+                    doubtful = end.map_or(bytes.len(), |n| start + n);
+                    doubt.push(start..doubtful);
+                }
                 loop {
                     if !certain || i < doubtful {
                         break;

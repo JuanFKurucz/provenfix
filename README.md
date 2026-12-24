@@ -366,8 +366,8 @@ redirect. **Read the pull request before merging it.**
   rewritten. In MDX only the lower-case names are these elements.
 - In MDX, comments that start an expression, `{/* ... */}` and `{// ...}`, are
   ignored, except a heading id written as `{/* #id */}`. Links between other
-  `/*` and `*/` pairs are reported and never rewritten. An unclosed comment is
-  read as text.
+  `/*` and `*/` pairs, and in comments after an open quote or an apostrophe, are
+  reported and never rewritten. An unclosed comment is read as text.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
