@@ -29,7 +29,9 @@ cargo test --locked --test benchmark -- --gate
 
 The edits are written to a copy of the documents and the files are compared
 byte by byte. A repair that does not change the link counts as a report, not
-as an edit. A `NOTE` counts as neither.
+as an edit. A `NOTE` counts as neither. A repair must keep the letters of the
+original that people can read: `/Ñandú` written as `/%C3%91and%C3%BA` is a wrong
+edit.
 
 ## A case
 
@@ -73,7 +75,8 @@ link checker, provenfix included, must not take them for documentation.
   - `repair`: the exact replacement is proven and goes in `to`. Add
     `"works": true` when the old link still works, such as a redirect. It is
     then not counted as a broken link.
-  - `broken`: the link does not work and nothing proves a replacement.
+  - `broken`: the link does not work and nothing proves a replacement, or the
+    file must not be edited by hand, such as one that a tool writes.
   - `unknown`: the files and replies are not enough to say.
 - `root`, beside `links`, names the only folder that is scanned. Without it, the
   whole of `docs` is.
