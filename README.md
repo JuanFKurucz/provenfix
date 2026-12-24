@@ -217,12 +217,18 @@ entities or an unquoted HTML attribute is reported, never rewritten.
 
 Every hop is 301 or 308 and the last answer is 200. Refused when:
 
+- the path changes. Only letter case, slashes at the ends, `index.html` and
+  `.html` may differ. For a site root, the host must stay the same too, apart
+  from `www.`;
 - the original link or any redirect contains a `#fragment`;
-- the target is the site root, or a parent of the original path;
 - the target looks like a sign-in or error page;
 - any hop goes from `https` back to `http`;
 - the target adds, removes or changes query parameters;
 - the target contains characters that could change the document's structure.
+
+A refused redirect is listed as `NOTE`. When only the path is in doubt, the new
+address is shown, so you can check it and change the link by hand. An `http` link
+can still get `https`, with the same path, by the next rule.
 
 ### `http` to `https`
 
@@ -377,8 +383,6 @@ redirect. **Read the pull request before merging it.**
 - Plain-text URLs followed directly by `<`, `{` or a non-ASCII letter, or
   containing `*` or `$`, are treated as templates and skipped.
 - A server that answers 200 for missing pages is believed.
-- A permanent redirect from a "latest" alias to a numbered version would be
-  applied. Use `--allow` for such links.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
 - Name resolution failures count as broken, so a run on a machine with broken

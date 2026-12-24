@@ -8,4 +8,5 @@ goes wrong. There are no real cases yet.
 |---|---:|---:|---:|---:|---:|---:|
 | main at 5f896a2, 2026-12-23 | 70 | 51 | 8/11 | 29/32 | 0 | 1 |
 
-The 51 wrong edits are in 50 cases, listed in [known-wrong.txt](known-wrong.txt).
+The 51 wrong edits were in 50 cases. [known-wrong.txt](known-wrong.txt) lists the
+cases that are still wrong.
