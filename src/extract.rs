@@ -137,6 +137,8 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     // Raw text elements, whose content holds no definitions either.
     let mut skipped: Vec<Range<usize>> = Vec::new();
 
+    // End of the last plain address that was skipped.
+    let mut unread = 0;
     // Depth inside constructs whose text must not be scanned for bare URLs.
     let mut quiet = 0usize;
     // Adjacent text events are merged so a URL split by the parser stays whole.
@@ -153,7 +155,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                     Some(t) if t.end == range.start => t.end = range.end,
                     _ => {
                         if let Some(done) = text.replace(range) {
-                            bare_urls(body, done, MARKDOWN_END, !heading, &mut links);
+                            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
                         }
                     }
                 }
@@ -161,7 +163,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             continue;
         }
         if let Some(done) = text.take() {
-            bare_urls(body, done, MARKDOWN_END, !heading, &mut links);
+            bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
         }
         match event {
             Event::Start(
@@ -230,7 +232,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         }
     }
     if let Some(done) = text {
-        bare_urls(body, done, MARKDOWN_END, !heading, &mut links);
+        bare_urls(body, done, MARKDOWN_END, !heading, &mut unread, &mut links);
     }
     links.extend(definitions.into_iter().filter_map(|(name, mut link)| {
         // An image shows no heading, and without a use nothing is broken.
@@ -643,7 +645,12 @@ fn run_length(bytes: &[u8], wanted: u8) -> usize {
 }
 
 /// Directives whose content is code or data.
-const RST_CODE: [&str; 12] = [
+const RST_CODE: [&str; 17] = [
+    "code-tab",
+    "ipython",
+    "jupyter-execute",
+    "graphviz",
+    "mermaid",
     "code-block",
     "code",
     "sourcecode",
@@ -670,6 +677,8 @@ pub fn rst(source: &str) -> Vec<Link> {
     let (mut doctest, mut code) = (false, false);
     // Whether the literal block of a `::` has had no content yet.
     let mut expected = false;
+    // End of the last plain address that was skipped.
+    let mut unread = 0;
     // Indentation of a target whose address starts on the next line.
     let mut target: Option<usize> = None;
     let mut table = RstTable::default();
@@ -701,9 +710,10 @@ pub fn rst(source: &str) -> Vec<Link> {
         }
         let next = lines.peek().copied().unwrap_or_default();
         let mut item = trimmed;
-        while let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|b| item.strip_prefix(b)) {
-            item = rest.trim_start();
+        while let Some(rest) = after_bullet(item) {
+            item = rest;
         }
+        let indent = indent + trimmed.len() - item.len();
         if let Some(directive) = item.strip_prefix(".. ") {
             // `.. |name| image:: url` defines a substitution.
             let directive = directive
@@ -712,7 +722,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                 .map_or(directive, |(_, rest)| rest);
             let (name, kind) = directive.split_once("::").unwrap_or_default();
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {
-                literal = Some(indent + trimmed.len() - item.len());
+                literal = Some(indent);
                 if name.eq_ignore_ascii_case("raw") && kind.trim().eq_ignore_ascii_case("html") {
                     let content: usize = body[offset..]
                         .split_inclusive('\n')
@@ -741,11 +751,14 @@ pub fn rst(source: &str) -> Vec<Link> {
         let wrapped = !next.trim().is_empty()
             && indentation(next) > outer
             && !next.trim_start().starts_with(':');
-        if wrapped && trimmed.starts_with(".. _") && trimmed.ends_with(':') {
+        let label = item.starts_with(".. _") && item.ends_with(':');
+        let image =
+            item.starts_with(".. ") && ["image::", "figure::"].iter().any(|s| item.ends_with(s));
+        if wrapped && (label || image) {
             target = Some(indent);
             continue;
         }
-        if let Some(at) = rst_destination(line, opened.is_some()) {
+        if let Some(at) = rst_destination(line, item, opened.is_some()) {
             let url = line[at..].trim_end();
             let plain = |c: char| c.is_ascii_graphic() && !"<>\"`{}\\*$".contains(c);
             if !wrapped && url.chars().all(plain) {
@@ -766,6 +779,7 @@ pub fn rst(source: &str) -> Vec<Link> {
             && rule.as_bytes()[0].is_ascii_punctuation()
             && run_length(rule.as_bytes(), rule.as_bytes()[0]) == rule.len();
         let editable = !title && !in_table;
+        let first = links.len();
         let mut at = 0;
         for (mark, _) in line.match_indices("``") {
             let before = line[..mark].chars().next_back().unwrap_or(' ');
@@ -783,6 +797,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                     start + at..start + mark,
                     RST_END,
                     editable,
+                    &mut unread,
                     &mut links,
                 );
             }
@@ -790,10 +805,38 @@ pub fn rst(source: &str) -> Vec<Link> {
             at = mark + 2;
         }
         if !code {
-            bare_urls(body, start + at..offset, RST_END, editable, &mut links);
+            bare_urls(
+                body,
+                start + at..offset,
+                RST_END,
+                editable,
+                &mut unread,
+                &mut links,
+            );
+        }
+        // The address may go on, up to the `>` on the next line.
+        let tail = next.split_whitespace().next().unwrap_or_default();
+        let end = start + line.trim_end().len();
+        if tail.contains('>')
+            && !tail.contains('<')
+            && links.len() > first
+            && links.last().is_some_and(|l| l.range.end == end)
+        {
+            links.pop();
         }
     }
     finish(links, bom)
+}
+
+/// What follows the bullet or number of a list item.
+fn after_bullet(line: &str) -> Option<&str> {
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '#');
+    let rest = if number.len() < line.len() {
+        number.strip_prefix(['.', ')'])
+    } else {
+        line.strip_prefix(['-', '*', '+'])
+    }?;
+    rest.starts_with(' ').then(|| rest.trim_start())
 }
 
 fn indentation(line: &str) -> usize {
@@ -829,8 +872,7 @@ impl RstTable {
 
 /// Where the address starts on a line that holds nothing but one: a target, an
 /// image or a `:target:` option. All its characters belong to it.
-fn rst_destination(line: &str, target: bool) -> Option<usize> {
-    let text = line.trim_start();
+fn rst_destination(line: &str, text: &str, target: bool) -> Option<usize> {
     let starts = [".. _", "__ ", ".. image:: ", ".. figure:: ", ":target: "];
     let explicit = target
         || starts.iter().any(|start| text.starts_with(start))
@@ -1284,8 +1326,17 @@ const MARKDOWN_END: &str = ".,:;!?*_~";
 const RST_END: &str = ".,:;!?*";
 
 /// Finds URLs written as plain text. Template placeholders are skipped, and so
-/// is an address of which only a part could be read.
-fn bare_urls(body: &str, range: Range<usize>, signs: &str, editable: bool, out: &mut Vec<Link>) {
+/// is an address of which only a part could be read. What is left of it, up to
+/// the next space, may hold another address and is not read either: `unread` is
+/// where that ends.
+fn bare_urls(
+    body: &str,
+    range: Range<usize>,
+    signs: &str,
+    editable: bool,
+    unread: &mut usize,
+    out: &mut Vec<Link>,
+) {
     let slice = &body[range.clone()];
     let mut from = 0;
     while let Some(found) = slice[from..].find("http") {
@@ -1299,38 +1350,44 @@ fn bare_urls(body: &str, range: Range<usize>, signs: &str, editable: bool, out: 
             continue;
         };
         let before = slice[..start].chars().next_back();
-        if before.is_some_and(|c| c.is_ascii_alphanumeric()) {
+        let at = range.start + start;
+        if at < *unread || before.is_some_and(|c| c.is_ascii_alphanumeric()) {
             continue;
         }
         let end = rest
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'`|{}\\^".contains(c))
             .unwrap_or(rest.len());
         from = start + end;
-        // `&nbsp;` may end the address and `&amp;` be a part of it.
-        if has_reference(&rest[..end]) {
-            continue;
-        }
         // What follows the URL, looking past this text event.
         let after = &body[range.start + start + end..];
-        let next = after.chars().next();
-        let url = if before == Some('<') {
+        let mut chars = after.chars();
+        let next = chars.next();
+        let bracketed = before == Some('<');
+        let whole = if bracketed {
             // Without its bracket, the rest is on the next line.
-            if next != Some('>') {
-                continue;
-            }
+            next == Some('>')
+        } else {
+            let second = chars.next().unwrap_or(' ');
+            let more = second.is_alphanumeric() || second == '_';
+            let escaped = next == Some('\\') && !second.is_whitespace();
+            let quoted = matches!(next, Some('"' | '\'')) && next == before && !more;
+            let cell = end == rest.len() && next == Some('|');
+            !escaped && !matches!(next, Some('<' | '{' | '>')) && (quoted || cell || is_end(after))
+        };
+        let url = if bracketed {
             &rest[..end]
         } else {
-            let quoted = matches!(next, Some('"' | '\'')) && next == before;
-            let cell = end == rest.len() && next == Some('|');
-            if matches!(next, Some('<' | '{' | '>')) || !(quoted || cell || is_end(after)) {
-                continue;
-            }
             trim_punctuation(&rest[..end], signs)
         };
-        if url.len() <= rest.len() - authority.len() || url.contains(['*', '$']) {
+        // `&nbsp;` may end the address and `&amp;` be a part of it.
+        if !whole || has_reference(&rest[..end]) || url.contains(['*', '$']) {
+            let left = after.find(char::is_whitespace).unwrap_or(after.len());
+            *unread = at + end + left;
             continue;
         }
-        let at = range.start + start;
+        if url.len() <= rest.len() - authority.len() {
+            continue;
+        }
         out.push(Link {
             range: at..at + url.len(),
             url: url.to_owned(),

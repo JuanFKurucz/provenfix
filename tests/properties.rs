@@ -385,6 +385,20 @@ fn rst_addresses_are_whole() {
             &["https://a.test/y"],
         ),
         ("See https://a.test/v/``id``/x\n", &[]),
+        ("See https://a.test/v/``id``/https://b.test/x\n", &[]),
+        // The rest of the address is below.
+        ("`n <\nhttps://a.test/long-\nname>`_\n", &[]),
+        (".. image::\n   https://a.test/long-\n   x.png\n", &[]),
+        ("- .. image:: https://a.test/long-\n     x.png\n", &[]),
+        (
+            "- .. image:: https://a.test/x\n\n  https://a.test/y\n",
+            &["https://a.test/x", "https://a.test/y"],
+        ),
+        (
+            "1. .. code-block:: sh\n\n      curl https://a.test/x\n\n   https://a.test/y\n",
+            &["https://a.test/y"],
+        ),
+        ("#. .. code-tab:: sh\n\n      curl https://a.test/x\n", &[]),
         // The tail of a wrapped address may be an address itself.
         (".. _n: https://a.test/2020/\n   https://b.test/\n", &[]),
         (".. _n:\n   https://a.test/2020/\n   https://b.test/\n", &[]),
@@ -441,6 +455,29 @@ fn plain_addresses_are_whole() {
         ("See https://a.test/?q=a'&n=2 now\n", &[]),
         ("See https://a.test/a||b now\n", &[]),
         ("See https://a.test/a}b now\n", &[]),
+        ("See 'https://a.test/Murphy's_law' now\n", &[]),
+        ("See \"https://a.test/?q=\"a\"&n=2\" now\n", &[]),
+        // A skipped address may hold another one.
+        (
+            "See https://a.test/{v}/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/<ts>/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/__ts__/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/`ts`/https://b.test/x https://c.test/\n",
+            &["https://c.test/"],
+        ),
+        (
+            "See https://a.test/?u=\"https://b.test/x\" https://c.test/\n",
+            &["https://c.test/"],
+        ),
         ("See https://a.test/x&nbsp;now\n", &[]),
         ("See https://a.test/x&nbsp; now\n", &[]),
         ("See https://a.test/?a=1&amp;b=2 now\n", &[]),
