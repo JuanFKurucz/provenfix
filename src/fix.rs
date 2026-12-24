@@ -11,6 +11,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// Replaces each range of `source`. Ranges must be sorted and disjoint.
 pub fn apply(source: &str, edits: &[(Range<usize>, &str)]) -> String {
@@ -170,19 +171,23 @@ impl<'a> Draft<'a> {
         if old.permissions().readonly() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
-        let name = format!(".provenfix-{}-{number}", std::process::id());
+        // In containers the process number repeats, and a file can be left over.
+        let time = UNIX_EPOCH.elapsed().map_or(0, |time| time.as_nanos());
+        let name = format!(".provenfix-{}-{time}-{number}", std::process::id());
         let temporary = path.with_file_name(name);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.write(true).create_new(true).open(&temporary)?;
         // From here on, the temporary file is removed on every way out.
         let draft = Self { change, temporary };
         #[cfg(unix)]
         {
             use std::os::unix::fs::{MetadataExt, fchown};
-            // Only root can give a file away. For others it stays theirs.
-            let _ = fchown(&file, Some(old.uid()), Some(old.gid()));
+            // Only root can give a file away. For others it stays theirs, and
+            // the group can change only to one of their own.
+            let _ = fchown(&file, None, Some(old.gid()));
+            let _ = fchown(&file, Some(old.uid()), None);
         }
         file.set_permissions(old.permissions())?;
         file.write_all(change.after.as_bytes())?;

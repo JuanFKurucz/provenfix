@@ -85,9 +85,9 @@ at that last step, it stays as it is and the error names the files that were
 written and the ones that were not. Still, do not save documents while `fix` runs:
 a moment remains between the last look and the change. The file keeps its
 permission bits, but a hard link to it keeps the old text, a file of another user
-becomes yours unless you are root, and access rules set on that one file in
-Windows are lost. After applying fixes, run `check` to see
-what still needs attention.
+becomes yours unless you are root, and access rules or other data attached to that
+one file are lost. If `fix` is stopped, `.provenfix-*` files can stay: delete them.
+After applying fixes, run `check` to see what still needs attention.
 
 `git apply` accepts the dry-run diff when run from `ROOT`.
 
