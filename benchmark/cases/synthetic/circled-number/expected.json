@@ -1,0 +1,13 @@
+{
+  "about": "GitHub drops the circled number, so the anchor starts with a hyphen.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#❶-Install",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

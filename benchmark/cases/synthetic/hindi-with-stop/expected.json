@@ -1,0 +1,13 @@
+{
+  "about": "GitHub keeps the vowel signs and drops the full stop.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#हिन्दी-क्या-है",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

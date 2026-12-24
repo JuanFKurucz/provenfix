@@ -1,0 +1,13 @@
+{
+  "about": "The slugify function of the site keeps capitals.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Getting-started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

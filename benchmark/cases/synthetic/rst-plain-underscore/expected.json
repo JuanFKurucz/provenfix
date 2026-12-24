@@ -1,0 +1,13 @@
+{
+  "about": "The underscore is part of the address, which works.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.rst",
+      "line": 1,
+      "url": "https://a.example/x_",
+      "kind": "address",
+      "answer": "fine"
+    }
+  ]
+}
