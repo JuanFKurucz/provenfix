@@ -1,36 +1,3 @@
 # Cases that still have a wrong edit, with their number, such as synthetic/unquoted-id 1.
 # Remove a case here together with its fix. The list must be empty before a release.
-synthetic/clone-address 1
-synthetic/combining-accent 1
-synthetic/emoji-variation-selector 1
-synthetic/explicit-heading-id 1
-synthetic/heading-with-braces 1
-synthetic/heading-with-comment 1
-synthetic/heading-with-footnote 1
-synthetic/heading-with-inline-tag 1
-synthetic/heading-with-signs 1
-synthetic/html-heading 1
-synthetic/image-fragment 1
-synthetic/image-reference 1
-synthetic/imported-content 1
-synthetic/javascript-string 1
-synthetic/jekyll-code 1
-synthetic/jsx-id-after-list-fence 1
-synthetic/jsx-id-in-quote 1
-synthetic/link-in-a-part 1
-synthetic/meta-name 1
-synthetic/mkdocs-option-heading 1
-synthetic/mkdocs-repeated-heading 1
-synthetic/negative-number 1
-synthetic/redirect-landing-page 1
-synthetic/redirect-other-page 1
-synthetic/repeated-heading-number 1
-synthetic/repeated-id-attribute 1
-synthetic/rooted-path 1
-synthetic/rule-before-heading 1
 synthetic/target-changed 1
-synthetic/thai-heading 1
-synthetic/two-source-files 1
-synthetic/unused-definition 1
-synthetic/version-numbers 1
-synthetic/vitepress-numbers 2
