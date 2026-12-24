@@ -364,10 +364,10 @@ redirect. **Read the pull request before merging it.**
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
-  `id={anchor}`, no anchor repair is proposed for that page. Such an id is
-  missed when it follows a code block that ends with its list item, or stands
-  between two backticks in different blocks, and a working link can then be
-  changed. Ids set in other ways, such as `{...props}` or inside a component,
+  `id={anchor}`, no anchor repair is proposed for that page. Such an id can
+  be missed, and a working link then changed, for example after a code block that
+  ends with its list item, between two backticks in different blocks, after three
+  backticks in prose, or right after the `>` of a quote. Ids set in other ways, such as `{...props}` or inside a component,
   are not seen.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
   for links when the end of the element is certain. When it is not, for example
@@ -377,8 +377,7 @@ redirect. **Read the pull request before merging it.**
   ignored, except a heading id written as `{/* #id */}`. Links between other
   `/*` and `*/` pairs, and in such comments after an open quote or an apostrophe, are
   reported and never rewritten. An unclosed comment is read as text. An anchor
-  that is only in what looks like a comment or one of the elements above is
-  listed as `UNVERIFIED`.
+  found only in what is taken for a comment is listed as `UNVERIFIED`.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
