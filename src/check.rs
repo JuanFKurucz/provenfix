@@ -249,7 +249,13 @@ fn scan(
             }
             if is_web(&link.url) {
                 if let Some(queue) = &mut remote {
-                    queue.push((relative.clone(), line, link));
+                    // An MDX comment was blanked, so `url` is not what is written.
+                    if written.contains("{/*") && !link.url.contains("{/*") {
+                        let why = "the address has a comment in it".to_owned();
+                        push(&mut report, &relative, line, link, Verdict::Unverified(why));
+                    } else {
+                        queue.push((relative.clone(), line, link));
+                    }
                 }
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);

@@ -6,6 +6,7 @@ use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
+use wiremock::MockServer;
 
 const HEADING: &str = "# Getting Started\n\n";
 const LINK: &str = "[go](#Getting_Started)\n";
@@ -664,6 +665,34 @@ fn a_comment_in_an_address_gives_no_edit() {
         assert_eq!(links.len(), 1, "{source:?}");
         assert!(!links[0].editable, "{source:?}: {links:?}");
     }
+}
+
+/// The address that a reader gets is not known, so none is requested.
+#[tokio::test]
+async fn an_address_with_a_comment_is_not_called_broken() {
+    let server = MockServer::start().await;
+    let at = server.uri();
+    for source in [
+        format!("[r]: {at}/{{/* x */}}\n"),
+        format!("[r]: {at}/{{/*\n*/}}\n"),
+        format!("[x]({at}/guide{{/*x*/}})\n"),
+        format!("<{at}/{{/*x*/}}>\n"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("a.mdx"), &source).unwrap();
+        let options = provenfix::Options {
+            allow_loopback_for_tests: true,
+            ..provenfix::Options::default()
+        };
+        let report = run(dir.path(), options).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{source}");
+        let verdict = &report.findings[0].verdict;
+        assert!(
+            matches!(verdict, Verdict::Unverified(_)),
+            "{source}: {verdict:?}"
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 /// The link is broken for readers, so `check` must fail even without a repair.
