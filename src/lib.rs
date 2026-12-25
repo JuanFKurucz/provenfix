@@ -26,7 +26,7 @@ mod report;
 
 pub use check::{check_staged, check_staged_incoming, explain_staged, run};
 pub use net::Options;
-pub use report::{Finding, Report, Verdict};
+pub use report::{Finding, Report, Verdict, readable};
 
 /// Anything that stops a run: unusable root, unreadable tree, failed write.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
