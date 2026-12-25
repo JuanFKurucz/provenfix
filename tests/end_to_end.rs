@@ -907,3 +907,29 @@ fn hostile_text_is_neutralised_in_reports() {
     assert!(text.contains("BROKEN"), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('`'), "{text}");
 }
+
+#[tokio::test]
+async fn addresses_of_a_local_network_are_not_checked() {
+    let source = "Open http://myserver:PORT/ui or http://jenkins/ or <http://nas:8080/x>.\n";
+    let report = run(tree(&[("a.md", source)]).path(), options())
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.findings.len(), report.external),
+        (0, 0),
+        "{:?}",
+        report.findings
+    );
+    // Written twice, the scheme is taken for a host.
+    let source = "[x](https://https://a.b/c)\n";
+    let report = run(tree(&[("a.md", source)]).path(), Options::default())
+        .await
+        .unwrap();
+    assert_eq!(report.external, 1);
+    // An address with dots is checked, also one that is a number.
+    let source = "http://1.2.3:PORT/x <http://[::1]/>\n";
+    let report = run(tree(&[("a.md", source)]).path(), Options::default())
+        .await
+        .unwrap();
+    assert_eq!(report.findings.len(), 2, "{:?}", report.findings);
+}

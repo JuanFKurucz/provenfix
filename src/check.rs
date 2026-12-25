@@ -394,6 +394,12 @@ fn is_placeholder(url: &str) -> bool {
         }
     };
     let host = host.trim_end_matches('.');
+    // A name without a dot, such as `http://jenkins/`, is of a local network. In
+    // `https://https://a.b/` it is a mistake.
+    let mistake = ["http", "https", "www"].contains(&host);
+    if !host.is_empty() && !host.contains(['.', ':', '%']) && !mistake {
+        return true;
+    }
     [
         "localhost",
         "test",

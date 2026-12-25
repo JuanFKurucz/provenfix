@@ -432,7 +432,8 @@ redirect. **Read the pull request before merging it.**
 - Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
   query, are templates, and `localhost`,
   `example.com`, `example.net`, `example.org` and names under them or ending in
-  `.test`, `.example` or `.invalid` are examples. They are neither requested,
+  `.test`, `.example` or `.invalid` are examples. A host without a dot, as in
+  `http://jenkins/`, is a name of a local network. They are neither requested,
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
   checked like any address.
 - A server that answers 200 for missing pages is believed.
