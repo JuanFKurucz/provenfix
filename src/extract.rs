@@ -246,8 +246,10 @@ pub(crate) struct Code {
     /// The content of code blocks, code spans and HTML comments. Tags in it are
     /// examples.
     samples: Vec<Range<usize>>,
-    /// The `highlight` blocks of Jekyll and Hugo, and the statements of MDX.
+    /// The `highlight` blocks of Jekyll and Hugo.
     blocks: Vec<Range<usize>>,
+    /// The `import` and `export` statements of MDX.
+    statements: Vec<Range<usize>>,
     /// Where a `highlight` block starts that has no end.
     open: Option<usize>,
 }
@@ -274,15 +276,7 @@ impl Code {
             code.highlighted(text);
         }
         if mdx {
-            code.blocks.extend(statements(source));
-            code.blocks.sort_by_key(|block| block.start);
-            code.blocks.dedup_by(|next, block| {
-                let inside = next.start <= block.end;
-                if inside {
-                    block.end = block.end.max(next.end);
-                }
-                inside
-            });
+            code.statements = statements(source);
         }
         code
     }
@@ -292,13 +286,22 @@ impl Code {
         within(&self.samples, at)
     }
 
+    /// Whether the text at `at` is in a `highlight` block that has an end.
+    pub(crate) fn is_block(&self, at: usize) -> bool {
+        within(&self.blocks, at)
+    }
+
     /// Whether the text at `at` may be code that only a site generator knows.
     pub(crate) fn hides(&self, at: usize) -> bool {
-        within(&self.blocks, at) || self.open.is_some_and(|open| at >= open)
+        self.is_block(at)
+            || within(&self.statements, at)
+            || self.open.is_some_and(|open| at >= open)
     }
 
     fn leave_out(&self, links: &mut Vec<Link>) {
-        links.retain(|link| !within(&self.blocks, link.range.start));
+        links.retain(|link| {
+            !self.is_block(link.range.start) && !within(&self.statements, link.range.start)
+        });
         // Without an end, nobody can tell what the rest is.
         for link in links {
             link.editable &= !self.hides(link.range.start);

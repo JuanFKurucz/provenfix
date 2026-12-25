@@ -109,7 +109,7 @@ impl Anchors {
         let (bom, body) = strip_front(&scan.text);
         // Where the values that were read start.
         let mut read = HashSet::new();
-        let mut anchors = Self {
+        let mut page = Self {
             declared: declared(&scan.text).0,
             ids: declared(&scan.text).1,
             partial: includes(&scan.text, &scan.code),
@@ -117,7 +117,9 @@ impl Anchors {
             uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
             ..Self::default()
         };
-        let mut seen: HashMap<String, usize> = HashMap::new();
+        // What is only in code that the site shows, and is no anchor there.
+        let mut code = Self::default();
+        let mut seen: [HashMap<String, usize>; 2] = Default::default();
         let mut heading: Option<String> = None;
         // The same heading with the text of its images, as Docusaurus reads it.
         let mut with_images = String::new();
@@ -133,6 +135,12 @@ impl Anchors {
         // Something in the heading is not read like GitHub or a generator does.
         let mut unsure = false;
         for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
+            let [on_page, in_code] = &mut seen;
+            let (anchors, seen) = if scan.code.is_block(range.start + bom) {
+                (&mut code, in_code)
+            } else {
+                (&mut page, on_page)
+            };
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
                     heading = Some(String::new());
@@ -158,7 +166,7 @@ impl Anchors {
                             anchors.foreign.insert(slug(&with_images));
                         }
                         let hidden = hidden || unsure || braces.is_some();
-                        anchors.add_heading(&text, hidden, &mut seen);
+                        anchors.add_heading(&text, hidden, seen);
                     }
                 }
                 Event::Start(Tag::Image { .. }) => image += 1,
@@ -215,12 +223,16 @@ impl Anchors {
                 _ => {}
             }
         }
+        page.unreadable |= code.unreadable;
+        page.rivals.extend(code.rivals);
+        let shown = code.canonical.into_iter();
+        page.rivals.extend(shown.map(|(a, proof)| (a, proof.key)));
         // JSX attributes, or a tag that the Markdown parser takes for text. In
         // the front matter, or before any sign that opens something, they are no
         // attributes.
         let first = body.find(['<', '{']).map_or(usize::MAX, |at| at + bom);
-        anchors.unreadable |= scan.ids.iter().any(|at| *at > first && !read.contains(at));
-        anchors
+        page.unreadable |= scan.ids.iter().any(|at| *at > first && !read.contains(at));
+        page
     }
 
     /// Whether the anchor is only in a part that may not be shown.
