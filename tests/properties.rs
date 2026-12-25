@@ -542,6 +542,34 @@ fn code_of_site_generators_has_no_links() {
         let source = format!("Write `{open}` first.\n\n[c](c.md)\n\n{open}\n{code}{close}\n");
         assert_eq!(marked(markdown(&source)), ["c.md"], "{source}");
     }
+    // Tags that code only shows start and end nothing, so no link is lost.
+    for (open, close) in [
+        (
+            "```liquid\n{% highlight a %}\n```",
+            "```liquid\n{% endhighlight %}\n```",
+        ),
+        (
+            "> ~~~\n> {{< highlight a >}}\n> ~~~",
+            "> ~~~\n> {{< /highlight >}}\n> ~~~",
+        ),
+        (
+            "Write `a {% highlight a %}`.",
+            "Then `a {% endhighlight %}`.",
+        ),
+        (
+            "Write ``{% highlight a %}``.",
+            "```\n{% endhighlight %}\n```",
+        ),
+        (
+            "<!-- {% highlight a %} -->",
+            "a <!-- {% endhighlight %} -->",
+        ),
+        ("    {% highlight a %}", "    {% endhighlight %}"),
+    ] {
+        let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
+        assert_eq!(marked(markdown(&source)), ["x.md", "y.md"], "{source}");
+        assert_eq!(marked(mdx(&source)), ["x.md", "y.md"], "{source}");
+    }
     // Other tags are not code.
     let source = "{{< highlighted >}}\n\n[x](x.md) {% link a.md %} {{ highlight }}\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
@@ -585,6 +613,16 @@ fn anchors() {
         Anchors::of("# Re sign\n# Resign\n").candidate("ReSign"),
         None
     );
+}
+
+#[test]
+fn a_link_that_lost_a_sign_of_the_heading_is_not_repaired() {
+    for (page, link) in [("## Learn C#\n", "Learn_C"), ("## C++ API\n", "C_API")] {
+        assert_eq!(Anchors::of(page).candidate(link), None, "{page}");
+    }
+    // Here the signs only close the heading.
+    let closed = Anchors::of("## Learn C ##\n");
+    assert_eq!(closed.candidate("Learn_C"), Some("learn-c"));
 }
 
 #[test]

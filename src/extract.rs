@@ -4,7 +4,7 @@
 //! Links written with escapes, entities or without quotes in HTML are still
 //! checked, never rewritten.
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -69,36 +69,7 @@ pub fn mdx(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, true, false));
     }
-    let mut code = Vec::new();
-    let (mut at, body) = strip_front(source);
-    let (mut start, mut statement) = (true, false);
-    // The marks of an open code block, whose lines are no statements.
-    let mut fence = "";
-    for line in body.split_inclusive('\n') {
-        let blank = is_blank(line);
-        // It may be in a list or a quote.
-        let mark = |c: char| c.is_whitespace() || c.is_ascii_digit() || "-*+>.)".contains(c);
-        let text = line.trim_start_matches(mark).trim_end();
-        let marks = text.len() - text.trim_start_matches(['`', '~']).len();
-        if !statement && marks > 2 && fence.is_empty() {
-            fence = &text[..marks];
-        } else if marks == text.len() && !fence.is_empty() && text.starts_with(fence) {
-            fence = "";
-        }
-        let opens =
-            fence.is_empty() && (line.starts_with("import ") || line.starts_with("export "));
-        statement = !blank && (statement || (start && opens));
-        if statement {
-            code.push(at..at + line.len());
-        }
-        start = blank;
-        at += line.len();
-    }
-    found.retain(|link| {
-        let next = code.partition_point(|range| range.end <= link.range.start);
-        code.get(next)
-            .is_none_or(|range| link.range.start < range.start)
-    });
+    scan.code.leave_out(&mut found);
     found
 }
 
@@ -108,6 +79,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, false, false));
     }
+    Code::new(source, source, false).leave_out(&mut found);
     found
 }
 
@@ -259,18 +231,6 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let shown = skipped.get(next).is_none_or(|range| at < range.start);
         shown.then_some(link)
     }));
-    let (code, open) = highlighted(body);
-    links.retain(|link| {
-        let next = code.partition_point(|block| block.end <= link.range.start);
-        code.get(next)
-            .is_none_or(|block| link.range.start < block.start)
-    });
-    // Without an end, nobody can tell what the rest is.
-    if let Some(from) = open {
-        for link in links.iter_mut().filter(|l| l.range.start >= from) {
-            link.editable = false;
-        }
-    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
@@ -279,49 +239,176 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     finish(links, bom)
 }
 
-/// The blocks that Jekyll and Hugo show as code, and where one without an end
-/// starts.
-fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
-    let tag = |text: &str| {
-        let text = text.trim_start_matches(['-', '<', '%']).trim_start();
-        let (text, end) = match text.strip_prefix('/') {
-            Some(rest) => (rest.trim_start(), true),
-            None => (
-                text.strip_prefix("end").unwrap_or(text),
-                text.starts_with("end"),
-            ),
-        };
-        let rest = text.strip_prefix("highlight")?;
-        rest.starts_with(|c: char| c.is_whitespace() || "%->".contains(c))
-            .then_some(end)
-    };
-    let mut blocks = Vec::new();
-    let mut open = None;
-    let mut last = 0;
-    for (at, _) in body.match_indices('{') {
-        // `{{<` and `{{%` are one tag.
-        if at < last {
-            continue;
+/// What a site shows as code, or does not show at all, although a Markdown
+/// parser reads it as text. Links, headings and includes all use this answer.
+#[derive(Default)]
+pub(crate) struct Code {
+    /// The content of code blocks, code spans and HTML comments. Tags in it are
+    /// examples.
+    samples: Vec<Range<usize>>,
+    /// The `highlight` blocks of Jekyll and Hugo, and the statements of MDX.
+    blocks: Vec<Range<usize>>,
+    /// Where a `highlight` block starts that has no end.
+    open: Option<usize>,
+}
+
+impl Code {
+    /// `text` is the source without the comments of MDX, at the same positions.
+    fn new(source: &str, text: &str, mdx: bool) -> Self {
+        let mut code = Self::default();
+        // Only these need the samples, and most documents have none.
+        if [
+            "highlight",
+            "nclude",
+            "NCLUDE",
+            "{!",
+            "8<-",
+            "import ",
+            "from \"",
+            "from '",
+        ]
+        .iter()
+        .any(|word| text.contains(word))
+        {
+            code.samples = samples(text);
+            code.highlighted(text);
         }
-        let rest = &body[at + 1..];
-        let inner = ["{<", "{%", "%"]
-            .iter()
-            .find_map(|start| rest.strip_prefix(start));
-        let Some(end) = inner.and_then(tag) else {
-            continue;
-        };
-        last = at + 2;
-        match (open, end) {
-            // Right after a backtick, the text is about the tag.
-            (None, false) if !body[..at].ends_with('`') => open = Some(at),
-            (Some(from), true) => {
-                blocks.push(from..at);
-                open = None;
-            }
-            _ => {}
+        if mdx {
+            code.blocks.extend(statements(source));
+            code.blocks.sort_by_key(|block| block.start);
+            code.blocks.dedup_by(|next, block| {
+                let inside = next.start <= block.end;
+                if inside {
+                    block.end = block.end.max(next.end);
+                }
+                inside
+            });
+        }
+        code
+    }
+
+    /// Whether the text at `at` is in a code block, a code span or a comment.
+    pub(crate) fn is_sample(&self, at: usize) -> bool {
+        within(&self.samples, at)
+    }
+
+    /// Whether the text at `at` may be code that only a site generator knows.
+    pub(crate) fn hides(&self, at: usize) -> bool {
+        within(&self.blocks, at) || self.open.is_some_and(|open| at >= open)
+    }
+
+    fn leave_out(&self, links: &mut Vec<Link>) {
+        links.retain(|link| !within(&self.blocks, link.range.start));
+        // Without an end, nobody can tell what the rest is.
+        for link in links {
+            link.editable &= !self.hides(link.range.start);
         }
     }
-    (blocks, open)
+
+    /// Finds the blocks that Jekyll and Hugo show as code. A tag in a sample is
+    /// an example, and starts and ends nothing.
+    fn highlighted(&mut self, source: &str) {
+        let (offset, body) = strip_front(source);
+        let tag = |text: &str| {
+            let text = text.trim_start_matches(['-', '<', '%']).trim_start();
+            let (text, end) = match text.strip_prefix('/') {
+                Some(rest) => (rest.trim_start(), true),
+                None => (
+                    text.strip_prefix("end").unwrap_or(text),
+                    text.starts_with("end"),
+                ),
+            };
+            let rest = text.strip_prefix("highlight")?;
+            rest.starts_with(|c: char| c.is_whitespace() || "%->".contains(c))
+                .then_some(end)
+        };
+        let mut last = 0;
+        for (at, _) in body.match_indices('{') {
+            // `{{<` and `{{%` are one tag.
+            if at < last {
+                continue;
+            }
+            let rest = &body[at + 1..];
+            let inner = ["{<", "{%", "%"]
+                .iter()
+                .find_map(|start| rest.strip_prefix(start));
+            let Some(end) = inner.and_then(tag) else {
+                continue;
+            };
+            last = at + 2;
+            let at = at + offset;
+            match (self.open, end) {
+                _ if self.is_sample(at) => {}
+                (None, false) => self.open = Some(at),
+                (Some(from), true) => {
+                    self.blocks.push(from..at);
+                    self.open = None;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Whether one of the ranges, which are in order, has `at` in it.
+fn within(ranges: &[Range<usize>], at: usize) -> bool {
+    let next = ranges.partition_point(|range| range.end <= at);
+    ranges.get(next).is_some_and(|range| range.start <= at)
+}
+
+/// The content of code blocks, code spans and HTML comments, without the first
+/// line of a fenced block and the sign that starts a comment.
+fn samples(source: &str) -> Vec<Range<usize>> {
+    let (offset, body) = strip_front(source);
+    let sample = |(event, range): (Event, Range<usize>)| {
+        let text = &body[range.clone()];
+        let start = match event {
+            Event::Code(_) | Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => range.start,
+            Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock) => {
+                let comment = text.strip_prefix("<!--")?;
+                let end = comment.find("-->").unwrap_or(comment.len());
+                let start = range.start + 4 + offset;
+                return Some(start..start + end);
+            }
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
+                range.start + text.find('\n')?
+            }
+            _ => return None,
+        };
+        Some(start + offset..range.end + offset)
+    };
+    let events = Parser::new_ext(body, body_options()).into_offset_iter();
+    events.filter_map(sample).collect()
+}
+
+/// The `import` and `export` statements of MDX.
+fn statements(source: &str) -> Vec<Range<usize>> {
+    let mut code = Vec::new();
+    let (mut at, body) = strip_front(source);
+    let (mut start, mut statement) = (true, false);
+    // The marks of an open code block, whose lines are no statements.
+    let mut fence = "";
+    for line in body.split_inclusive('\n') {
+        let blank = is_blank(line);
+        // It may be in a list or a quote.
+        let mark = |c: char| c.is_whitespace() || c.is_ascii_digit() || "-*+>.)".contains(c);
+        let text = line.trim_start_matches(mark).trim_end();
+        let marks = text.len() - text.trim_start_matches(['`', '~']).len();
+        if !statement && marks > 2 && fence.is_empty() {
+            fence = &text[..marks];
+        } else if marks == text.len() && !fence.is_empty() && text.starts_with(fence) {
+            fence = "";
+        }
+        let opens =
+            fence.is_empty() && (line.starts_with("import ") || line.starts_with("export "));
+        statement = !blank && (statement || (start && opens));
+        if statement {
+            code.push(at..at + line.len());
+        }
+        start = blank;
+        at += line.len();
+    }
+    code
 }
 
 /// What a pass over the text outside code finds before Markdown is parsed.
@@ -337,6 +424,7 @@ pub(crate) struct Scan {
     pub(crate) ids: Vec<usize>,
     /// Text that may be a comment in an expression.
     doubt: Vec<Range<usize>>,
+    pub(crate) code: Code,
 }
 
 impl Scan {
@@ -344,12 +432,22 @@ impl Scan {
         let mut ids = Vec::new();
         let mut doubt = Vec::new();
         let text = scan(source, mdx, &mut ids, &mut doubt);
-        Self { text, ids, doubt }
+        let code = Code::new(source, &text, mdx);
+        Self {
+            text,
+            ids,
+            doubt,
+            code,
+        }
     }
 
-    pub(crate) fn in_doubt(&self, at: usize) -> bool {
-        let next = self.doubt.partition_point(|range| range.end <= at);
-        self.doubt.get(next).is_some_and(|range| range.start <= at)
+    /// Whether the text at `at` may not be on the page.
+    pub(crate) fn may_hide(&self, at: usize) -> bool {
+        self.in_doubt(at) || self.code.hides(at)
+    }
+
+    fn in_doubt(&self, at: usize) -> bool {
+        within(&self.doubt, at)
     }
 }
 

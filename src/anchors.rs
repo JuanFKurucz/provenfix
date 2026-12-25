@@ -2,7 +2,8 @@
 
 use crate::certain::Page;
 use crate::extract::{
-    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
+    Code, RawText, Scan, body_options, decode_references, has_raw_text, html_attributes,
+    strip_front,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::cell::OnceCell;
@@ -111,7 +112,7 @@ impl Anchors {
         let mut anchors = Self {
             declared: declared(&scan.text).0,
             ids: declared(&scan.text).1,
-            partial: includes(&scan.text),
+            partial: includes(&scan.text, &scan.code),
             // A term of a definition list has an anchor in some generators.
             uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
             ..Self::default()
@@ -137,7 +138,7 @@ impl Anchors {
                     heading = Some(String::new());
                     with_images.clear();
                     unsure = false;
-                    hidden = range.start < raw.until || scan.in_doubt(range.start + bom);
+                    hidden = range.start < raw.until || scan.may_hide(range.start + bom);
                     if let Some(id) = id {
                         anchors.add_id(id.into_string(), hidden);
                     }
@@ -199,7 +200,7 @@ impl Anchors {
                     let mut previous = None;
                     for link in found {
                         // An unquoted value could be text in a script.
-                        let hidden = !link.editable || scan.in_doubt(link.range.start + bom);
+                        let hidden = !link.editable || scan.may_hide(link.range.start + bom);
                         // A browser reads the first of two equal attributes, and
                         // `name` only on a link.
                         let attribute = attribute(body, start, link.range.start);
@@ -389,7 +390,10 @@ impl Anchors {
             return None;
         };
         let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
-        (!rival && (proof.plain || !self.other_generator)).then_some(only)
+        // A link to C does not mean the heading about C#, although no anchor
+        // keeps the sign.
+        let lost = proof.key != wanted && proof.key.contains(['+', '#']);
+        (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
     }
 }
 
@@ -407,15 +411,45 @@ fn is_line_reference(fragment: &str) -> bool {
 }
 
 /// Whether the text includes another document, in the syntax of any generator.
-fn includes(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.trim_start();
+/// An include in a code sample adds no anchor to the page.
+fn includes(text: &str, code: &Code) -> bool {
+    // `{% include`, `{{< include`, `{{#include` or `<!--#include`, anywhere.
+    let signs = |c: char| c.is_whitespace() || "{}:`<!-%#@".contains(c);
+    let tag = text.match_indices("include").any(|(at, _)| {
+        let before = &text[..at];
+        let run = &before[before.trim_end_matches(signs).len()..];
+        let run = run.rsplit('}').next().unwrap_or_default();
+        // `{include}` is text, and `{#include}` is an id.
+        let brace = run
+            .find('{')
+            .filter(|open| !matches!(&run[*open..], "{" | "{#"));
+        // The include may be a comment itself.
+        let open = brace.or_else(|| run.find("<!-"));
+        open.is_some_and(|open| !code.is_sample(at - run.len() + open))
+    });
+    // `{!part.md!}` and `[!INCLUDE [x](part.md)]`.
+    let part = text.match_indices(['{', '[']).any(|(at, sign)| {
+        let after = text[at + 1..].strip_prefix('!');
+        let word = after.and_then(|after| after.as_bytes().get(..7));
+        let include = word.is_some_and(|word| word.eq_ignore_ascii_case(b"include"));
+        (include || sign == "{" && after.is_some()) && !code.is_sample(at)
+    });
+    if tag || part {
+        return true;
+    }
+    let mut at = 0;
+    text.split_inclusive('\n').any(|whole| {
+        let line = whole.trim_start();
+        let start = at + whole.len() - line.len();
+        at += whole.len();
+        if code.is_sample(start) {
+            return false;
+        }
         let import = (line.starts_with("import ") && line.contains(['"', '\'']))
             || ["from '", "from \""].iter().any(|from| line.contains(from));
         (import && line.contains(".md"))
             || line.trim_start_matches('-').starts_with("8<-")
             || line.starts_with("include-markdown ")
-            || line.starts_with("{!")
             // docsify: `[x](page.md ':include')`
             || line.contains("':include") || line.contains("\":include")
             || ((line.starts_with(['{', ':', '<']) || line.starts_with("```")) && {

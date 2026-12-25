@@ -891,6 +891,83 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (none, page("{!p.md!}", "#gone"), "unverified"),
         (none, page("[p](a.md ':include')", "#gone"), "unverified"),
         (none, page("`include` is a word", "#gone"), "broken"),
+        // Anywhere in the text, but not in code, which gives no anchors.
+        (
+            none,
+            page("Intro {% include p.md %}", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- a\n- b {{< include p.md >}} c", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("Intro {%\n  include p.md\n%}", "#gone"),
+            "unverified",
+        ),
+        (none, page("Intro {!p.md!}", "#gone"), "unverified"),
+        (none, page("Intro {{#include p.md}}", "#gone"), "unverified"),
+        (
+            none,
+            page("Intro <!--#include p.md -->", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("See [!INCLUDE [p](a.md)]", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("Write `{% include p.md %}` there.", "#gone"),
+            "broken",
+        ),
+        (
+            none,
+            page("```\n{% include p.md %}\n```", "#gone"),
+            "broken",
+        ),
+        (none, page("```{include} p.md\n```", "#gone"), "unverified"),
+        (none, page("What {we} include", "#gone"), "broken"),
+        (none, page("## Files {#include-files}", "#gone"), "broken"),
+        // A heading or an id that only a code sample has: it is never proposed,
+        // and a link to it may work where the tags mean nothing.
+        (
+            none,
+            page(
+                "{% highlight md %}\n# Set up\n{% endhighlight %}",
+                "#Set_up",
+            ),
+            "broken",
+        ),
+        (
+            none,
+            page(
+                "{% highlight md %}\n# Set up\n{% endhighlight %}",
+                "#set-up",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            page("{% highlight md %}\n\n# Set up\n", "#set-up"),
+            "unverified",
+        ),
+        (
+            none,
+            page(
+                "{{< highlight md >}}\n<a id=\"set-up\"></a>\n{{< /highlight >}}",
+                "#set-up",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            page("```\n{% highlight a %}\n```\n\n## Set up", "#set-up"),
+            "fine",
+        ),
         (none, page("We\nimport it from p.md", "#gone"), "broken"),
         (slugs, page("## Set up", "#Set_up"), "unverified"),
         (none, page("} from './p.mdx'", "#gone"), "unverified"),

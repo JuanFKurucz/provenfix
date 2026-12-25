@@ -1,6 +1,7 @@
 # Results
 
-All rows are measured with the same 119 cases, 117 links. Most cases are traps
+Rows with 117 links are measured with the first 119 cases, and rows with 121
+links with all 123. Most cases are traps
 taken from open issues or written while reading the code, so the numbers do not
 show how often an ordinary link goes wrong. There are no real cases yet.
 
@@ -11,7 +12,9 @@ show how often an ordinary link goes wrong. There are no real cases yet.
 | whole addresses, on top of #47 | 117 | 65 | 9/11 | 33/35 | 13 | 1 |
 | no example addresses or templates, on top of #63 | 117 | 60 | 9/11 | 33/35 | 12 | 1 |
 | anchors that may exist, on top of that | 117 | 2 | 9/11 | 33/35 | 0 | 32 |
-| only certain repairs, on top of that | 117 | 0 | 6/11 | 28/35 | 0 | 37 |
+| the same, with four more cases | 121 | 5 | 9/11 | 35/38 | 0 | 32 |
+| code and includes read in one place, on top of that | 121 | 2 | 9/11 | 36/38 | 0 | 33 |
+| only certain repairs, on top of that | 121 | TODO |
 
 The last row loses three repairs and five reports of broken links. All of them
 are repairs that are refused on purpose: they are listed as `UNVERIFIED`, with
