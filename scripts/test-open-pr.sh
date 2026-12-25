@@ -86,7 +86,16 @@ only_lookup() {
 grep -A 2 '^  dry-run:$' "$here/../action.yml" | grep -Fxq '    default: "true"' ||
   fail "the Action does not preview by default"
 
-GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
+for value in true false; do
+  INPUT_DRY_RUN=$value GITHUB_EVENT_NAME=pull_request_target run && fail "accepted pull_request_target"
+  grep -q '^provenfix: run on schedule' "$work/out.log" || fail "missing event diagnostic"
+done
+GITHUB_EVENT_NAME=pull_request run && fail "accepted writing on a pull_request event"
+grep -Fxq 'provenfix: on pull_request, dry-run must be true' "$work/out.log" || fail "missing pull request diagnostic"
+[[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "a refused event had side effects"
+INPUT_DRY_RUN=true GITHUB_EVENT_NAME=pull_request run || fail "refused a preview on a pull_request event"
+[[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "a preview on a pull request had side effects"
+rm "$GITHUB_STEP_SUMMARY"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
 for value in typo '' ' false' 'false ' 0 1; do
   INPUT_DRY_RUN="$value" GIT_TRACE="$work/trace.log" run && fail "accepted an invalid dry-run setting"

@@ -10,17 +10,18 @@ die() {
 
 # The token must only ever reach GitHub itself.
 [ "$GITHUB_SERVER_URL" = "https://github.com" ] || die "only github.com is supported"
-# Never act on a pull request, in particular one from a fork.
-case "$GITHUB_EVENT_NAME" in
-  schedule | workflow_dispatch | push) ;;
-  *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
-esac
 # action.yml supplies true when omitted. An empty input must never imply write.
 dry_run=${INPUT_DRY_RUN-}
 case "${dry_run,,}" in
   true) dry_run=true ;;
   false) dry_run=false ;;
   *) die "dry-run must be true or false" ;;
+esac
+# On a pull request, in particular one from a fork, only a preview may run.
+case "$GITHUB_EVENT_NAME:$dry_run" in
+  schedule:* | workflow_dispatch:* | push:* | pull_request:true) ;;
+  pull_request:*) die "on pull_request, dry-run must be true" ;;
+  *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
 
 workspace=$(realpath -- "$GITHUB_WORKSPACE")
