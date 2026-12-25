@@ -333,6 +333,10 @@ async fn private_addresses_are_never_requested() {
         let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
+    // The same for a link in a document.
+    let dir = tree(&[("a.md", &format!("[x](http://127.0.0.1:{port}/)\n"))]);
+    let report = run(dir.path(), strict()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Blocked(_)));
     assert!(s.received_requests().await.unwrap().is_empty());
 }
 
