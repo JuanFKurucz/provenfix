@@ -931,7 +931,7 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (none, page("What {we} include", "#gone"), "broken"),
         (none, page("## Files {#include-files}", "#gone"), "broken"),
         // A heading or an id that only a code sample has: it is never proposed,
-        // and a link to it may work where the tags mean nothing.
+        // and a link to it is reported.
         (
             none,
             page(
@@ -948,10 +948,11 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             ),
             "unverified",
         ),
+        // Without an end the tag may be only text, and the heading is shown.
         (
             none,
             page("{% highlight md %}\n\n# Set up\n", "#set-up"),
-            "unverified",
+            "fine",
         ),
         (
             none,
