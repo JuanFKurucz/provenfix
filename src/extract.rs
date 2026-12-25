@@ -548,6 +548,81 @@ const RST_CODE: [&str; 17] = [
     "prompt",
 ];
 
+/// Directives that describe an object. Their argument is code and their content is prose.
+const RST_OBJECT: [&str; 9] = [
+    "function",
+    "method",
+    "module",
+    "class",
+    "attribute",
+    "data",
+    "exception",
+    "option",
+    "envvar",
+];
+
+/// Directives whose content is prose, besides those of a domain, such as
+/// `py:function`. Extensions add others for code, so only these are edited.
+const RST_PROSE: &[&str] = &[
+    "admonition",
+    "attention",
+    "caution",
+    "danger",
+    "error",
+    "hint",
+    "important",
+    "note",
+    "tip",
+    "warning",
+    "seealso",
+    "todo",
+    "deprecated",
+    "versionadded",
+    "versionchanged",
+    "versionremoved",
+    "container",
+    "compound",
+    "topic",
+    "sidebar",
+    "epigraph",
+    "highlights",
+    "pull-quote",
+    "rubric",
+    "centered",
+    "class",
+    "rst-class",
+    "only",
+    "hlist",
+    "glossary",
+    "image",
+    "figure",
+    "table",
+    "list-table",
+    "csv-table",
+    "replace",
+    "contents",
+    "toctree",
+    "footer",
+    "header",
+    "function",
+    "method",
+    "module",
+    "attribute",
+    "data",
+    "exception",
+    "option",
+    "envvar",
+    "tab",
+    "tabs",
+    "group-tab",
+    "tab-set",
+    "tab-item",
+    "grid",
+    "card",
+    "grid-item-card",
+    "dropdown",
+];
+
 /// Extracts `http` and `https` links from reStructuredText, ignoring literal
 /// blocks, inline literals and doctest blocks.
 pub fn rst(source: &str) -> Vec<Link> {
@@ -560,6 +635,11 @@ pub fn rst(source: &str) -> Vec<Link> {
     let (mut doctest, mut code) = (false, false);
     // Whether the literal block of a `::` has had no content yet.
     let mut expected = false;
+    // Indentation of the directive whose content may be code.
+    let mut unknown: Option<usize> = None;
+    // The line is of the signature of an object, which is code and ends with a
+    // blank line.
+    let mut signature = false;
     // End of the last plain address that was skipped.
     let mut unread = 0;
     // Indentation of a target whose address starts on the next line.
@@ -574,7 +654,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         let indent = indentation(line);
         let in_table = table.holds(trimmed);
         if trimmed.is_empty() {
-            (doctest, code) = (false, false);
+            (doctest, code, signature) = (false, false, false);
             continue;
         }
         if let Some(outer) = literal {
@@ -587,6 +667,7 @@ pub fn rst(source: &str) -> Vec<Link> {
             doctest |= std::mem::take(&mut expected)
                 && trimmed.starts_with(|c: char| c.is_ascii_punctuation());
         }
+        unknown = unknown.filter(|outer| indent > *outer);
         doctest |= trimmed.starts_with(">>>");
         if doctest {
             continue;
@@ -596,14 +677,35 @@ pub fn rst(source: &str) -> Vec<Link> {
         while let Some(rest) = after_bullet(item) {
             item = rest;
         }
-        let indent = indent + trimmed.len() - item.len();
-        if let Some(directive) = item.strip_prefix(".. ") {
+        // Other marks count only before a directive, because prose has them too.
+        let mut indent = indent + trimmed.len() - item.len();
+        if let Some((mark, rest)) = before_directive(item) {
+            // What belongs to a field is only right of its mark.
+            if !mark.contains(':') {
+                indent += item.len() - rest.len();
+            }
+            item = rest;
+        }
+        if let Some(directive) = explicit_markup(item) {
             // `.. |name| image:: url` defines a substitution.
             let directive = directive
                 .strip_prefix('|')
                 .and_then(|rest| rest.split_once("| "))
                 .map_or(directive, |(_, rest)| rest);
             let (name, kind) = directive.split_once("::").unwrap_or_default();
+            let name = name.trim_end();
+            // `.. _std::vector: http://a.b` is a target.
+            let named = !name.is_empty() && !name.contains([' ', '`']) && !name.starts_with('_');
+            // Domains of Sphinx itself, whose directives describe an object.
+            let object = name.split_once(':').is_some_and(|(domain, name)| {
+                ["py", "c", "cpp", "js", "rst", "std"].contains(&domain)
+                    && !name.eq_ignore_ascii_case("productionlist")
+            });
+            let prose = |p: &&str| p.eq_ignore_ascii_case(name);
+            signature |= object || RST_OBJECT.iter().any(prose);
+            if unknown.is_none() && named && !object && !RST_PROSE.iter().any(prose) {
+                unknown = Some(indent);
+            }
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {
                 literal = Some(indent);
                 if name.eq_ignore_ascii_case("raw") && kind.trim().eq_ignore_ascii_case("html") {
@@ -634,9 +736,9 @@ pub fn rst(source: &str) -> Vec<Link> {
         let wrapped = !next.trim().is_empty()
             && indentation(next) > outer
             && !next.trim_start().starts_with(':');
-        let label = item.starts_with(".. _") && item.ends_with(':');
-        let image =
-            item.starts_with(".. ") && ["image::", "figure::"].iter().any(|s| item.ends_with(s));
+        let markup = explicit_markup(item).unwrap_or_default();
+        let label = markup.starts_with('_') && item.ends_with(':');
+        let image = ["image::", "figure::"].iter().any(|s| markup.ends_with(s));
         if wrapped && (label || image) {
             target = Some(indent);
             continue;
@@ -648,7 +750,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                 links.push(Link {
                     range: start + at..start + at + url.len(),
                     url: url.to_owned(),
-                    editable: !in_table,
+                    editable: !in_table && !signature && unknown.is_none(),
                 });
             }
             if wrapped {
@@ -661,7 +763,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         let title = rule.len() > 1
             && rule.as_bytes()[0].is_ascii_punctuation()
             && run_length(rule.as_bytes(), rule.as_bytes()[0]) == rule.len();
-        let editable = !title && !in_table;
+        let editable = !title && !in_table && !signature && unknown.is_none();
         let first = links.len();
         let mut at = 0;
         for (mark, _) in line.match_indices("``") {
@@ -722,8 +824,41 @@ fn after_bullet(line: &str) -> Option<&str> {
     rest.starts_with(' ').then(|| rest.trim_start())
 }
 
+/// The mark before a directive on the same line, such as `a.`, `(1)` or
+/// `:Example:`, and the directive.
+fn before_directive(line: &str) -> Option<(&str, &str)> {
+    let (at, _) = line.match_indices("..").find(|&(at, _)| {
+        line[..at].ends_with([' ', '\t']) && explicit_markup(&line[at..]).is_some()
+    })?;
+    let mark = line[..at].trim_end();
+    // The name of a field may have spaces.
+    let (before, after) = match (mark.find(':'), mark.rfind(':')) {
+        (Some(from), Some(to)) if from < to => (&mark[..from], &mark[to + 1..]),
+        _ => (mark, ""),
+    };
+    let number = |word: &str| {
+        let word = word.strip_prefix('(').unwrap_or(word);
+        word.strip_suffix(['.', ')']).is_some_and(|n| {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
+        })
+    };
+    before
+        .split_whitespace()
+        .chain(after.split_whitespace())
+        .all(|word| ["-", "*", "+"].contains(&word) || number(word))
+        .then(|| (mark, &line[at..]))
+}
+
+/// What follows the two dots of a directive, a target or a comment.
+fn explicit_markup(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("..")?;
+    rest.starts_with([' ', '\t']).then(|| rest.trim_start())
+}
+
+/// The column where the text of a line starts. A tab goes to the next multiple of 8.
 fn indentation(line: &str) -> usize {
-    line.len() - line.trim_start().len()
+    let blank = line.chars().take_while(|c| c.is_whitespace());
+    blank.fold(0, |at, c| if c == '\t' { at / 8 * 8 + 8 } else { at + 1 })
 }
 
 /// Follows the tables of a reST document. An edit in one could move a column,
@@ -756,10 +891,15 @@ impl RstTable {
 /// Where the address starts on a line that holds nothing but one: a target, an
 /// image or a `:target:` option. All its characters belong to it.
 fn rst_destination(line: &str, text: &str, target: bool) -> Option<usize> {
-    let starts = [".. _", "__ ", ".. image:: ", ".. figure:: ", ":target: "];
+    let markup = explicit_markup(text).unwrap_or_default();
     let explicit = target
-        || starts.iter().any(|start| text.starts_with(start))
-        || (text.starts_with(".. |") && text.contains("| image:: "));
+        || ["__ ", ":target: "]
+            .iter()
+            .any(|start| text.starts_with(start))
+        || ["_", "image:: ", "figure:: "]
+            .iter()
+            .any(|start| markup.starts_with(start))
+        || (markup.starts_with('|') && markup.contains("| image:: "));
     let at = line
         .match_indices("http")
         .map(|(at, _)| at)
