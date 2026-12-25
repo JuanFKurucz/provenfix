@@ -18,9 +18,10 @@ pub struct Link {
     pub url: String,
     /// Whether `range` may be replaced to change the destination.
     pub editable: bool,
-    /// Whether it is in a block that a site may show as code. Such a link is
-    /// never edited or called broken, and never left out of the report.
-    pub code: bool,
+    /// Whether it is where readers may see no link: in a block that a site may
+    /// show as code, or in the description of an image. Such a link is never
+    /// edited or called broken, and never left out of the report.
+    pub unseen: bool,
 }
 
 /// Markdown dialect options shared by link and heading parsing.
@@ -119,8 +120,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let after = after_ref_label(body, &span);
         definitions.push((label(name), destination(body, span, after, &def.dest)));
     }
-    // Labels used by links, not only by images.
+    // Labels used by links, not only by images or in their descriptions.
     let (mut used, mut used_by_image) = (HashSet::new(), HashSet::new());
+    let mut used_unseen = HashSet::new();
+    // Depth of images, whose description shows no link.
+    let mut images = 0usize;
     // Raw text elements, whose content holds no definitions either.
     let mut skipped: Vec<Range<usize>> = Vec::new();
 
@@ -169,7 +173,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             ) => {
                 let image = body[range.clone()].starts_with('!');
                 if !id.is_empty() {
-                    let of = if image { &mut used_by_image } else { &mut used };
+                    let of = match (images, image) {
+                        (0, true) => &mut used_by_image,
+                        (0, false) => &mut used,
+                        _ => &mut used_unseen,
+                    };
                     of.insert(label(&id));
                 }
                 quiet += 1;
@@ -177,9 +185,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 let real = range.start >= raw.until;
                 if real && link_type == LinkType::Autolink {
                     let mut link = destination(body, range.clone(), Some(range.start), &dest_url);
-                    link.editable &= !heading;
+                    link.unseen = images > 0;
+                    link.editable &= !heading && !link.unseen;
                     links.push(link);
                 }
+                images += usize::from(image);
                 // The link text ends at its last child; until a child is seen
                 // it ends right after the opening `[` (or `![`).
                 last_end = range.start + 1 + usize::from(image);
@@ -187,6 +197,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             }
             Event::End(end @ (TagEnd::Link | TagEnd::Image)) => {
                 quiet = quiet.saturating_sub(1);
+                images = images.saturating_sub(usize::from(end == TagEnd::Image));
                 if let Some(Some((element, dest))) = open.pop() {
                     // The destination follows the `](` that closes the text, not
                     // a `](` that happens to sit inside the title.
@@ -195,7 +206,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                         .is_some_and(|rest| rest.starts_with("]("))
                         .then_some(previous_end + 2);
                     let mut link = destination(body, element, after, &dest);
+                    link.unseen = images > 0;
                     link.editable &= end == TagEnd::Link || !names_a_heading(&link.url);
+                    link.editable &= !link.unseen;
                     links.push(link);
                 }
             }
@@ -226,7 +239,10 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         if names_a_heading(&link.url) {
             link.editable &= used.contains(&name);
             if !used.contains(&name) && !used_by_image.contains(&name) {
-                return None;
+                link.unseen = true;
+                if !used_unseen.contains(&name) {
+                    return None;
+                }
             }
         }
         let at = link.range.start;
@@ -288,7 +304,7 @@ impl Code {
     fn mark(&self, links: &mut Vec<Link>) {
         links.retain(|link| !within(&self.statements, link.range.start));
         for link in links {
-            link.code = within(&self.blocks, link.range.start);
+            link.unseen |= within(&self.blocks, link.range.start);
             link.editable &= !self.hides(link.range.start);
         }
     }
@@ -864,7 +880,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                     range: start + at..start + at + url.len(),
                     url: url.to_owned(),
                     editable: !in_table,
-                    code: false,
+                    unseen: false,
                 });
             }
             if wrapped {
@@ -1044,7 +1060,7 @@ fn destination(body: &str, element: Range<usize>, after: Option<usize>, dest: &s
     let range = found.unwrap_or(element.start..element.start);
     Link {
         editable: !range.is_empty() && &body[range.clone()] == dest,
-        code: false,
+        unseen: false,
         range,
         url: dest.to_owned(),
     }
@@ -1406,7 +1422,7 @@ pub(crate) fn html_attributes(
             ambiguous |= unclear;
             out.push(Link {
                 editable: quote.is_some() && !unclear && url == value,
-                code: false,
+                unseen: false,
                 range: range.start + start..range.start + end,
                 url,
             });
@@ -1495,7 +1511,7 @@ fn bare_urls(
             range: at..at + url.len(),
             url: url.to_owned(),
             editable,
-            code: false,
+            unseen: false,
         });
     }
 }

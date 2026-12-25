@@ -285,7 +285,7 @@ fn html_link_attributes_ignore_quoted_attribute_contents() {
                 range: start..start + "real.md".len(),
                 url: "real.md".to_owned(),
                 editable: true,
-                code: false,
+                unseen: false,
             }],
             "{source}"
         );
@@ -313,8 +313,8 @@ fn rst_forms() {
 
 /// The addresses found, with a `!` before those that are never edited.
 fn marked(links: Vec<Link>) -> Vec<String> {
-    let mark = |l: Link| match (l.code, l.editable) {
-        (true, editable) => format!("{}{}", if editable { "wrong " } else { "code " }, l.url),
+    let mark = |l: Link| match (l.unseen, l.editable) {
+        (true, editable) => format!("{}{}", if editable { "wrong " } else { "unseen " }, l.url),
         (_, false) => format!("!{}", l.url),
         _ => l.url,
     };
@@ -539,7 +539,11 @@ fn links_in_code_of_site_generators_are_marked() {
     ] {
         let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
         let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
-        let inside = ["code #a", "code https://a.test/x", "code https://a.test/r"];
+        let inside = [
+            "unseen #a",
+            "unseen https://a.test/x",
+            "unseen https://a.test/r",
+        ];
         let expected = [&["b.md"][..], &inside, &["c.md"]].concat();
         assert_eq!(marked(markdown(&source)), expected, "{source}");
         // Without an end, what follows is reported and never changed.
@@ -601,7 +605,7 @@ fn links_in_code_of_site_generators_are_marked() {
         let links = marked(markdown(&source));
         assert_eq!(links.last().unwrap(), "y.md", "{source}");
         if !open.ends_with("a") {
-            assert_eq!(links, ["code x.md", "y.md"], "{source}");
+            assert_eq!(links, ["unseen x.md", "y.md"], "{source}");
         }
     }
     // Other tags are not code.
@@ -618,6 +622,29 @@ fn links_in_code_of_site_generators_are_marked() {
     // Data at the start of a page.
     let source = "{\n  \"a\": \"https://a.test/x\"\n}\n\n[x](x.md)\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
+}
+
+#[test]
+fn links_in_the_description_of_an_image_are_marked() {
+    for (source, expected) in [
+        ("![a [x](#b) c](p.png)", &["unseen #b", "p.png"][..]),
+        (
+            "![<https://a.test/x>](p.png)",
+            &["unseen https://a.test/x", "p.png"],
+        ),
+        (
+            "![a ![b](q.png) [x](y.md)](p.png)",
+            &["unseen q.png", "unseen y.md", "p.png"],
+        ),
+        ("![a [x][r]](p.png)\n\n[r]: #b", &["p.png", "unseen #b"]),
+        // Another link shows the definition.
+        ("![a [x][r]](p.png) [y][r]\n\n[r]: #b", &["p.png", "#b"]),
+        ("[![a](p.png)](#b)", &["p.png", "#b"]),
+        ("![a](p.png) [x](#b)", &["p.png", "#b"]),
+    ] {
+        assert_eq!(marked(markdown(source)), expected, "{source}");
+        assert_eq!(marked(mdx(source)), expected, "{source}");
+    }
 }
 
 #[test]
