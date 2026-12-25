@@ -654,6 +654,9 @@ fn local(
         let name = real.strip_prefix(root).unwrap_or(real);
         name.to_string_lossy().into_owned()
     };
+    // GitHub starts at the root of the repository, a site at its own root.
+    let elsewhere =
+        rooted && tree.resolve(&root.join(".git")).is_none() && matches!(tree, Tree::Disk(_));
     if let [first, second, ..] = &found[..] {
         let why = format!(
             "no anchor #{wanted} in {}, and {} can also be the target",
@@ -662,10 +665,11 @@ fn local(
         );
         // Broken only if the link is broken in all of them.
         let own = format!("#{fragment}");
-        let broken = found.iter().all(|page| {
-            let verdict = local(tree, page, &own, cache);
-            matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
-        });
+        let broken = !elsewhere
+            && found.iter().all(|page| {
+                let verdict = local(tree, page, &own, cache);
+                matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
+            });
         return if broken {
             Verdict::Broken(why)
         } else {
@@ -687,8 +691,7 @@ fn local(
             "no anchor #{wanted} in {name}, which is a part of other pages"
         ));
     }
-    // GitHub starts at the root of the repository, a site at its own root.
-    if rooted && tree.resolve(&root.join(".git")).is_none() && matches!(tree, Tree::Disk(_)) {
+    if elsewhere {
         return Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, but the path may start at another folder"
         ));

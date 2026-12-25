@@ -1059,6 +1059,19 @@ async fn a_link_to_one_of_three_files_is_broken_only_if_all_are() {
         let broken = matches!(verdict, Verdict::Broken(_));
         assert_eq!(broken, expected, "{verdict:?}");
     }
+    // The path may start at another folder, also when it can mean two files.
+    for (git, expected) in [(".git/HEAD", true), ("other", false)] {
+        let dir = tree(&[
+            (git, ""),
+            ("a.md", "[x](/guide#usage)\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", "## Guide\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let broken = matches!(verdict, Verdict::Broken(_));
+        assert_eq!(broken, expected, "{git}: {verdict:?}");
+    }
 }
 
 #[tokio::test]
