@@ -410,10 +410,12 @@ redirect. **Read the pull request before merging it.**
   such as `{...props}` or inside a component, are not seen.
 - A link between two `highlight` tags of Jekyll or Hugo is probably in a code
   sample, and a Markdown link in the description of an image is shown as text.
-  One in an `import` or `export` of MDX, up to its first empty line, may be only
-  a string. None of these is changed. If it does not work it is listed as
-  `UNVERIFIED`, or as `BROKEN` when no replacement is found for a definition that
-  only an image description uses.
+  One in an `import` or `export` of MDX may be only a string, if the statement
+  starts the page or comes after an empty line. It counts up to the next empty
+  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  work. A definition that only an image description uses is treated in the same
+  way if it is a local address with an anchor. Any other definition is checked
+  like other links.
   A missing anchor of a page that seems to include another document is
   `UNVERIFIED` too, also when the include is only shown in a code sample.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
