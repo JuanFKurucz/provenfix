@@ -3,7 +3,8 @@
 //! right replacement. Everything else is reported and left untouched.
 //!
 //! The entry point is [`run`]. It never executes anything from the scanned
-//! tree and never reads settings from it.
+//! tree and takes no settings from it. It only searches the settings of site
+//! generators for words that change the anchors of a page.
 //!
 //! ```no_run
 //! # async fn demo() -> Result<(), provenfix::Error> {

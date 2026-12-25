@@ -2,8 +2,8 @@
 //! The format and the scoring rules are in `benchmark/README.md`.
 //!
 //! `cargo test --locked --test benchmark` fails when the cases with a wrong
-//! edit differ from `benchmark/known-wrong.txt`. With `-- --gate` it fails on
-//! any wrong edit.
+//! edit differ from `benchmark/known-wrong.txt`, or those with a false alarm
+//! from `benchmark/known-false-alarms.txt`. With `-- --gate` it fails on any.
 
 use provenfix::{Options, Verdict, extract, fix, run};
 use serde_json::Value;

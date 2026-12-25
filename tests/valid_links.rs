@@ -472,8 +472,8 @@ async fn an_exact_anchor_in_a_possible_comment_is_not_called_broken() {
         let (found, diff) = outcome("a.mdx", &source).await;
         let line = source.lines().count();
         let expected = [
-            format!("OTHER {line} #getting-started"),
-            format!("OTHER {line} #help"),
+            format!("UNVERIFIED {line} #getting-started"),
+            format!("UNVERIFIED {line} #help"),
             format!("BROKEN {line} #gone"),
         ];
         assert_eq!(found, expected, "{source}");

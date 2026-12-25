@@ -502,10 +502,18 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
                 other |= CONFIG.contains(name);
                 custom |= tree.read(&path).is_ok_and(|text| {
                     text.lines().any(|line| {
-                        line.contains("slugify")
-                            || line.contains("maintainCase")
-                            // The search of a theme has a pattern in brackets.
-                            || (line.contains("separator") && !line.contains('['))
+                        // The search of a theme has a pattern in brackets.
+                        let pattern = |(_, value): (&str, &str)| {
+                            value
+                                .trim_start_matches(['"', '\'', ':', '=', ' '])
+                                .starts_with('[')
+                        };
+                        ["slugify", "maintainCase", "auto_id", "autoHeadingID"]
+                            .iter()
+                            .any(|word| line.contains(word))
+                            // The other settings are in a file that is not read.
+                            || line.starts_with("INHERIT")
+                            || line.split_once("separator").is_some_and(|parts| !pattern(parts))
                     })
                 });
             }
@@ -520,10 +528,17 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
         }
         other |= has(folder);
     }
-    if matches!(tree, Tree::Disk(_))
-        && let Some(folder) = tree.root().parent()
-    {
-        other |= has(folder);
+    if matches!(tree, Tree::Disk(_)) {
+        // Up to the top of the repository, if there is one.
+        let above = || tree.root().ancestors().skip(1);
+        let top = if tree.root().join(".git").exists() {
+            None
+        } else {
+            above().position(|folder| folder.join(".git").exists())
+        };
+        for folder in above().take(top.unwrap_or(0) + 1) {
+            other |= has(folder);
+        }
     }
     (other, custom)
 }
@@ -602,8 +617,9 @@ fn local(
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     if wanted.starts_with(['/', '!']) {
-        // A route of a page that runs as an application.
-        return Verdict::Ok;
+        return Verdict::Unverified(format!(
+            "#{wanted} may be a route of a page that runs as an application"
+        ));
     }
     if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
@@ -629,11 +645,22 @@ fn local(
         name.to_string_lossy().into_owned()
     };
     if let [first, second, ..] = &found[..] {
-        return Verdict::Broken(format!(
+        let why = format!(
             "no anchor #{wanted} in {}, and {} can also be the target",
             name(first),
             name(second)
-        ));
+        );
+        // Broken only if the link is broken in both of them.
+        let own = format!("#{fragment}");
+        let broken = [first, second].iter().all(|page| {
+            let verdict = local(tree, page, &own, cache);
+            matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
+        });
+        return if broken {
+            Verdict::Broken(why)
+        } else {
+            Verdict::Unverified(why)
+        };
     }
     let name = name(&real);
     if anchors.partial {

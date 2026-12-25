@@ -109,7 +109,7 @@ After applying fixes, run `check` to see what still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -277,8 +277,9 @@ missing proves nothing. The rest of the link, including `#L10`, is kept.
 
 A relative link to a Markdown file (or `#anchor` within one) names an anchor the
 file does not have, and **exactly one** anchor in it has the same letters and
-digits, ignoring case and punctuation: `#Getting_Started` becomes
-`#getting-started`. A renamed heading is not guessed.
+digits: `#Getting_Started` becomes `#getting-started`. Case and most signs do not
+count, but `+`, `#`, a minus before a number and a sign between two numbers do,
+so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
@@ -374,7 +375,10 @@ Behaviour:
 
 Documentation is untrusted input, and so is every server it links to.
 
-- Nothing from the scanned tree is executed, and no setting is read from it.
+- Nothing from the scanned tree is executed, and it has no
+  settings for provenfix. The settings of a site generator, also those in the
+  folders above up to the top of the repository, are only searched for words
+  that change its anchors.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
   answers and on every redirect hop. Environment proxies are ignored.

@@ -535,13 +535,22 @@ fn code_of_site_generators_has_no_links() {
         let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
         let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
         assert_eq!(marked(markdown(&source)), ["b.md", "c.md"], "{source}");
-        // Without an end, nothing after it is read.
-        let source = format!("[b](b.md)\n\n{open}\n{code}");
-        assert_eq!(marked(markdown(&source)), ["b.md"], "{source}");
+        // Without an end, what follows is reported and never changed.
+        let source = format!("[b](b.md)\n\n{open}\n\n[c](c.md)\n");
+        assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
+        // A page about the tag.
+        let source = format!("Write `{open}` first.\n\n[c](c.md)\n\n{open}\n{code}{close}\n");
+        assert_eq!(marked(markdown(&source)), ["c.md"], "{source}");
     }
     // Other tags are not code.
     let source = "{{< highlighted >}}\n\n[x](x.md) {% link a.md %} {{ highlight }}\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
+    // A code block that shows a statement does not hide what follows.
+    let source = "```js\n\nexport a = 1\n```\n[x](x.md)\n\nexport b = '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["x.md"]);
+    // A label in capitals.
+    let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
+    assert_eq!(marked(markdown(source)), ["a.md#x"]);
     // Data at the start of a page.
     let source = "{\n  \"a\": \"https://a.test/x\"\n}\n\n[x](x.md)\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
