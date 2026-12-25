@@ -332,8 +332,8 @@ fn push(
     let verdict = match verdict {
         Verdict::Broken(why) | Verdict::Fix { evidence: why, .. } if link.unseen => {
             Verdict::Unverified(format!(
-                "{why}, but readers may see no link here: it is in a `highlight` block or in the \
-                 description of an image"
+                "{why}, but readers may see no link here: it is in a `highlight` block, a \
+                 statement of MDX or the description of an image"
             ))
         }
         Verdict::Fix { new, evidence } if !link.editable => {
