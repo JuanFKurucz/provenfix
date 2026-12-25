@@ -343,6 +343,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         ("a.md", "UNCERTAIN", "[y]: URL\n[z]: /\n\nSee [y][z].\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\n>     [x][y]\n"),
+        ("a.md", "UNCERTAIN", "> See [x][y].\n>\n> [y]: URL\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\nCosts $5, see [x][y].\n"),
         ("a.md", "FIX", "[y]: URL\n\nRun `x`, see [x][y].\n"),
         ("a.md", "FIX", "[y  Z]: URL\n\n- See [Y z][].\n"),
@@ -402,6 +403,10 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         let report = run(dir.path(), options).await.unwrap();
         if labels(&report).join(" ") != expected {
             wrong.push(format!("{expected}: {page}{}", report.render()));
+        }
+        let quoted = page.starts_with("> See [x][y]");
+        if quoted && !report.render().contains("not at the start of its line") {
+            wrong.push(report.render());
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n----\n"));

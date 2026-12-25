@@ -208,9 +208,11 @@ impl Page {
                 let line = name[..at].trim_end_matches(' ');
                 (line.is_empty() || line.ends_with('\n')).then(|| &name[at + 1..])
             });
-            return name
-                .is_none_or(|name| !self.labels.contains(&label(name)))
-                .then_some("no link in plain text uses the definition");
+            return match name {
+                None => Some("the definition is not at the start of its line"),
+                Some(name) => (!self.labels.contains(&label(name)))
+                    .then_some("no link in plain text uses the definition"),
+            };
         }
         (!is_plain_link(before)).then_some("it is not written as a plain Markdown link")
     }
