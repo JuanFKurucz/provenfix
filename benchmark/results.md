@@ -1,8 +1,7 @@
 # Results
 
-Rows with 117 links are measured with the first 119 cases, and rows with 121
-links with all 123. Most cases are traps
-taken from open issues or written while reading the code, so the numbers do not
+Rows with 117 links are measured with the first 119 cases, and rows with 130
+links with all 132. Most cases are traps taken from open issues or written while reading the code, so the numbers do not
 show how often an ordinary link goes wrong. There are no real cases yet.
 
 | Version | Links | Wrong edits | Repairs found | Broken links found | False alarms | Cannot tell |
@@ -12,8 +11,9 @@ show how often an ordinary link goes wrong. There are no real cases yet.
 | whole addresses, on top of #47 | 117 | 65 | 9/11 | 33/35 | 13 | 1 |
 | no example addresses or templates, on top of #63 | 117 | 60 | 9/11 | 33/35 | 12 | 1 |
 | anchors that may exist, on top of that | 117 | 2 | 9/11 | 33/35 | 0 | 32 |
-| the same, with four more cases | 121 | 5 | 9/11 | 35/38 | 0 | 32 |
-| code and includes read in one place, on top of that | 121 | 2 | 9/11 | 36/38 | 0 | 33 |
+| no example addresses or templates, with 13 more cases | 130 | 68 | 9/11 | 40/43 | 12 | 1 |
+| anchors that may exist, with 13 more cases | 130 | 8 | 9/11 | 37/43 | 0 | 34 |
+| links in highlight blocks listed, every include counted | 130 | 2 | 9/11 | 38/43 | 0 | 49 |
 
 [known-wrong.txt](known-wrong.txt) lists the cases with wrong edits that are
 still there.
