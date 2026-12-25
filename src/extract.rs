@@ -684,11 +684,12 @@ fn frontmatter_end(source: &str, start: usize) -> usize {
         }
         return start;
     }
-    // Hugo skips empty lines before it.
-    let blank = lines.clone().take_while(|line| line.trim().is_empty());
+    // Hugo skips empty lines before it. A no-break space is text.
+    let empty = |line: &&str| line.bytes().all(|byte| byte.is_ascii_whitespace());
+    let blank = lines.clone().take_while(empty);
     let mut end = start + blank.map(str::len).sum::<usize>();
     let Some(open) = lines
-        .find(|line| !line.trim().is_empty())
+        .find(|line| !empty(line))
         .filter(|l| matches!(l.trim_end(), "---" | "+++"))
     else {
         return start;
