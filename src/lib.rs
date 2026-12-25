@@ -1,6 +1,6 @@
 //! provenfix finds broken links in Markdown, MDX and reStructuredText files
-//! and rewrites only those for which a deterministic proof of the right
-//! replacement exists. Everything else is reported and left untouched.
+//! and proposes a rewrite only for those with a deterministic proof of the
+//! right replacement. Everything else is reported and left untouched.
 //!
 //! The entry point is [`run`]. It never executes anything from the scanned
 //! tree and never reads settings from it.
