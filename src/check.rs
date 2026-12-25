@@ -21,7 +21,7 @@ const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
 /// from ignore files of an enclosing repository and the settings of a site
-/// generator in the folder that holds `root`, and nothing is written.
+/// generator in the folders above `root`, and nothing is written.
 pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -280,10 +280,8 @@ fn scan(
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);
                 if let Some(old) = baseline
-                    && (!matches!(
-                        verdict,
-                        Verdict::Broken(_) | Verdict::Fix { .. } | Verdict::Uncertain(_)
-                    ) || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
+                    && (verdict == Verdict::Ok
+                        || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
                 {
                     continue;
                 }
@@ -488,10 +486,10 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// Whether a generator with its own anchor rules builds the page, whether the
-/// settings of the site change its anchors, and whether it is Sphinx. The
-/// settings are looked for from the page up to the folder that holds the root,
-/// and only searched for a word.
-fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool) {
+/// settings of the site change its anchors, whether it is Sphinx, and whether it
+/// may be Hexo. The settings are looked for from the page up to the top of the
+/// repository, at least one folder above the root, and only searched for a word.
+fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
     // This one has the anchors of GitHub, unless its settings change them.
     const DOCUSAURUS: [&str; 4] = [
         "docusaurus.config.js",
@@ -529,7 +527,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool) {
         ".vitepress/config.ts",
         ".vitepress/config.mts",
     ];
-    let (mut custom, mut sphinx) = (false, false);
+    let (mut custom, mut sphinx, mut hexo) = (false, false, false);
     let mut has = |folder: &Path| {
         let mut other = false;
         for name in DOCUSAURUS.iter().chain(&CONFIG) {
@@ -538,6 +536,21 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool) {
             if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
                 other |= CONFIG.contains(name);
                 sphinx |= *name == "conf.py";
+                // Jekyll has a file with the same name. These are its keys only.
+                hexo |= name.starts_with("_config.")
+                    && !tree.read(&path).is_ok_and(|text| {
+                        const JEKYLL: [&str; 7] = [
+                            "remote_theme:",
+                            "kramdown:",
+                            "baseurl:",
+                            "collections:",
+                            "theme: jekyll-",
+                            "theme: minima",
+                            "theme: just-the-docs",
+                        ];
+                        text.lines()
+                            .any(|line| JEKYLL.iter().any(|key| line.starts_with(key)))
+                    });
                 custom |= tree.read(&path).is_ok_and(|text| {
                     text.lines().any(|line| {
                         // The search of a theme has a pattern in brackets.
@@ -546,7 +559,13 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool) {
                                 .trim_start_matches(['"', '\'', ':', '=', ' '])
                                 .starts_with('[')
                         };
-                        ["slugify", "maintainCase", "auto_id", "autoHeadingID"]
+                        [
+                            "slugify",
+                            "slug_func",
+                            "maintainCase",
+                            "auto_id",
+                            "autoHeadingID",
+                        ]
                             .iter()
                             .any(|word| line.contains(word))
                             // The other settings are in a file that is not read.
@@ -578,7 +597,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool) {
             other |= has(folder);
         }
     }
-    (other, custom, sphinx)
+    (other, custom, sphinx, hexo)
 }
 
 /// Checks a link to a file in the tree, including its heading anchor.
@@ -654,13 +673,13 @@ fn local(
         return Verdict::Ok;
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
+    if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
+        return Verdict::Ok;
+    }
     if wanted.starts_with(['/', '!']) {
         return Verdict::Unverified(format!(
             "#{wanted} may be a route of a page that runs as an application"
         ));
-    }
-    if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
-        return Verdict::Ok;
     }
     let anchors = cache.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
@@ -669,7 +688,12 @@ fn local(
         } else {
             Anchors::of(&source)
         };
-        (anchors.other_generator, anchors.custom, anchors.sphinx) = generator(tree, &real);
+        (
+            anchors.other_generator,
+            anchors.custom,
+            anchors.sphinx,
+            anchors.hexo,
+        ) = generator(tree, &real);
         Some(anchors)
     });
     let Some(anchors) = anchors else {
@@ -748,6 +772,8 @@ fn local(
                 Some("other pages may include that one")
             } else if anchors.sphinx && path.is_empty() {
                 Some("Sphinx finds the targets of all pages")
+            } else if anchors.hexo {
+                Some("Hexo may build the site, and it keeps upper case")
             } else if let Some(page) = anchors.page.get() {
                 page.doubt_of_anchor(&wanted, anchor)
             } else {

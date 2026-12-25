@@ -76,7 +76,9 @@ pub fn mdx(source: &str) -> Vec<Link> {
     let mut fence = "";
     for line in body.split_inclusive('\n') {
         let blank = is_blank(line);
-        let text = line.trim();
+        // It may be in a list or a quote.
+        let mark = |c: char| c.is_whitespace() || c.is_ascii_digit() || "-*+>.)".contains(c);
+        let text = line.trim_start_matches(mark).trim_end();
         let marks = text.len() - text.trim_start_matches(['`', '~']).len();
         if !statement && marks > 2 && fence.is_empty() {
             fence = &text[..marks];

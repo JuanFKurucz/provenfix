@@ -123,7 +123,7 @@ impl Page {
                 page.end_block(at);
                 continue;
             }
-            let signs = ["::", "..", "``", "{", "}", "|", "\\", "\t"];
+            let signs = ["::", "..", "``", ":`", "{", "}", "|", "\\", "\t"];
             let text = line.starts_with(|c: char| c.is_alphanumeric() || c == '`')
                 && !signs.iter().any(|sign| line.contains(sign));
             let target = line.starts_with(".. _")
@@ -157,12 +157,19 @@ impl Page {
     }
 
     fn read_words(&mut self, line: &str) {
-        for piece in line.split('[').skip(1) {
-            if let Some((label, after)) = piece.split_once(']')
+        // An image shows its address, and a reader does not follow it.
+        let mut image = false;
+        let mut previous = "";
+        for (n, piece) in line.split('[').enumerate() {
+            image = previous.ends_with('!') || (image && previous.ends_with(']'));
+            if n > 0
+                && !image
+                && let Some((label, after)) = piece.split_once(']')
                 && !after.starts_with(':')
             {
                 self.labels.insert(label.to_lowercase());
             }
+            previous = piece;
         }
         let part = |c: char| c.is_alphanumeric() || "-_".contains(c);
         let mut before = ' ';
@@ -201,8 +208,12 @@ impl Page {
         let before = &source[block.range.start..range.start];
         let before = before.strip_suffix('<').unwrap_or(before);
         if let Some(name) = before.trim_end_matches(' ').strip_suffix("]:") {
-            let line = name.rsplit('\n').next().unwrap_or_default();
-            let name = line.trim_start_matches(' ').strip_prefix('[');
+            // A label has at most 999 characters.
+            let mut last = name.char_indices().rev().take(1000);
+            let name = last.find(|(_, c)| *c == '[').and_then(|(at, _)| {
+                let line = name[..at].trim_end_matches(' ');
+                (line.is_empty() || line.ends_with('\n')).then(|| &name[at + 1..])
+            });
             return name
                 .is_none_or(|name| !self.labels.contains(&name.to_lowercase()))
                 .then_some("no link uses the definition");
@@ -281,7 +292,7 @@ fn plain_front(front: &str, body: &str) -> bool {
         !key.is_empty()
             && key
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+                .all(|c| c.is_ascii_alphanumeric() || "_-\"'".contains(c))
     };
     let lines: Vec<&str> = front.lines().map(str::trim_end).collect();
     let [first, inner @ .., last] = lines.as_slice() else {
@@ -292,7 +303,7 @@ fn plain_front(front: &str, body: &str) -> bool {
         && rule(last)
         && inner
             .iter()
-            .all(|line| line.starts_with([' ', '-', '#']) || key(line))
+            .all(|line| line.is_empty() || line.starts_with([' ', '-', '#']) || key(line))
 }
 
 /// The text after the marks of quotes, lists and tasks.
@@ -339,6 +350,12 @@ fn is_plain(line: &str) -> bool {
     if rule("- ") || rule("* ") || rule("_ ") || rule("=") || rule("|:- ") {
         return true;
     }
+    // The code of an emoji, as in `:warning: Text`.
+    let emoji = text.strip_prefix(':').is_some_and(|rest| {
+        let name = |c: char| c.is_ascii_alphanumeric() || "_+-".contains(c);
+        let after = rest.trim_start_matches(name);
+        after.len() < rest.len() && after.starts_with(": ") && !rest.starts_with("include")
+    });
     // Words that start a statement of a program, or name another page.
     let statement = ["import", "export", "include-markdown", "from"]
         .iter()
@@ -354,6 +371,7 @@ fn is_plain(line: &str) -> bool {
         || "[(|*_`\"'~".contains(first)
         || (!first.is_ascii() && !first.is_control())
         || heading(line).is_some()
+        || emoji
         || text.starts_with("![")
         || text.starts_with("<http://")
         || text.starts_with("<https://");

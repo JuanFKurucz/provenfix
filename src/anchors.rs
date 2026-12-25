@@ -45,6 +45,8 @@ pub struct Anchors {
     pub(crate) custom: bool,
     /// Sphinx builds the site, where an anchor may be defined in any page.
     pub(crate) sphinx: bool,
+    /// Hexo may build the site, and it keeps the case of a heading.
+    pub(crate) hexo: bool,
     /// A second reading, only needed for a repair.
     pub(crate) page: OnceCell<Page>,
     /// Even renderers with the same rules may differ on a heading here.
@@ -408,13 +410,15 @@ fn is_line_reference(fragment: &str) -> bool {
 fn includes(text: &str) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start();
-        let import = line.starts_with("import ")
+        let import = (line.starts_with("import ") && line.contains(['"', '\'']))
             || ["from '", "from \""].iter().any(|from| line.contains(from));
         (import && line.contains(".md"))
             || line.trim_start_matches('-').starts_with("8<-")
             || line.starts_with("include-markdown ")
             || line.starts_with("{!")
-            || (line.starts_with(['{', ':', '`', '<']) && {
+            // docsify: `[x](page.md ':include')`
+            || line.contains("':include") || line.contains("\":include")
+            || ((line.starts_with(['{', ':', '<']) || line.starts_with("```")) && {
                 let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
                 word.starts_with("include")
             })

@@ -833,6 +833,7 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
     let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
     let inline = ("mkdocs.yml", "x: [{toc: {separator: \"_\"}}]\n");
     let inherit = ("mkdocs.yml", "INHERIT: ../base.yml\n");
+    let slugs = ("conf.py", "myst_heading_slug_func = f\n");
     let prefix = ("_config.yml", "kramdown:\n  auto_id_prefix: h-\n");
     let search = ("mkdocs.yml", "- search:\n    separator: '[\\s\\-]+'\n");
     let none = ("other.txt", "");
@@ -886,6 +887,10 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             "unverified",
         ),
         (none, page("{!p.md!}", "#gone"), "unverified"),
+        (none, page("[p](a.md ':include')", "#gone"), "unverified"),
+        (none, page("`include` is a word", "#gone"), "broken"),
+        (none, page("We\nimport it from p.md", "#gone"), "broken"),
+        (slugs, page("## Set up", "#Set_up"), "unverified"),
         (none, page("} from './p.mdx'", "#gone"), "unverified"),
         (none, page("We include tests.", "#gone"), "broken"),
         (none, page("::: {.code}\n:::", "#gone"), "broken"),

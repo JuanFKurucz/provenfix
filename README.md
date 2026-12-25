@@ -167,7 +167,7 @@ provenfix install-hook
 ```
 
 Each commit now runs the same read-only check. A broken link or one
-with a repair blocks the commit. Review the report, edit the link, stage your
+with a certain repair blocks the commit. Review the report, edit the link, stage your
 correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
@@ -377,7 +377,7 @@ Documentation is untrusted input, and so is every server it links to.
 
 - Nothing from the scanned tree is executed, and it has no
   settings for provenfix. The settings of a site generator, also those in the
-  folders above up to the top of the repository, are only searched for words
+  folders above up to the top of the repository, and at least one, are only searched for words
   that change its anchors.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
@@ -404,7 +404,9 @@ redirect. **Read the pull request before merging it.**
 - An anchor is repaired only if all of its page is plain in that sense, one
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is
-  not in the text of the page.
+  not in the text of the page. It is never repaired when the path starts with
+  `/`, when the page is a part of others (`_name.md`), in a link to its own page
+  on a Sphinx site, or on a site that may use Hexo.
 - Some things leave no sign, and a repair there can be wrong: a page that is
   included by another one in a way that provenfix does not know, a sample that
   only words around it mark as one, and a site with its own rules for anchors

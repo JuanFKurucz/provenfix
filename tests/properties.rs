@@ -548,6 +548,8 @@ fn code_of_site_generators_has_no_links() {
     // A code block that shows a statement does not hide what follows.
     let source = "```js\n\nexport a = 1\n```\n[x](x.md)\n\nexport b = '[y](y.md)'\n";
     assert_eq!(marked(mdx(source)), ["x.md"]);
+    let source = "- ```sh\n  x\n  ```\n\nexport const a = '[y](y.md)'\n\n[x](x.md)\n";
+    assert_eq!(marked(mdx(source)), ["x.md"]);
     // A label in capitals.
     let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
     assert_eq!(marked(markdown(source)), ["a.md#x"]);

@@ -104,7 +104,8 @@ async fn plain_pages_are_repaired() {
         "* one\n  1. two\n     ",
         "- [ ] ",
         "> Quote, ",
-        "| a | b |\n|---|:-:|\n| c | ",
+        ":warning: This is beta.\n\n",
+        "---\n\"title\": a\n\nb: c\n---\n\n",
         "```sh\nx ${A} <b>\n```\n\n",
         "See:\n```rust,ignore\n{}\n```\n",
         "~~~\n{{ x }}\n~~~\n",
@@ -126,6 +127,10 @@ async fn plain_pages_are_repaired() {
                 left.push(format!("{page}\n{}", report.render()));
             }
         }
+    }
+    let page = format!("| a | b |\n|---|:-:|\n| c | [x](#Set_up) |{HEADING}");
+    if labels(&check(&[("a.md", &page)]).await) != ["FIX"] {
+        left.push(page);
     }
     let page = format!("[x][y]\n\n[y]: #Set_up \"Title\"{HEADING}");
     if labels(&check(&[("a.md", &page)]).await) != ["FIX"] {
@@ -173,6 +178,14 @@ async fn an_anchor_needs_one_plain_heading_in_a_plain_page() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+    for (config, expected) in [
+        ("theme: landscape\n", "UNCERTAIN"),
+        ("remote_theme: a/b\n", "FIX"),
+    ] {
+        let page = format!("[x](#Set_up){HEADING}");
+        let report = check(&[("_config.yml", config), ("a.md", &page)]).await;
+        assert_eq!(labels(&report), [expected], "{config}");
+    }
     let index = [("a.md", "[x](_index.md#Set_up)\n"), ("_index.md", HEADING)];
     assert_eq!(labels(&check(&index).await), ["FIX"]);
 }
@@ -258,6 +271,8 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.md", "FIX", "See [x](URL) here.\n"),
         ("a.md", "FIX", "[x][y]\n\n[y]: URL\n"),
         ("a.md", "UNCERTAIN", "Text.\n\n[y]: URL\n"),
+        ("a.md", "UNCERTAIN", "![x][y]\n\n[y]: URL\n"),
+        ("a.rst", "UNCERTAIN", "Run :code:`curl URL` now.\n"),
         ("a.md", "UNCERTAIN", "<br>\n\nSee [x](URL) here.\n"),
         ("a.md", "UNCERTAIN", "See URL here.\n"),
         ("a.md", "UNCERTAIN", "See <URL> here.\n"),
@@ -285,11 +300,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             ".. note:: .. plot:: x\n\n      get(\"URL\")\n",
         ),
         ("a.rst", "UNCERTAIN", "{% raw %} See URL here.\n"),
-        (
-            "a.rst",
-            "UNCERTAIN",
-            "a. .. note:: Run::\n\n         curl URL\n",
-        ),
+        ("a.rst", "", "a. .. note:: Run::\n\n         curl URL\n"),
         (
             "a.rst",
             "UNCERTAIN",
@@ -305,7 +316,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "UNCERTAIN",
             ".. |x|  plot:: x\n\n   get(\"URL\")\n",
         ),
-        ("a.rst", "UNCERTAIN", "Run::\n\n`get` URL\n"),
+        ("a.rst", "", "Run::\n\n`get` URL\n"),
     ] {
         let page = page.replace("URL", &format!("{base}/a"));
         let options = Options {
@@ -316,7 +327,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         };
         let dir = tree(&[(name, &page)]);
         let report = run(dir.path(), options).await.unwrap();
-        if labels(&report) != [expected] {
+        if labels(&report).join(" ") != expected {
             wrong.push(format!("{expected}: {page}{}", report.render()));
         }
     }
