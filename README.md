@@ -412,6 +412,8 @@ redirect. **Read the pull request before merging it.**
   reported and never rewritten. An unclosed comment is read as text. An anchor
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
+- In MDX, a plain-text URL after a quote in the same paragraph is reported and
+  never rewritten, because it may be a string of the code.
 - In reST only `http` and `https` links are checked.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with

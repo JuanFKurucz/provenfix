@@ -760,3 +760,26 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
 }
+
+/// A statement of MDX goes on after an empty line, and so does an expression.
+#[test]
+fn addresses_in_strings_of_mdx_are_not_edited() {
+    let source = "export const demo = {\n  a: 1,\n\n  url: \"http://a.b/one\",\n  b: 'http://a.b/two'\n}\n\n\
+                  {fetch(`http://a.b/three`)}\n\nSee http://a.b/four and \"http://a.b/five\".\n";
+    let editable: Vec<_> = mdx(source).into_iter().filter(|l| l.editable).collect();
+    let urls: Vec<_> = editable.iter().map(|l| l.url.as_str()).collect();
+    assert_eq!(urls, ["http://a.b/four"]);
+    for source in [
+        "export const url=\"http://a.b/x\"\n",
+        "{x==\"http://a.b/x\"}\n",
+        "{t(\"Visit http://a.b/x\")}\n",
+        "export const s = `Intro\n\nhttp://a.b/x`\n",
+        "export const a = {\n\n  text: `See\n  http://a.b/x`\n}\n",
+    ] {
+        let links = mdx(source);
+        assert!(links.iter().all(|l| !l.editable), "{source}: {links:?}");
+    }
+    let source =
+        "\"A\" and [x](http://a.b/1) <a href = \"http://a.b/2\">x</a>\n\nDon't use http://a.b/3\n";
+    assert_eq!(mdx(source).iter().filter(|l| l.editable).count(), 3);
+}
