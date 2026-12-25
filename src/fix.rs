@@ -77,7 +77,12 @@ pub fn diff(changes: &[Change<'_>]) -> String {
     changes
         .iter()
         .map(|c| {
-            TextDiff::from_lines(c.before, c.after.as_str())
+            // Git does not end a line at a lone carriage return.
+            let before: Vec<_> = c.before.split_inclusive('\n').collect();
+            let after: Vec<_> = c.after.split_inclusive('\n').collect();
+            TextDiff::configure()
+                .newline_terminated(true)
+                .diff_slices(&before, &after)
                 .unified_diff()
                 .header(&diff_path("a/", c.file), &diff_path("b/", c.file))
                 .to_string()
