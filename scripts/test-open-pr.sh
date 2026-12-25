@@ -301,7 +301,7 @@ git -c user.email= commit --quiet --message "restore complete scan"
 # prove that the report is complete before the Action can close the PR.
 cat >"$work/bin/incomplete-report" <<'EOF'
 #!/usr/bin/env bash
-printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 printf 'report truncated\n'
 EOF
 chmod +x "$work/bin/incomplete-report"
@@ -313,7 +313,7 @@ only_lookup || fail "changed a PR with missing final totals"
 cat >"$work/bin/unreachable-report" <<'EOF'
 #!/usr/bin/env bash
 printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
-printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
 for reason in \

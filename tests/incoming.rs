@@ -238,3 +238,18 @@ fn oversized_blob_does_not_desynchronise_following_reads() {
     assert!(text.contains("BROKEN c.md:2"), "{text}");
     assert!(!text.contains("BROKEN c.md:1"), "{text}");
 }
+
+/// A repair that is not certain does not block a commit, but it is listed.
+#[test]
+fn an_uncertain_repair_of_an_unchanged_page_is_listed() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b.md#set-up-now)\n");
+    repo.write("b.md", "<br>\n\n## Set up now\n");
+    repo.commit();
+    repo.write("b.md", "<br>\n\n## Setup now\n");
+    repo.git(&["add", "b.md"]);
+    let text = repo.check(0, &[]);
+    assert!(text.contains("UNVERIFIED a.md:1"), "{text}");
+    assert!(text.contains("(1 uncertain repairs)"), "{text}");
+    repo.check(3, &["--strict"]);
+}

@@ -109,7 +109,7 @@ After applying fixes, run `check` to see what still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, or a repair that is not certain. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -137,7 +137,7 @@ UNVERIFIED guide.md:4
 BLOCKED guide.md:5
   https://192.0.2.1/
   address is not public
-1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified, 1 blocked, 0 notes, 0 files skipped
+1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified (0 uncertain repairs), 1 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict
 ```
 
 #### Preview patch
@@ -390,6 +390,21 @@ redirect. **Read the pull request before merging it.**
 
 ## Limits
 
+- A repair is made only in plain text. Before the link and in its paragraph
+  there may be nothing that provenfix does not know as plain Markdown, such as
+  HTML tags, comments, braces, `:::`, `$$`, tabs or a line that starts with
+  another sign, and the link has to be written as `[text](address)` or as a
+  definition `[name]: address` that a link uses. In reST the link has to be in
+  text at the margin or in a `.. _name: address` target. Any other repair is
+  listed as `UNVERIFIED`, with the replacement and the reason.
+- An anchor is repaired only if all of its page is plain in that sense, one
+  heading has those words and no other sign, and the wanted name has only ASCII
+  letters, digits, `-` and `_`, differs in more than upper and lower case and is
+  not in the text of the page.
+- Some things leave no sign, and a repair there can be wrong: a page that is
+  included by another one in a way that provenfix does not know, a sample that
+  only words around it mark as one, and a site with its own rules for anchors
+  whose settings are not in a known file.
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by

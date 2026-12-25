@@ -1,10 +1,12 @@
 //! Walks a tree, checks every link and collects the findings.
 
 use crate::anchors::Anchors;
+use crate::certain::Page;
 use crate::extract::{self, Link};
 use crate::net::{Net, Options};
 use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
@@ -49,11 +51,22 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         let (url, verdict) = done?;
         verdicts.insert(url, verdict);
     }
+    let mut pages = HashMap::new();
     for (file, line, link) in remote {
-        match verdicts.get(&link.url) {
-            Some(Verdict::Ok) | None => {}
-            Some(verdict) => push(&mut report, &file, line, link, verdict.clone()),
-        }
+        let Some(verdict) = verdicts.get(&link.url).filter(|v| **v != Verdict::Ok) else {
+            continue;
+        };
+        let source = report.originals.get(&file);
+        let doubt = source
+            .filter(|_| matches!(verdict, Verdict::Fix { .. }))
+            .and_then(|source| {
+                let rst = has_extension(&file, &["rst"]);
+                let page = pages
+                    .entry(file.clone())
+                    .or_insert_with(|| Page::new(source, rst));
+                page.doubt_of_place(source, &link.range, rst)
+            });
+        push(&mut report, &file, line, link, verdict.clone(), doubt);
     }
 
     Ok(finish(report))
@@ -242,6 +255,7 @@ fn scan(
         let mut line = 1;
         let mut counted = 0;
         let first_finding = report.findings.len();
+        let page = OnceCell::new();
         for link in links {
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
@@ -254,7 +268,8 @@ fn scan(
                     // An MDX comment was blanked, so `url` is not what is written.
                     if written.contains("{/*") && !link.url.contains("{/*") {
                         let why = "the address has a comment in it".to_owned();
-                        push(&mut report, &relative, line, link, Verdict::Unverified(why));
+                        let verdict = Verdict::Unverified(why);
+                        push(&mut report, &relative, line, link, verdict, None);
                     } else {
                         queue.push((relative.clone(), line, link));
                     }
@@ -262,13 +277,18 @@ fn scan(
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);
                 if let Some(old) = baseline
-                    && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
-                        || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
+                    && (!matches!(
+                        verdict,
+                        Verdict::Broken(_) | Verdict::Fix { .. } | Verdict::Uncertain(_)
+                    ) || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
                 {
                     continue;
                 }
                 if verdict != Verdict::Ok {
-                    push(&mut report, &relative, line, link, verdict);
+                    let doubt = matches!(verdict, Verdict::Fix { .. })
+                        .then(|| page.get_or_init(|| Page::new(&source, is_rst)))
+                        .and_then(|page| page.doubt_of_place(&source, &link.range, is_rst));
+                    push(&mut report, &relative, line, link, verdict, doubt);
                 }
             }
         }
@@ -298,7 +318,16 @@ fn finish(mut report: Report) -> Report {
     report
 }
 
-fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
+/// Adds a finding. `doubt` is why its place may not be text of the document, and
+/// takes away a repair, but never the finding.
+fn push(
+    report: &mut Report,
+    file: &Path,
+    line: usize,
+    link: Link,
+    verdict: Verdict,
+    doubt: Option<&'static str>,
+) {
     let verdict = match verdict {
         Verdict::Fix { new, evidence } if !link.editable => {
             let why =
@@ -310,6 +339,10 @@ fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verd
                 Verdict::Broken(why)
             }
         }
+        Verdict::Fix { new, evidence } => match doubt {
+            Some(why) => Verdict::Uncertain(format!("{new} may be right ({evidence}), but {why}")),
+            None => Verdict::Fix { new, evidence },
+        },
         other => other,
     };
     report.findings.push(Finding {
@@ -451,10 +484,11 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Whether a generator with its own anchor rules builds the page, and whether
-/// the settings of the site change its anchors. The settings are looked for from
-/// the page up to the folder that holds the root, and only searched for a word.
-fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
+/// Whether a generator with its own anchor rules builds the page, whether the
+/// settings of the site change its anchors, and whether it is Sphinx. The
+/// settings are looked for from the page up to the folder that holds the root,
+/// and only searched for a word.
+fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool) {
     // This one has the anchors of GitHub, unless its settings change them.
     const DOCUSAURUS: [&str; 4] = [
         "docusaurus.config.js",
@@ -492,7 +526,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
         ".vitepress/config.ts",
         ".vitepress/config.mts",
     ];
-    let mut custom = false;
+    let (mut custom, mut sphinx) = (false, false);
     let mut has = |folder: &Path| {
         let mut other = false;
         for name in DOCUSAURUS.iter().chain(&CONFIG) {
@@ -500,6 +534,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
             // A symbolic link could lead outside the root.
             if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
                 other |= CONFIG.contains(name);
+                sphinx |= *name == "conf.py";
                 custom |= tree.read(&path).is_ok_and(|text| {
                     text.lines().any(|line| {
                         line.contains("slugify")
@@ -525,7 +560,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
     {
         other |= has(folder);
     }
-    (other, custom)
+    (other, custom, sphinx)
 }
 
 /// Checks a link to a file in the tree, including its heading anchor.
@@ -615,7 +650,7 @@ fn local(
         } else {
             Anchors::of(&source)
         };
-        (anchors.other_generator, anchors.custom) = generator(tree, &real);
+        (anchors.other_generator, anchors.custom, anchors.sphinx) = generator(tree, &real);
         Some(anchors)
     });
     let Some(anchors) = anchors else {
@@ -667,6 +702,32 @@ fn local(
                 .chars()
                 .all(|c| c.is_alphanumeric() || "-_.".contains(c)) =>
         {
+            // Hugo names the page of a section `_index.md`.
+            let part = real.file_name().is_some_and(|n| {
+                let name = n.to_string_lossy();
+                name.starts_with('_') && !name.starts_with("_index.")
+            });
+            if anchors.page.get().is_none()
+                && let Ok(source) = tree.read(&real)
+            {
+                anchors.page.get_or_init(|| Page::new(&source, false));
+            }
+            let doubt = if rooted {
+                Some("the path may start at another folder")
+            } else if part {
+                Some("other pages may include that one")
+            } else if anchors.sphinx && path.is_empty() {
+                Some("Sphinx finds the targets of all pages")
+            } else if let Some(page) = anchors.page.get() {
+                page.doubt_of_anchor(&wanted, anchor)
+            } else {
+                Some("the target file cannot be read")
+            };
+            if let Some(why) = doubt {
+                return Verdict::Uncertain(format!(
+                    "no anchor #{wanted} in {name}; #{anchor} may be right, but {why}"
+                ));
+            }
             Verdict::Fix {
                 new: format!("{before}#{anchor}"),
                 evidence: format!(

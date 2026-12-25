@@ -455,7 +455,7 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
                 true
             }
             Verdict::Broken(_) => true,
-            Verdict::Unverified(_) | Verdict::Blocked(_) => {
+            Verdict::Unverified(_) | Verdict::Uncertain(_) | Verdict::Blocked(_) => {
                 score.cannot_tell = 1;
                 false
             }
