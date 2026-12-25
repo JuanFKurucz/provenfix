@@ -65,7 +65,7 @@ pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
     if paths.is_empty() {
         return Ok(Report::default());
     }
-    let tree = Tree::Index(index::Index::load()?);
+    let tree = Tree::Index(Box::new(index::Index::load()?));
     let paths = paths.into_iter().filter(|p| tree.is_file(p));
     Ok(finish(scan(&tree, paths, allow, None, None)?))
 }
@@ -77,10 +77,10 @@ pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let current = index::Index::load()?;
     let previous = index::Index::head()?;
     let (changed, unchanged) = current.documents(&previous);
-    let tree = Tree::Index(current);
+    let tree = Tree::Index(Box::new(current));
     let mut report = scan(&tree, changed, allow, None, None)?;
     if !unchanged.is_empty() {
-        let before = Tree::Index(previous);
+        let before = Tree::Index(Box::new(previous));
         let extra = scan(&tree, unchanged, allow, None, Some(&before))?;
         report.files += extra.files;
         report.links += extra.links;
@@ -174,7 +174,7 @@ pub(crate) fn staged_texts(
 
 enum Tree<'a> {
     Disk(&'a Path),
-    Index(index::Index),
+    Index(Box<index::Index>),
 }
 
 impl Tree<'_> {
@@ -189,6 +189,25 @@ impl Tree<'_> {
         match self {
             Self::Disk(_) => path.canonicalize().ok(),
             Self::Index(index) => index.contains(path).then(|| path.to_owned()),
+        }
+    }
+
+    /// Whether a path that was not found is a symbolic link or in a submodule.
+    fn holds_no_text(&self, path: &Path) -> bool {
+        match self {
+            Self::Disk(root) => root.ancestors().any(|top| {
+                let modules = std::fs::read_to_string(top.join(".gitmodules")).unwrap_or_default();
+                modules.lines().any(|line| {
+                    let (key, folder) = line.split_once('=').unwrap_or_default();
+                    let folder = top.join(folder.trim());
+                    key.trim() == "path"
+                        && path.starts_with(&folder)
+                        && !folder
+                            .read_dir()
+                            .is_ok_and(|mut files| files.next().is_some())
+                })
+            }),
+            Self::Index(index) => index.excludes(path),
         }
     }
 
@@ -262,7 +281,12 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = local(tree, &path, &link.url, &mut anchors);
+                let verdict = in_place(
+                    // With the name of the scanned folder, which may be of templates.
+                    path.strip_prefix(root.parent().unwrap_or(root))?,
+                    local(tree, &path, &link.url, &mut anchors),
+                    &link,
+                );
                 if let Some(old) = baseline
                     && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
                         || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
@@ -284,6 +308,24 @@ fn scan(
     }
 
     Ok(report)
+}
+
+/// GitHub shows the text of a template in an issue or a pull request, so its
+/// relative links do not start at its folder.
+fn in_place(file: &Path, verdict: Verdict, link: &Link) -> Verdict {
+    let template = file.iter().any(|part| {
+        let part = part.to_string_lossy().to_ascii_lowercase();
+        ["issue_template", "pull_request_template"]
+            .iter()
+            .any(|name| {
+                part.strip_prefix(name)
+                    .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+            })
+    });
+    if template && !link.url.starts_with('#') && verdict != Verdict::Ok {
+        return Verdict::Unverified("GitHub shows this template at another address".into());
+    }
+    verdict
 }
 
 fn finish(mut report: Report) -> Report {
@@ -329,7 +371,7 @@ fn has_extension(path: &Path, wanted: &[&str]) -> bool {
         .is_some_and(|e| wanted.iter().any(|w| e.eq_ignore_ascii_case(w)))
 }
 
-const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
+const MARKDOWN: [&str; 3] = ["md", "mdx", "markdown"];
 
 fn is_document(path: &Path) -> bool {
     has_extension(path, &MARKDOWN) || has_extension(path, &["rst"])
@@ -434,7 +476,9 @@ fn is_web(url: &str) -> bool {
 /// A relative reference: no scheme and not protocol-relative.
 fn is_local(url: &str) -> bool {
     let head = url.split(['/', '?', '#']).next().unwrap_or_default();
-    !url.starts_with("//") && !head.contains(':') && !url.contains(['{', '}', '<', '>'])
+    // Docusaurus, and others, start such a path at the folder of the site.
+    let alias = matches!(head, "@site" | "@" | "~" | "~@");
+    !alias && !url.starts_with("//") && !head.contains(':') && !url.contains(['{', '}', '<', '>'])
 }
 
 /// Joins without touching the file system; `None` when it climbs above `root`.
@@ -490,7 +534,7 @@ fn local(
 
     // Documentation generators let links omit the extension or name the output.
     let mut candidates = vec![target.clone()];
-    for extension in ["md", "mdx"] {
+    for extension in MARKDOWN {
         let mut appended = target.clone().into_os_string();
         appended.push(format!(".{extension}"));
         candidates.push(appended.into());
@@ -502,6 +546,8 @@ fn local(
         return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
+        } else if tree.holds_no_text(&target) {
+            Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
         } else if has_extension(&target, &["html"]) {
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
