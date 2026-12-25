@@ -218,6 +218,20 @@ async fn a_refused_repair_is_reported_with_its_reason() {
     assert!(fix::changes(&report).is_empty());
 }
 
+/// Upper case is right on a Hexo site, and Sphinx finds the targets of all
+/// pages, so the link may work also when it is never edited.
+#[tokio::test]
+async fn a_link_that_may_work_is_not_called_broken() {
+    for (config, content) in [
+        ("_config.yml", "theme: landscape\n"),
+        ("conf.py", "extensions = ['myst_parser']\n"),
+    ] {
+        let page = "<a href=#Set-Up>x</a>\n\n## Set Up\n";
+        let report = check(&[(config, content), ("a.md", page)]).await;
+        assert_eq!(labels(&report), ["UNCERTAIN"], "{config}");
+    }
+}
+
 /// There is no edit to refuse here, so a missing anchor stays broken.
 #[tokio::test]
 async fn a_link_that_is_never_edited_stays_broken() {
@@ -289,6 +303,27 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.md", "UNCERTAIN", "Text.\n\n[y]: URL\n"),
         ("a.md", "UNCERTAIN", "![x][y]\n\n[y]: URL\n"),
         ("a.rst", "UNCERTAIN", "Run :code:`curl URL` now.\n"),
+        ("a.rst", "UNCERTAIN", "Run `curl URL -o y`:code: now.\n"),
+        // The definition is not used by a link that readers see.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "[y]: URL\n\nText.\n\n<!-- [x][y] -->\n",
+        ),
+        ("a.md", "UNCERTAIN", "[y]: URL\n\nWrite `[x][y]` here.\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "[y]: URL\n\nWrite ``a ` [x][y]`` here.\n",
+        ),
+        ("a.md", "UNCERTAIN", "[y]: URL\n\nWrite `a\n[x][y]` here.\n"),
+        ("a.md", "UNCERTAIN", "[y]: URL\n\n    [x][y]\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "[y]: URL\n\nSee [y](https://192.0.2.1/).\n",
+        ),
+        ("a.md", "FIX", "[y]: URL\n\nRun `x`, see [x][y].\n"),
         ("a.md", "UNCERTAIN", "<br>\n\nSee [x](URL) here.\n"),
         ("a.md", "UNCERTAIN", "See URL here.\n"),
         ("a.md", "UNCERTAIN", "See <URL> here.\n"),
