@@ -335,6 +335,9 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "[y]: URL\n\nText.\n\n<!-- [x][y] -->\n",
         ),
         ("a.md", "UNCERTAIN", "[y]: URL\n\nWrite `[x][y]` here.\n"),
+        ("a.md", "UNCERTAIN", "[y]: URL\n\n![see [x][y]](a.md)\n"),
+        ("a.md", "UNVERIFIED", "![see [x](URL)](a.md)\n"),
+        ("a.md", "FIX", "[y]: URL\n\n![see](a.md) and [x][y].\n"),
         (
             "a.md",
             "UNCERTAIN",

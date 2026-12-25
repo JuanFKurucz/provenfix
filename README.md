@@ -3,8 +3,7 @@
 provenfix is a code and documentation quality tool. Its first feature, and so
 far its only one, is link fixes: it finds broken links in Markdown, MDX and
 reStructuredText, and looks for proof of the new address before it rewrites one.
-No case of its [benchmark](benchmark/README.md) gets a wrong edit now, but other
-pages still can, so read the diff before you apply it.
+It can still make a wrong edit, so read the diff before you apply it.
 
 There is also a GitHub Action that keeps one pull request with the fixes open. It
 has not been run on GitHub yet
@@ -109,7 +108,7 @@ After applying fixes, run `check` to see what still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, a repair that is not certain, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -167,7 +166,7 @@ provenfix install-hook
 ```
 
 Each commit now runs the same read-only check. A broken link or one
-with a certain repair blocks the commit. Review the report, edit the link, stage your
+with a repair that passes the checks blocks the commit. Review the report, edit the link, stage your
 correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
@@ -336,7 +335,7 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links other than repairs that are not certain, blocked requests, sites that it could not connect to
+  unverified links other than replacements that did not pass all checks, blocked requests, sites that it could not connect to
   and missing totals. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.

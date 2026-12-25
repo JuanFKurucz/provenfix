@@ -5,7 +5,7 @@
 //! nobody thought of costs a repair here, and not a document.
 
 use crate::extract::{body_options, label, strip_bom, strip_front};
-use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -257,9 +257,19 @@ type Fences = Vec<(Range<usize>, bool)>;
 /// word is a plain name, and this reading finds the same end as the parser.
 fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
     let (mut fences, mut uses) = (Vec::new(), Vec::new());
+    // The description of an image shows no link.
+    let mut images = 0;
     for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
         let info = match event {
-            Event::Start(Tag::Link { id, .. }) if !id.is_empty() => {
+            Event::Start(Tag::Image { .. }) => {
+                images += 1;
+                continue;
+            }
+            Event::End(TagEnd::Image) => {
+                images -= 1;
+                continue;
+            }
+            Event::Start(Tag::Link { id, .. }) if images == 0 && !id.is_empty() => {
                 uses.push((range.start + offset, label(&id)));
                 continue;
             }
