@@ -408,6 +408,10 @@ redirect. **Read the pull request before merging it.**
   ends with its list item, between two backticks in different blocks, after three
   backticks in prose, or right after the `>` of a quote. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
+- A link between two `highlight` tags of Jekyll or Hugo is probably in a code
+  sample. It is never changed, and listed as `UNVERIFIED` if it does not work.
+  A missing anchor of a page that seems to include another document is
+  `UNVERIFIED` too, also when the include is only shown in a code sample.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
   for links when the end of the element is certain. When it is not, for example
   when prose only names the tag, the links that follow are reported and never
