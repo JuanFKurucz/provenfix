@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
+use url::Url;
 
 mod index;
 
@@ -244,13 +245,16 @@ fn scan(
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
             let written = &source[link.range.clone()];
-            if allow.iter().any(|p| written.starts_with(p)) {
+            // An MDX comment was blanked, so `url` is not what is written.
+            let comment = written.contains("{/*") && !link.url.contains("{/*");
+            if allow.iter().any(|p| written.starts_with(p))
+                || (!comment && is_placeholder(&link.url))
+            {
                 continue;
             }
             if is_web(&link.url) {
                 if let Some(queue) = &mut remote {
-                    // An MDX comment was blanked, so `url` is not what is written.
-                    if written.contains("{/*") && !link.url.contains("{/*") {
+                    if comment {
                         let why = "the address has a comment in it".to_owned();
                         push(&mut report, &relative, line, link, Verdict::Unverified(why));
                     } else {
@@ -365,6 +369,45 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
         return Err("larger than 2 MiB".into());
     }
     String::from_utf8(bytes).map_err(|_| "not valid UTF-8".into())
+}
+
+/// A web address that stands for another one: it has braces or angle brackets,
+/// as in `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC
+/// 6761). It may not parse, as in `http://localhost:PORT/`.
+fn is_placeholder(url: &str) -> bool {
+    if !is_web(url) {
+        return false;
+    }
+    let encoded = url.to_ascii_lowercase();
+    // A query may hold data in braces, as in the links of some dashboards.
+    let path = encoded.split('?').next().unwrap_or_default();
+    if url.contains(['{', '}', '<', '>']) || ["%7b", "%7d"].iter().any(|b| path.contains(b)) {
+        return true;
+    }
+    let host = match Url::parse(url) {
+        Ok(url) => url.host_str().unwrap_or_default().to_owned(),
+        Err(_) => {
+            let rest = encoded.split_once("://").map_or("", |(_, rest)| rest);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            let name = authority.rsplit('@').next().unwrap_or_default();
+            name.split(':').next().unwrap_or_default().to_owned()
+        }
+    };
+    let host = host.trim_end_matches('.');
+    [
+        "localhost",
+        "test",
+        "example",
+        "invalid",
+        "example.com",
+        "example.net",
+        "example.org",
+    ]
+    .iter()
+    .any(|name| {
+        host.strip_suffix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
 }
 
 /// Whether the documents, as they are now, still give this repair to a local
