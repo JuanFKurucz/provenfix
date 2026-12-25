@@ -303,9 +303,10 @@ fn finish(mut report: Report) -> Report {
 
 fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
     let verdict = match verdict {
-        Verdict::Broken(why) | Verdict::Fix { evidence: why, .. } if link.code => {
+        Verdict::Broken(why) | Verdict::Fix { evidence: why, .. } if link.unseen => {
             Verdict::Unverified(format!(
-                "{why}, but it is in a `highlight` block, which some sites show as code"
+                "{why}, but readers may see no link here: it is in a `highlight` block or in the \
+                 description of an image"
             ))
         }
         Verdict::Fix { new, evidence } if !link.editable => {
