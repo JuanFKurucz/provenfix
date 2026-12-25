@@ -600,3 +600,71 @@ fn unknown_rst_directives_are_not_edited() {
     assert_eq!(edits(".. image:: http://a.b/c.png\n"), 1);
     assert_eq!(edits(".. _x: http://a.b/c\n"), 1);
 }
+
+/// Every form in which docutils finds a directive or a target.
+#[test]
+fn rst_directives_are_found_in_every_form() {
+    let edits = |source: &str| rst(source).iter().filter(|l| l.editable).count();
+    let mut wrong = Vec::new();
+    for (count, source) in [
+        (0, "..  plot::\n\n    get(\"http://a.b/plot\")\n"),
+        (0, "..\tplot::\n\n    get(\"http://a.b/plot\")\n"),
+        (0, "..  code-block:: sh\n\n    get http://a.b/plot\n"),
+        (0, "..  |x| plot::\n\n    get(\"http://a.b/plot\")\n"),
+        (
+            0,
+            "a. .. digraph:: g\n\n      \"a\" [URL=\"http://a.b/c\"];\n",
+        ),
+        (0, "a. .. code-block:: sh\n\n      get http://a.b/c\n"),
+        (0, "iv) .. plot::\n\n      get(\"http://a.b/c\")\n"),
+        (0, "(1) .. plot::\n\n      get(\"http://a.b/c\")\n"),
+        (0, "- a. .. plot::\n\n        get(\"http://a.b/c\")\n"),
+        (0, "a. - .. plot::\n\n        get(\"http://a.b/c\")\n"),
+        (
+            0,
+            ":Example: .. digraph:: g\n\n      \"a\" [URL=\"http://a.b/c\"];\n",
+        ),
+        (0, ":An example: .. plot::\n\n   get(\"http://a.b/c\")\n"),
+        (0, "* Item\n\n  .. plot::\n\n\tget(\"http://a.b/plot\")\n"),
+        (
+            0,
+            "* Item\n\n  .. code-block:: sh\n\n\tget http://a.b/plot\n",
+        ),
+        (0, ".. std:productionlist::\n\n   url: \"http://a.b/c\"\n"),
+        (0, ".. py:function:: get(url=\"http://a.b/c\")\n"),
+        (0, ".. option:: --from http://a.b/c\n"),
+        (0, ".. Function:: get(\"http://a.b/c\")\n"),
+        (
+            0,
+            ".. function:: get(x)\n              get(\"http://a.b/c\")\n",
+        ),
+        (0, ".. std:ProductionList::\n\n   url: \"http://a.b/c\"\n"),
+        (0, "-\t.. plot:: x\n\n\tget(\"http://a.b/c\")\n"),
+        (
+            0,
+            "a. :Example: .. plot:: x\n\n      get(\"http://a.b/c\")\n",
+        ),
+        (
+            0,
+            ":Example: a. .. plot:: x\n\n      get(\"http://a.b/c\")\n",
+        ),
+        (0, "..  _x: http://a.b/c\n    /d\n"),
+        (0, "..  image:: http://a.b/c\n    /d.png\n"),
+        (1, "..  _x: http://a.b/c\n"),
+        (1, ".. function:: get(x)\n\nSee http://a.b/c here.\n"),
+        (
+            1,
+            ".. py:function:: get(url)\n\n   See http://a.b/c here.\n",
+        ),
+        (1, "a. .. note:: x\n\n      See http://a.b/c here.\n"),
+        (1, "a. .. plot::\n\n      x\n\nSee http://a.b/c here.\n"),
+        (1, ".. _std::vector: http://a.b/c\n"),
+        (1, ".. |x| image:: http://a.b/c.png\n"),
+        (1, "* Item\n\n\tSee http://a.b/c here.\n"),
+    ] {
+        if edits(source) != count {
+            wrong.push((count, source));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
