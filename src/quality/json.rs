@@ -32,17 +32,19 @@ fn allows_comments(file: &File) -> bool {
         return false;
     };
     let name = name.to_ascii_lowercase();
-    name.starts_with("tsconfig.")
-        || name.starts_with("jsconfig.")
+    ["tsconfig", "jsconfig", "appsettings"]
+        .iter()
+        .any(|start| name.starts_with(start))
         || matches!(
             name.as_str(),
-            ".devcontainer.json" | "devcontainer.json" | ".eslintrc.json" | "angular.json"
+            ".devcontainer.json"
+                | "devcontainer.json"
+                | ".eslintrc.json"
+                | "angular.json"
+                | "turbo.json"
+                | "api-extractor.json"
         )
-        || (file.path.parent().is_some_and(|p| p.ends_with(".vscode"))
-            && matches!(
-                name.as_str(),
-                "settings.json" | "launch.json" | "tasks.json" | "extensions.json"
-            ))
+        || file.path.parent().is_some_and(|p| p.ends_with(".vscode"))
 }
 
 fn check_record(file: &File, text: &str, offset: usize, out: &mut Vec<Issue>) {
@@ -183,7 +185,16 @@ mod tests {
             assert_eq!(issues("package.json", text)[0].code, "JSON001");
         }
         assert_eq!(issues("a.json", "{\n\"a\": false,\n}")[0].line, 3);
-        for path in ["tsconfig.app.json", ".vscode/settings.json", "a.jsonc"] {
+        for path in [
+            "tsconfig.app.json",
+            "tsconfig-base.json",
+            ".vscode/settings.json",
+            ".vscode/mcp.json",
+            "turbo.json",
+            "api-extractor.json",
+            "src/appsettings.Development.json",
+            "a.jsonc",
+        ] {
             assert!(issues(path, "// comment\n{}").is_empty());
         }
     }
