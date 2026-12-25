@@ -660,9 +660,9 @@ fn local(
             name(first),
             name(second)
         );
-        // Broken only if the link is broken in both of them.
+        // Broken only if the link is broken in all of them.
         let own = format!("#{fragment}");
-        let broken = [first, second].iter().all(|page| {
+        let broken = found.iter().all(|page| {
             let verdict = local(tree, page, &own, cache);
             matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
         });

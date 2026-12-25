@@ -1046,6 +1046,22 @@ async fn a_link_to_one_of_two_files_is_broken_only_if_both_are() {
 }
 
 #[tokio::test]
+async fn a_link_to_one_of_three_files_is_broken_only_if_all_are() {
+    for (third, expected) in [("## Other\n", true), ("## Usage\n", false)] {
+        let dir = tree(&[
+            ("a.md", "[x](guide.html#usage)\n"),
+            ("guide.html.md", "## Guide\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", third),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let broken = matches!(verdict, Verdict::Broken(_));
+        assert_eq!(broken, expected, "{verdict:?}");
+    }
+}
+
+#[tokio::test]
 async fn settings_are_found_up_to_the_top_of_the_repository() {
     let dir = tree(&[
         ("mkdocs.yml", "- toc:\n    separator: \"_\"\n"),
