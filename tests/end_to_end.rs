@@ -333,6 +333,10 @@ async fn private_addresses_are_never_requested() {
         let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
+    // The same for a link in a document.
+    let dir = tree(&[("a.md", &format!("[x](http://127.0.0.1:{port}/)\n"))]);
+    let report = run(dir.path(), strict()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Blocked(_)));
     assert!(s.received_requests().await.unwrap().is_empty());
 }
 
@@ -827,6 +831,9 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
     let page = |heading: &str, link: &str| format!("{heading}\n\n[x]({link})\n");
     let mkdocs = ("mkdocs.yml", "site_name: x\n");
     let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let inline = ("mkdocs.yml", "x: [{toc: {separator: \"_\"}}]\n");
+    let inherit = ("mkdocs.yml", "INHERIT: ../base.yml\n");
+    let prefix = ("_config.yml", "kramdown:\n  auto_id_prefix: h-\n");
     let search = ("mkdocs.yml", "- search:\n    separator: '[\\s\\-]+'\n");
     let none = ("other.txt", "");
     // An id in a form that is not read, on any site.
@@ -867,6 +874,9 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (settings, page("## Set up", "#set_up"), "unverified"),
         (settings, page("## Set up", "#gone"), "unverified"),
         (search, page("## Set up", "#gone"), "broken"),
+        (inline, page("## Set up", "#set_up"), "unverified"),
+        (inherit, page("## Set up", "#set_up"), "unverified"),
+        (prefix, page("## Set up", "#h-set-up"), "unverified"),
         // Content of another file.
         (none, page("-8<- \"p.md\"", "#gone"), "unverified"),
         (none, page("::include{file=p.md}", "#gone"), "unverified"),
@@ -875,10 +885,21 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             page("{%-\n  include-markdown \"p.md\"\n%}", "#gone"),
             "unverified",
         ),
+        (none, page("{!p.md!}", "#gone"), "unverified"),
+        (none, page("} from './p.mdx'", "#gone"), "unverified"),
         (none, page("We include tests.", "#gone"), "broken"),
+        (none, page("::: {.code}\n:::", "#gone"), "broken"),
+        (none, page("Copy it from [b](a.md).", "#gone"), "broken"),
+        // Words that are no attributes.
+        (none, page("Set name = value", "#gone"), "broken"),
+        (
+            none,
+            page("+++\nname = \"x\"\n+++\n\n<b>x</b>", "#gone"),
+            "broken",
+        ),
         // A route of an application.
-        (none, page("## Guide", "#/guide"), "fine"),
-        (none, page("## Guide", "#!/guide"), "fine"),
+        (none, page("## Guide", "#/guide"), "unverified"),
+        (none, page("## Guide", "#!/guide"), "unverified"),
         // Nobody uses the definition.
         (none, "# Set up\n\n[r]: #Set_up\n".into(), "fine"),
         (
@@ -991,4 +1012,46 @@ fn hostile_text_is_neutralised_in_reports() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("BROKEN"), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('`'), "{text}");
+}
+
+#[tokio::test]
+async fn a_link_to_one_of_two_files_is_broken_only_if_both_are() {
+    for (second, expected) in [("## Other\n", true), ("## Usage\n", false)] {
+        let dir = tree(&[
+            ("a.md", "[x](guide#usage)\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", second),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        assert_eq!(
+            matches!(verdict, Verdict::Broken(_)),
+            expected,
+            "{verdict:?}"
+        );
+        assert!(!matches!(verdict, Verdict::Fix { .. }));
+    }
+}
+
+#[tokio::test]
+async fn settings_are_found_up_to_the_top_of_the_repository() {
+    let dir = tree(&[
+        ("mkdocs.yml", "- toc:\n    separator: \"_\"\n"),
+        (".git/HEAD", ""),
+        ("docs/en/a.md", "[x](#set_up)\n\n## Set up\n"),
+    ]);
+    let report = run(&dir.path().join("docs/en"), options()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+}
+
+#[tokio::test]
+async fn long_lines_of_signs_are_read_in_linear_time() {
+    let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
+    let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
+    for text in [signs, tags] {
+        let dir = tree(&[("a.md", &text)]);
+        let start = std::time::Instant::now();
+        run(dir.path(), options()).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(30));
+    }
 }

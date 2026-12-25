@@ -6,7 +6,7 @@ use crate::extract::{
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 /// Why an anchor may be proposed.
@@ -30,7 +30,7 @@ pub struct Anchors {
     /// Anchors that may exist, such as those in what looks like a comment, with
     /// their keys. They prove nothing, but one that is similar to a repair makes
     /// it uncertain.
-    rivals: HashSet<(String, String)>,
+    rivals: BTreeSet<(String, String)>,
     /// Words that may be ids in a form that is not read, such as `id={"x"}`.
     declared: HashSet<String>,
     /// Those that follow the name of an `id`, or have another form of an id.
@@ -212,14 +212,19 @@ impl Anchors {
                 _ => {}
             }
         }
-        // JSX attributes, or a tag that the Markdown parser takes for text.
-        anchors.unreadable |= scan.ids.iter().any(|at| !read.contains(at));
+        // JSX attributes, or a tag that the Markdown parser takes for text. In
+        // the front matter, or before any sign that opens something, they are no
+        // attributes.
+        let first = body.find(['<', '{']).map_or(usize::MAX, |at| at + bom);
+        anchors.unreadable |= scan.ids.iter().any(|at| *at > first && !read.contains(at));
         anchors
     }
 
     /// Whether the anchor is only in a part that may not be shown.
     pub(crate) fn may_contain(&self, fragment: &str) -> bool {
-        self.rivals.iter().any(|(anchor, _)| anchor == fragment)
+        let from = (fragment.to_owned(), String::new());
+        let next = self.rivals.range(from..).next();
+        next.is_some_and(|(anchor, _)| anchor == fragment)
     }
 
     fn add_id(&mut self, id: String, hidden: bool) {
@@ -403,10 +408,12 @@ fn is_line_reference(fragment: &str) -> bool {
 fn includes(text: &str) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start();
-        let import = line.starts_with("import ") || line.contains(" from ");
+        let import = line.starts_with("import ")
+            || ["from '", "from \""].iter().any(|from| line.contains(from));
         (import && line.contains(".md"))
             || line.trim_start_matches('-').starts_with("8<-")
             || line.starts_with("include-markdown ")
+            || line.starts_with("{!")
             || (line.starts_with(['{', ':', '`', '<']) && {
                 let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
                 word.starts_with("include")
@@ -418,7 +425,8 @@ fn includes(text: &str) -> bool {
 /// braces or in a comment, and in `(id)=` at the start of a line. The second set
 /// leaves out quotes and `=` after another name.
 fn declared(source: &str) -> (HashSet<String>, HashSet<String>) {
-    let ends = |c: char| c.is_whitespace() || "\"'`<>{}=".contains(c);
+    // With `#` no two words share a part, so this is linear.
+    let ends = |c: char| c.is_whitespace() || "\"'`<>{}=#".contains(c);
     let (mut words, mut ids) = (HashSet::new(), HashSet::new());
     for line in source.lines() {
         if let Some((id, _)) = line
