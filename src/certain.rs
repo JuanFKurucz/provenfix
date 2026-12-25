@@ -4,7 +4,7 @@
 //! page. This lists what is known to be plain text. A repair needs both: what
 //! nobody thought of costs a repair here, and not a document.
 
-use crate::extract::{body_options, strip_bom, strip_front};
+use crate::extract::{body_options, label, strip_bom, strip_front};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -28,7 +28,7 @@ pub(crate) struct Page {
     headings: HashMap<String, Vec<String>>,
     /// The words of the text, without those of links to an anchor.
     words: HashSet<String>,
-    /// What is in brackets and may use a definition `[name]: address`.
+    /// The names of the definitions that a link in plain text uses.
     labels: HashSet<String>,
 }
 
@@ -44,7 +44,7 @@ impl Page {
     fn markdown(source: &str) -> Self {
         let bom = strip_bom(source).0;
         let (front, body) = strip_front(source);
-        let fences = fences(body, front);
+        let (fences, uses) = parse(body, front);
         let mut page = Self {
             blocks: Vec::new(),
             unknown: (!plain_front(&source[bom..front], body)).then_some(0),
@@ -85,16 +85,10 @@ impl Page {
                 page.end_block(start);
             }
             // A sign that is common in text, but may be a formula or an escape.
-            let odd = line.contains(['$', '\\'])
-                || line.matches('`').count() % 2 == 1
-                || line.matches("``").count() % 2 == 1;
+            let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
             page.add_line(start..at, doubt);
-            let plain = page.unknown.is_none()
-                && page.blocks.last().is_some_and(|b| b.doubt.is_none())
-                && !line.starts_with("    ")
-                && !line.contains("``");
-            page.read_words(line, plain);
+            page.read_words(line);
             let underline = line.trim_end();
             let is_rule = |c| !underline.is_empty() && underline.chars().all(|x| x == c);
             if let Some(text) = heading(line) {
@@ -104,6 +98,14 @@ impl Page {
             }
             previous = line;
         }
+        let known = |(at, name): (usize, String)| {
+            let block = page.block_at(at)?;
+            let plain = page
+                .unknown
+                .is_none_or(|unknown| unknown >= block.range.end);
+            (plain && block.doubt.is_none()).then_some(name)
+        };
+        page.labels = uses.into_iter().filter_map(known).collect();
         page
     }
 
@@ -162,26 +164,7 @@ impl Page {
         }
     }
 
-    /// Only a plain line can use a definition.
-    fn read_words(&mut self, line: &str, plain: bool) {
-        // An image shows its address, and a reader does not follow it.
-        let mut image = false;
-        let mut previous = "";
-        let mut code = false;
-        for (n, piece) in line.split('[').enumerate() {
-            image = previous.ends_with('!') || (image && previous.ends_with(']'));
-            code ^= previous.matches('`').count() % 2 == 1;
-            if n > 0
-                && plain
-                && !code
-                && !image
-                && let Some((label, after)) = piece.split_once(']')
-                && !after.starts_with([':', '('])
-            {
-                self.labels.insert(label.to_lowercase());
-            }
-            previous = piece;
-        }
+    fn read_words(&mut self, line: &str) {
         let part = |c: char| c.is_alphanumeric() || "-_".contains(c);
         let mut before = ' ';
         for piece in line.split_inclusive(|c| !part(c)) {
@@ -199,15 +182,15 @@ impl Page {
         list.push(text.to_owned());
     }
 
+    fn block_at(&self, at: usize) -> Option<&Block> {
+        let next = self.blocks.partition_point(|b| b.range.end <= at);
+        self.blocks.get(next).filter(|b| b.range.start <= at)
+    }
+
     /// Why the text at `range` may not be a link that a reader follows. Nothing
     /// from the start of the document to the end of its paragraph may be unknown.
     pub(crate) fn doubt_of_place(&self, source: &str, range: &Range<usize>, rst: bool) -> Doubt {
-        let next = self.blocks.partition_point(|b| b.range.end <= range.start);
-        let Some(block) = self
-            .blocks
-            .get(next)
-            .filter(|b| b.range.start <= range.start)
-        else {
+        let Some(block) = self.block_at(range.start) else {
             return Some("its place in the document is not clear");
         };
         if self.unknown.is_some_and(|at| at < block.range.end) {
@@ -226,8 +209,8 @@ impl Page {
                 (line.is_empty() || line.ends_with('\n')).then(|| &name[at + 1..])
             });
             return name
-                .is_none_or(|name| !self.labels.contains(&name.to_lowercase()))
-                .then_some("no link uses the definition");
+                .is_none_or(|name| !self.labels.contains(&label(name)))
+                .then_some("no link in plain text uses the definition");
         }
         (!is_plain_link(before)).then_some("it is not written as a plain Markdown link")
     }
@@ -265,30 +248,37 @@ fn letters(text: &str) -> String {
     kept.flat_map(char::to_lowercase).collect()
 }
 
-/// The fenced code blocks, and whether each is surely only code: its first word
-/// is a plain name, and this reading finds the same end as the parser.
-fn fences(body: &str, offset: usize) -> Vec<(Range<usize>, bool)> {
-    Parser::new_ext(body, body_options())
-        .into_offset_iter()
-        .filter_map(|(event, range)| {
-            let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
-                return None;
-            };
-            let name = |c: char| c.is_ascii_alphanumeric() || "+#-_.".contains(c);
-            let word = info.split([' ', ',']).next().unwrap_or_default();
-            // `eval_rst` and the like put other markup in the page.
-            let known = word.chars().all(name)
-                && !word.starts_with("eval")
-                && !word.starts_with("include")
-                && !info.contains(['{', '}']);
-            let text = body[range.clone()].trim_end();
-            let sign = if text.starts_with('~') { '~' } else { '`' };
-            let last = text.lines().next_back().unwrap_or_default();
-            let last = last.trim_start_matches([' ', '>']);
-            let closed = text.contains('\n') && last.len() > 2 && last.chars().all(|c| c == sign);
-            Some((range.start + offset..range.end + offset, known && closed))
-        })
-        .collect()
+type Fences = Vec<(Range<usize>, bool)>;
+
+/// The fenced code blocks, and the names of the definitions that links use, with
+/// the place of the link. A block is known if it is surely only code: its first
+/// word is a plain name, and this reading finds the same end as the parser.
+fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
+    let (mut fences, mut uses) = (Vec::new(), Vec::new());
+    for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
+        let info = match event {
+            Event::Start(Tag::Link { id, .. }) if !id.is_empty() => {
+                uses.push((range.start + offset, label(&id)));
+                continue;
+            }
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => info,
+            _ => continue,
+        };
+        let name = |c: char| c.is_ascii_alphanumeric() || "+#-_.".contains(c);
+        let word = info.split([' ', ',']).next().unwrap_or_default();
+        // `eval_rst` and the like put other markup in the page.
+        let known = word.chars().all(name)
+            && !word.starts_with("eval")
+            && !word.starts_with("include")
+            && !info.contains(['{', '}']);
+        let text = body[range.clone()].trim_end();
+        let sign = if text.starts_with('~') { '~' } else { '`' };
+        let last = text.lines().next_back().unwrap_or_default();
+        let last = last.trim_start_matches([' ', '>']);
+        let closed = text.contains('\n') && last.len() > 2 && last.chars().all(|c| c == sign);
+        fences.push((range.start + offset..range.end + offset, known && closed));
+    }
+    (fences, uses)
 }
 
 /// Whether the front matter has only simple `key: value` lines. A rule at the

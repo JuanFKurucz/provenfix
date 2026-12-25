@@ -397,17 +397,16 @@ redirect. **Read the pull request before merging it.**
   there may be nothing that provenfix does not know as plain Markdown, such as
   HTML tags, comments, braces, `:::`, `$$`, tabs or a line that starts with
   another sign, and the link has to be written as `[text](address)` or as a
-  definition `[name]: address` that a link uses. In reST the link has to be in
-  text at the margin or in a `.. _name: address` target. Any other repair is
+  definition `[name]: address` that a link in plain text uses. In reST the link
+  has to be in text at the margin or in a `.. _name: address` target. Any other repair is
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
   never edited, such as `<a href=#name>`, stays `BROKEN`, unless the link itself
   may work, for example on a site that may use Hexo.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a
   comment, only the repair is in doubt, and the link is `UNVERIFIED`. A link
-  without a replacement, such as `#gone`, is normally `BROKEN` on the same page.
-  They differ because the first may also be a sample that a repair would change,
-  and a commit should not be blocked for that.
+  without a replacement, such as `#gone`, has no repair to refuse, and is
+  normally `BROKEN` on the same page.
 - An anchor is repaired only if all of its page is plain in that sense, one
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is

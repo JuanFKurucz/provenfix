@@ -232,6 +232,19 @@ async fn a_link_that_may_work_is_not_called_broken() {
     }
 }
 
+/// The path may start at another folder, also when it can mean two files.
+#[tokio::test]
+async fn a_path_from_the_root_to_two_files_is_not_called_broken() {
+    let dir = tree(&[
+        (".git/HEAD", ""),
+        ("a.md", "[x](/guide#Set_up) [y](/guide#gone)\n"),
+        ("guide.md", HEADING),
+        ("guide.mdx", HEADING),
+    ]);
+    let report = run(dir.path(), Options::default()).await.unwrap();
+    assert_eq!(labels(&report), ["UNVERIFIED", "BROKEN"]);
+}
+
 /// There is no edit to refuse here, so a missing anchor stays broken.
 #[tokio::test]
 async fn a_link_that_is_never_edited_stays_broken() {
@@ -328,7 +341,11 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "UNCERTAIN",
             "[y]: URL\n\nSee [y](https://192.0.2.1/).\n",
         ),
+        ("a.md", "UNCERTAIN", "[y]: URL\n[z]: /\n\nSee [y][z].\n"),
+        ("a.md", "UNCERTAIN", "[y]: URL\n\n>     [x][y]\n"),
+        ("a.md", "UNCERTAIN", "[y]: URL\n\nCosts $5, see [x][y].\n"),
         ("a.md", "FIX", "[y]: URL\n\nRun `x`, see [x][y].\n"),
+        ("a.md", "FIX", "[y  Z]: URL\n\n- See [Y z][].\n"),
         ("a.md", "UNCERTAIN", "<br>\n\nSee [x](URL) here.\n"),
         ("a.md", "UNCERTAIN", "See URL here.\n"),
         ("a.md", "UNCERTAIN", "See <URL> here.\n"),
