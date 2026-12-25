@@ -41,6 +41,10 @@ pub struct Anchors {
     pub(crate) other_generator: bool,
     /// The settings of the site change its anchors.
     pub(crate) custom: bool,
+    /// Sphinx builds the site, where an anchor may be defined in any page.
+    pub(crate) sphinx: bool,
+    /// The site may be built by Hexo, which keeps the case of a heading.
+    pub(crate) cased: bool,
     /// Even renderers with the same rules may differ on a heading here.
     uncertain: bool,
     /// Generators differ on how they write letters that are not ASCII.
@@ -105,7 +109,10 @@ impl Anchors {
             ids: declared(&scan.text).1,
             partial: includes(&scan.text),
             // A term of a definition list has an anchor in some generators.
-            uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
+            uncertain: scan
+                .text
+                .lines()
+                .any(|line| line.trim_start().starts_with(": ")),
             ..Self::default()
         };
         let mut seen: HashMap<String, usize> = HashMap::new();
@@ -274,6 +281,20 @@ impl Anchors {
         // kramdown (Jekyll) starts with the first letter.
         let letter = base.trim_start_matches(|c: char| !c.is_alphabetic());
         self.foreign.insert(letter.to_owned());
+        // markdown-it-anchor keeps every sign.
+        let words: Vec<_> = text.split_whitespace().collect();
+        self.foreign.insert(words.join("-").to_lowercase());
+        // Pandoc (Quarto) does too, and it keeps periods.
+        let pandoc: String = text
+            .to_lowercase()
+            .chars()
+            .filter(|&c| c.is_alphanumeric() || " -_.".contains(c))
+            .map(|c| if c == ' ' { '-' } else { c })
+            .collect();
+        let pandoc = pandoc.trim_start_matches(|c: char| !c.is_alphabetic());
+        self.foreign.insert(join(pandoc, false));
+        // A template that a generator fills in.
+        self.uncertain |= text.contains("{{") || text.contains("{%");
         self.foreign.insert(if digit {
             format!("_{vitepress}")
         } else {
@@ -392,14 +413,32 @@ fn is_line_reference(fragment: &str) -> bool {
 fn includes(text: &str) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start();
-        let import = line.starts_with("import ") || line.contains(" from ");
-        (import && line.contains(".md"))
+        let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
+        let markdown = line.contains(".md");
+        // An import may take several lines, and the last one has the file.
+        let import = ["import ", "from ", "} from "]
+            .iter()
+            .any(|start| line.starts_with(start))
+            && line.contains(['"', '\'']);
+        // A shortcode of Hugo that names a page and is not a link to it.
+        let shortcode = (line.starts_with("{{<") || line.starts_with("{{%"))
+            && !word.starts_with("ref")
+            && !word.starts_with("relref");
+        // The page of a Python object, such as `::: package.module`.
+        let object = line
+            .strip_prefix("::: ")
+            .is_some_and(|name| !name.contains(' ') && name.trim_end_matches('.').contains('.'));
+        (markdown && (import || shortcode))
+            || object
             || line.trim_start_matches('-').starts_with("8<-")
             || line.starts_with("include-markdown ")
-            || (line.starts_with(['{', ':', '`', '<']) && {
-                let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
-                word.starts_with("include")
-            })
+            || line.starts_with("{!")
+            || (line.starts_with(['{', ':', '<']) && word.starts_with("include"))
+            // A code span at the start of a line may only mention it.
+            || (line.starts_with("```")
+                && ["{include", "{auto"]
+                    .iter()
+                    .any(|start| line.trim_start_matches('`').starts_with(start)))
     })
 }
 

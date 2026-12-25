@@ -535,8 +535,11 @@ fn code_of_site_generators_has_no_links() {
         let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
         let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
         assert_eq!(marked(markdown(&source)), ["b.md", "c.md"], "{source}");
-        // Without an end, nothing after it is read.
-        let source = format!("[b](b.md)\n\n{open}\n{code}");
+        // Without an end, nothing after it is edited.
+        let source = format!("[b](b.md)\n\n{open}\n[c](c.md)\n");
+        assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
+        // Prose may name the tags.
+        let source = format!("Write `{open}`.\n\n[b](b.md)\n\nThen `{close}`.\n");
         assert_eq!(marked(markdown(&source)), ["b.md"], "{source}");
     }
     // Other tags are not code.
@@ -584,4 +587,26 @@ fn long_documents_are_read_in_linear_time() {
     let half = "https://a.test/x\n".repeat(20_000);
     rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// Jekyll runs the tag wherever it is, also in a list or in a sentence.
+#[test]
+fn highlighted_code_may_start_anywhere() {
+    let mut wrong = Vec::new();
+    for source in [
+        "1. {% highlight md %}\n   [x](#Set_up)\n   {% endhighlight %}\n",
+        "10) {{< highlight md >}}\n[x](#Set_up)\n{{< /highlight >}}\n",
+        "Write {% highlight md %}[x](#Set_up){% endhighlight %} here.\n",
+        "The tag {% highlight %} is.\n\n{% highlight md %}\n[x](#Set_up)\n{% endhighlight %}\n",
+    ] {
+        if markdown(source).iter().any(|l| l.editable) {
+            wrong.push(source);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Without an end, a tag in a sentence is only a mention.
+    let source = "The tag {% highlight %} shows code.\n\n[x](#Set_up)\n";
+    assert_eq!(markdown(source).iter().filter(|l| l.editable).count(), 1);
+    let source = "1. {% highlight md %}\n\n[x](#Set_up)\n";
+    assert!(markdown(source).iter().all(|l| !l.editable));
 }
