@@ -429,7 +429,8 @@ redirect. **Read the pull request before merging it.**
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
-- Web addresses with `{`, `}`, `<` or `>` are templates, and `localhost`,
+- Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
+  query, are templates, and `localhost`,
   `example.com`, `example.net`, `example.org` and names under them or ending in
   `.test`, `.example` or `.invalid` are examples. They are neither requested,
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are

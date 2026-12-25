@@ -245,13 +245,16 @@ fn scan(
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
             let written = &source[link.range.clone()];
-            if allow.iter().any(|p| written.starts_with(p)) || is_placeholder(&link.url) {
+            // An MDX comment was blanked, so `url` is not what is written.
+            let comment = written.contains("{/*") && !link.url.contains("{/*");
+            if allow.iter().any(|p| written.starts_with(p))
+                || (!comment && is_placeholder(&link.url))
+            {
                 continue;
             }
             if is_web(&link.url) {
                 if let Some(queue) = &mut remote {
-                    // An MDX comment was blanked, so `url` is not what is written.
-                    if written.contains("{/*") && !link.url.contains("{/*") {
+                    if comment {
                         let why = "the address has a comment in it".to_owned();
                         push(&mut report, &relative, line, link, Verdict::Unverified(why));
                     } else {
