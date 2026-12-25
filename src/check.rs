@@ -18,7 +18,8 @@ mod index;
 const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
-/// from ignore files of an enclosing repository, and nothing is written.
+/// from ignore files of an enclosing repository and the settings of a site
+/// generator in the folders above `root`, and nothing is written.
 pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -264,7 +265,7 @@ fn scan(
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);
                 if let Some(old) = baseline
-                    && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
+                    && (verdict == Verdict::Ok
                         || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
                 {
                     continue;
@@ -302,6 +303,12 @@ fn finish(mut report: Report) -> Report {
 
 fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
     let verdict = match verdict {
+        Verdict::Broken(why) | Verdict::Fix { evidence: why, .. } if link.unseen => {
+            Verdict::Unverified(format!(
+                "{why}, but readers may see no link here: it is in a `highlight` block, a \
+                 statement of MDX or the description of an image"
+            ))
+        }
         Verdict::Fix { new, evidence } if !link.editable => {
             let why =
                 format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
@@ -453,6 +460,105 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+/// Whether a generator with its own anchor rules builds the page, and whether
+/// the settings of the site change its anchors. The settings are looked for from
+/// the page up to the top of the repository, at least one folder above the root,
+/// and only searched for a word.
+fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
+    // This one has the anchors of GitHub, unless its settings change them.
+    const DOCUSAURUS: [&str; 4] = [
+        "docusaurus.config.js",
+        "docusaurus.config.ts",
+        "docusaurus.config.mjs",
+        "docusaurus.config.cjs",
+    ];
+    const CONFIG: [&str; 28] = [
+        ".vitepress/config/index.js",
+        ".vitepress/config/index.mjs",
+        ".vitepress/config/index.ts",
+        ".vitepress/config/index.mts",
+        ".vuepress/config.js",
+        ".vuepress/config.mjs",
+        ".vuepress/config.ts",
+        "hugo.json",
+        "config.toml",
+        "config.yaml",
+        "config/_default/hugo.toml",
+        "config/_default/hugo.yaml",
+        "config/_default/config.toml",
+        "config/_default/config.yaml",
+        "mkdocs.yml",
+        "mkdocs.yaml",
+        "_config.yml",
+        "_config.yaml",
+        "book.toml",
+        "conf.py",
+        "hugo.toml",
+        "hugo.yaml",
+        "antora.yml",
+        "_quarto.yml",
+        ".vitepress/config.js",
+        ".vitepress/config.mjs",
+        ".vitepress/config.ts",
+        ".vitepress/config.mts",
+    ];
+    let mut custom = false;
+    let mut has = |folder: &Path| {
+        let mut other = false;
+        for name in DOCUSAURUS.iter().chain(&CONFIG) {
+            let path = folder.join(name);
+            // A symbolic link could lead outside the root.
+            if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
+                other |= CONFIG.contains(name);
+                custom |= tree.read(&path).is_ok_and(|text| {
+                    text.lines().any(|line| {
+                        // The search of a theme has a pattern in brackets.
+                        let pattern = |(_, value): (&str, &str)| {
+                            value
+                                .trim_start_matches(['"', '\'', ':', '=', ' '])
+                                .starts_with('[')
+                        };
+                        [
+                            "slugify",
+                            "slug_func",
+                            "maintainCase",
+                            "auto_id",
+                            "autoHeadingID",
+                        ]
+                            .iter()
+                            .any(|word| line.contains(word))
+                            // The other settings are in a file that is not read.
+                            || line.starts_with("INHERIT")
+                            || line.split_once("separator").is_some_and(|parts| !pattern(parts))
+                    })
+                });
+            }
+        }
+        other
+    };
+    // The configuration is often next to the scanned folder, as in `docs`.
+    let mut other = false;
+    for folder in file.ancestors().skip(1) {
+        if !folder.starts_with(tree.root()) {
+            break;
+        }
+        other |= has(folder);
+    }
+    if matches!(tree, Tree::Disk(_)) {
+        // Up to the top of the repository, if there is one.
+        let above = || tree.root().ancestors().skip(1);
+        let top = if tree.root().join(".git").exists() {
+            None
+        } else {
+            above().position(|folder| folder.join(".git").exists())
+        };
+        for folder in above().take(top.unwrap_or(0) + 1) {
+            other |= has(folder);
+        }
+    }
+    (other, custom)
+}
+
 /// Checks a link to a file in the tree, including its heading anchor.
 fn local(
     tree: &Tree<'_>,
@@ -498,7 +604,19 @@ fn local(
             candidates.push(target.with_extension(extension));
         }
     }
-    let Some(real) = candidates.iter().find_map(|c| tree.resolve(c)) else {
+    // An exact file name leaves no doubt.
+    let mut found: Vec<PathBuf> = Vec::new();
+    for candidate in &candidates {
+        if let Some(real) = tree.resolve(candidate)
+            && !found.contains(&real)
+        {
+            found.push(real);
+            if candidate == &target {
+                break;
+            }
+        }
+    }
+    let Some(real) = found.first().cloned() else {
         return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
@@ -513,25 +631,77 @@ fn local(
     let Some(fragment) = fragment else {
         return Verdict::Ok;
     };
+    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
+    if wanted.starts_with(['/', '!']) {
+        return Verdict::Unverified(format!(
+            "#{wanted} may be a route of a page that runs as an application"
+        ));
+    }
     let anchors = cache.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
-        Some(if has_extension(&real, &["mdx"]) {
+        let mut anchors = if has_extension(&real, &["mdx"]) {
             Anchors::of_mdx(&source)
         } else {
             Anchors::of(&source)
-        })
+        };
+        (anchors.other_generator, anchors.custom) = generator(tree, &real);
+        Some(anchors)
     });
     let Some(anchors) = anchors else {
         return Verdict::Unverified("the target file cannot be read".into());
     };
-    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     if anchors.contains(&wanted) {
         return Verdict::Ok;
     }
-    let name = real.strip_prefix(root).unwrap_or(&real).to_string_lossy();
+    let name = |real: &Path| {
+        let name = real.strip_prefix(root).unwrap_or(real);
+        name.to_string_lossy().into_owned()
+    };
+    // GitHub starts at the root of the repository, a site at its own root.
+    let elsewhere =
+        rooted && tree.resolve(&root.join(".git")).is_none() && matches!(tree, Tree::Disk(_));
+    if let [first, second, ..] = &found[..] {
+        let why = format!(
+            "no anchor #{wanted} in {}, and {} can also be the target",
+            name(first),
+            name(second)
+        );
+        // Broken only if the link is broken in all of them.
+        let own = format!("#{fragment}");
+        let broken = !elsewhere
+            && found.iter().all(|page| {
+                let verdict = local(tree, page, &own, cache);
+                matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
+            });
+        return if broken {
+            Verdict::Broken(why)
+        } else {
+            Verdict::Unverified(why)
+        };
+    }
+    let name = name(&real);
+    if anchors.partial {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but it includes another document"
+        ));
+    }
+    // The page that includes such a part may have the anchor.
+    let part = real
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with('_'));
+    if part && path.is_empty() {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, which is a part of other pages"
+        ));
+    }
+    if elsewhere {
+        return Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but the path may start at another folder"
+        ));
+    }
     if anchors.may_contain(&wanted) {
         return Verdict::Unverified(format!(
             "#{wanted} is only in a part of {name} that may not be shown, such as a comment"
@@ -551,6 +721,9 @@ fn local(
                 ),
             }
         }
-        _ => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+        _ => match anchors.doubt(&wanted) {
+            Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
+            None => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+        },
     }
 }

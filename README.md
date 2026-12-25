@@ -109,7 +109,7 @@ After applying fixes, run `check` to see what still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -277,8 +277,9 @@ missing proves nothing. The rest of the link, including `#L10`, is kept.
 
 A relative link to a Markdown file (or `#anchor` within one) names an anchor the
 file does not have, and **exactly one** anchor in it has the same letters and
-digits, ignoring case and punctuation: `#Getting_Started` becomes
-`#getting-started`. A renamed heading is not guessed.
+digits: `#Getting_Started` becomes `#getting-started`. Case and most signs do not
+count, but `+`, `#`, a minus before a number and a sign between two numbers do,
+so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
@@ -374,7 +375,10 @@ Behaviour:
 
 Documentation is untrusted input, and so is every server it links to.
 
-- Nothing from the scanned tree is executed, and no setting is read from it.
+- Nothing from the scanned tree is executed, and it has no
+  settings for provenfix. The settings of a site generator, also those in the
+  folders above up to the top of the repository, and at least one, are only searched for words
+  that change its anchors.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
   answers and on every redirect hop. Environment proxies are ignored.
@@ -397,11 +401,23 @@ redirect. **Read the pull request before merging it.**
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
-  `id={anchor}`, no anchor repair is proposed for that page. Such an id can
+  `id={anchor}`, no anchor repair is proposed for that page, and its missing
+  anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
+  such as `name = value` counts as one too. Such an id can
   be missed, and a working link then changed, for example after a code block that
   ends with its list item, between two backticks in different blocks, after three
   backticks in prose, or right after the `>` of a quote. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
+- A link between two `highlight` tags of Jekyll or Hugo is probably in a code
+  sample, and a Markdown link in the description of an image is shown as text.
+  One in an `import` or `export` of MDX may be only a string, if the statement
+  starts the page or comes after an empty line. It counts up to the next empty
+  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  work. A definition that only an image description uses is treated in the same
+  way if it is a local address with an anchor. Any other definition is checked
+  like other links.
+  A missing anchor of a page that seems to include another document is
+  `UNVERIFIED` too, also when the include is only shown in a code sample.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
   for links when the end of the element is certain. When it is not, for example
   when prose only names the tag, the links that follow are reported and never

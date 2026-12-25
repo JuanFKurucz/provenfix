@@ -1,0 +1,5 @@
+# Getting Started
+
+Intro {% include section.md %}
+
+[x](#Getting_Started)

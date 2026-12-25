@@ -1,0 +1,13 @@
+{
+  "about": "Step 1.2 is not step 12.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "#Step_12",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

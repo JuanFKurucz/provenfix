@@ -1,0 +1,7 @@
+!!! note
+
+    --8<-- "p.md"
+
+[x](#Set_up)
+
+## Set up

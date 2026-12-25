@@ -30,6 +30,7 @@ async fn outcome(name: &str, source: &str) -> (Vec<String>, String) {
             Verdict::Fix { .. } => "FIX",
             Verdict::Broken(_) => "BROKEN",
             Verdict::Notice(_) => "NOTE",
+            Verdict::Unverified(_) => "UNVERIFIED",
             _ => "OTHER",
         };
         format!("{label} {} {}", f.line, f.url)
@@ -119,7 +120,7 @@ async fn ambiguous_ids_give_no_edit() {
         "id=\"a&#150;b\"",
     ] {
         let source = format!("{HEADING}<div {id}></div>\n\n{LINK}");
-        assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
+        assert_unedited("a.md", &source, &["UNVERIFIED 5 #Getting_Started"]).await;
     }
     // Other attributes, and an `&` that starts no reference, are no obstacle.
     for tag in ["<div class={x}></div>", "<a name=\"Q&A\"></a>"] {
@@ -414,7 +415,7 @@ async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
         for file in ["a.md", "a.mdx"] {
             assert_unedited(file, &source, &[]).await;
         }
-        let after = format!("{source}\n[after]: #Getting_Started\n");
+        let after = format!("{source}\n[x][after]\n\n[after]: #Getting_Started\n");
         let (found, diff) = outcome("a.md", &after).await;
         assert_eq!(
             (found.len(), diff.matches("\n+").count()),
@@ -471,8 +472,8 @@ async fn an_exact_anchor_in_a_possible_comment_is_not_called_broken() {
         let (found, diff) = outcome("a.mdx", &source).await;
         let line = source.lines().count();
         let expected = [
-            format!("OTHER {line} #getting-started"),
-            format!("OTHER {line} #help"),
+            format!("UNVERIFIED {line} #getting-started"),
+            format!("UNVERIFIED {line} #help"),
             format!("BROKEN {line} #gone"),
         ];
         assert_eq!(found, expected, "{source}");
@@ -602,7 +603,7 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
         "- item\n\n      <a id={\"Getting_Started\"}></a>",
     ] {
         let source = format!("{tag}\n\n{HEADING}{LINK}");
-        let expected = format!("BROKEN {} #Getting_Started", source.lines().count());
+        let expected = format!("UNVERIFIED {} #Getting_Started", source.lines().count());
         assert_unedited("a.mdx", &source, &[&expected]).await;
         // Some generators read `.md` files as MDX.
         assert_unedited("a.md", &source, &[&expected]).await;

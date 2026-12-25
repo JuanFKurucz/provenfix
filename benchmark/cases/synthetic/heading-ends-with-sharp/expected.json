@@ -1,0 +1,13 @@
+{
+  "about": "The heading is about C#, and the link is about C. The number sign belongs to the text.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 1,
+      "url": "#Learn_C",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}
