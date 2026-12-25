@@ -409,8 +409,9 @@ redirect. **Read the pull request before merging it.**
   backticks in prose, or right after the `>` of a quote. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
 - A link between two `highlight` tags of Jekyll or Hugo is probably in a code
-  sample, and one in the description of an image is shown as text. Neither is
-  changed, and it is listed as `UNVERIFIED` if it does not work.
+  sample, and one in the description of an image is shown as text. One in an
+  `import` or `export` of MDX may be only a string. None of these is changed, and
+  it is listed as `UNVERIFIED` if it does not work.
   A missing anchor of a page that seems to include another document is
   `UNVERIFIED` too, also when the include is only shown in a code sample.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read

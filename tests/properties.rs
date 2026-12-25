@@ -613,13 +613,23 @@ fn links_in_code_of_site_generators_are_marked() {
     assert_eq!(marked(markdown(source)), ["x.md"]);
     // A code block that shows a statement does not hide what follows.
     let source = "```js\n\nexport a = 1\n```\n[x](x.md)\n\nexport b = '[y](y.md)'\n";
-    assert_eq!(marked(mdx(source)), ["x.md"]);
+    assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
     let source = "- ```sh\n  x\n  ```\n\nexport const a = '[y](y.md)'\n\n[x](x.md)\n";
-    assert_eq!(marked(mdx(source)), ["x.md"]);
+    assert_eq!(marked(mdx(source)), ["unseen y.md", "x.md"]);
     // A label in capitals.
     let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
     assert_eq!(marked(markdown(source)), ["a.md#x"]);
-    // Data at the start of a page.
+    // Data at the start of a page, also after empty lines.
+    for source in [
+        "\n---\na: '[y](y.md)'\n---\n\n[x](x.md)\n",
+        "\u{feff}\r\n \r\n---\r\na: '[y](y.md)'\r\n---\r\n\r\n[x](x.md)\r\n",
+        "\n+++\na = '[y](y.md)'\n+++\n\n[x](x.md)\n",
+    ] {
+        assert_eq!(marked(markdown(source)), ["x.md"], "{source}");
+    }
+    // A rule is not the start of data.
+    let source = "\n---\n\n[y](y.md)\n\n---\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
     let source = "{\n  \"a\": \"https://a.test/x\"\n}\n\n[x](x.md)\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
 }

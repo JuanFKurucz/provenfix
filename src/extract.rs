@@ -19,7 +19,7 @@ pub struct Link {
     /// Whether `range` may be replaced to change the destination.
     pub editable: bool,
     /// Whether it is where readers may see no link: in a block that a site may
-    /// show as code, or in the description of an image. Such a link is never
+    /// show as code, in a statement of MDX, or in the description of an image. Such a link is never
     /// edited or called broken, and never left out of the report.
     pub unseen: bool,
 }
@@ -301,10 +301,10 @@ impl Code {
         known.iter().any(|ranges| within(ranges, at)) || self.open.is_some_and(|open| at >= open)
     }
 
-    fn mark(&self, links: &mut Vec<Link>) {
-        links.retain(|link| !within(&self.statements, link.range.start));
+    fn mark(&self, links: &mut [Link]) {
         for link in links {
-            link.unseen |= within(&self.blocks, link.range.start);
+            let at = link.range.start;
+            link.unseen |= within(&self.blocks, at) || within(&self.statements, at);
             link.editable &= !self.hides(link.range.start);
         }
     }
@@ -671,30 +671,33 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
 }
 
 /// The end of the YAML or TOML frontmatter, or `first` if there is none.
-fn frontmatter_end(source: &str, first: usize) -> usize {
-    let mut lines = source[first..].split_inclusive('\n');
+fn frontmatter_end(source: &str, start: usize) -> usize {
+    let mut lines = source[start..].split_inclusive('\n');
     // Hugo also reads JSON.
-    if source[first..].starts_with("{\n") || source[first..].starts_with("{\r\n") {
-        let mut end = first;
+    if source[start..].starts_with("{\n") || source[start..].starts_with("{\r\n") {
+        let mut end = start;
         for line in lines.by_ref() {
             end += line.len();
             if line.trim_end() == "}" {
                 return end;
             }
         }
-        return first;
+        return start;
     }
+    // Hugo skips empty lines before it.
+    let blank = lines.clone().take_while(|line| line.trim().is_empty());
+    let mut end = start + blank.map(str::len).sum::<usize>();
     let Some(open) = lines
-        .next()
+        .find(|line| !line.trim().is_empty())
         .filter(|l| matches!(l.trim_end(), "---" | "+++"))
     else {
-        return first;
+        return start;
     };
     // A rule is followed by an empty line, frontmatter is not.
     if lines.clone().next().is_none_or(is_blank) {
-        return first;
+        return start;
     }
-    let mut end = first + open.len();
+    end += open.len();
     for line in lines {
         end += line.len();
         let line = line.trim_end();
@@ -702,7 +705,7 @@ fn frontmatter_end(source: &str, first: usize) -> usize {
             return end;
         }
     }
-    first
+    start
 }
 
 fn is_blank(line: &str) -> bool {
