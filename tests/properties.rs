@@ -627,6 +627,9 @@ fn links_in_code_of_site_generators_are_marked() {
     ] {
         assert_eq!(marked(markdown(source)), ["x.md"], "{source}");
     }
+    // Nothing is data after a line with only a no-break space, which is text.
+    let source = "\u{a0}\n---\nNote [y](y.md)\n\n---\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
     // A rule is not the start of data.
     let source = "\n---\n\n[y](y.md)\n\n---\n\n[x](x.md)\n";
     assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
