@@ -285,6 +285,7 @@ fn html_link_attributes_ignore_quoted_attribute_contents() {
                 range: start..start + "real.md".len(),
                 url: "real.md".to_owned(),
                 editable: true,
+                code: false,
             }],
             "{source}"
         );
@@ -312,7 +313,11 @@ fn rst_forms() {
 
 /// The addresses found, with a `!` before those that are never edited.
 fn marked(links: Vec<Link>) -> Vec<String> {
-    let mark = |l: Link| format!("{}{}", if l.editable { "" } else { "!" }, l.url);
+    let mark = |l: Link| match (l.code, l.editable) {
+        (true, editable) => format!("{}{}", if editable { "wrong " } else { "code " }, l.url),
+        (_, false) => format!("!{}", l.url),
+        _ => l.url,
+    };
     links.into_iter().map(mark).collect()
 }
 
@@ -521,7 +526,7 @@ fn plain_addresses_are_whole() {
 }
 
 #[test]
-fn code_of_site_generators_has_no_links() {
+fn links_in_code_of_site_generators_are_marked() {
     for (open, close) in [
         ("{% highlight md %}", "{% endhighlight %}"),
         ("{%- highlight md -%}", "{%- endhighlight -%}"),
@@ -534,15 +539,19 @@ fn code_of_site_generators_has_no_links() {
     ] {
         let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
         let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
-        assert_eq!(marked(markdown(&source)), ["b.md", "c.md"], "{source}");
+        let inside = ["code #a", "code https://a.test/x", "code https://a.test/r"];
+        let expected = [&["b.md"][..], &inside, &["c.md"]].concat();
+        assert_eq!(marked(markdown(&source)), expected, "{source}");
         // Without an end, what follows is reported and never changed.
         let source = format!("[b](b.md)\n\n{open}\n\n[c](c.md)\n");
         assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
         // A page about the tag.
         let source = format!("Write `{open}` first.\n\n[c](c.md)\n\n{open}\n{code}{close}\n");
-        assert_eq!(marked(markdown(&source)), ["c.md"], "{source}");
+        let expected = [&["!c.md"][..], &inside].concat();
+        assert_eq!(marked(markdown(&source)), expected, "{source}");
     }
-    // Tags that code only shows start and end nothing, so no link is lost.
+    // Tags in a code sample are examples. A site may still read them first, so
+    // the link is not edited. In other places nobody can tell. No link is lost.
     for (open, close) in [
         (
             "```liquid\n{% highlight a %}\n```",
@@ -561,14 +570,39 @@ fn code_of_site_generators_has_no_links() {
             "```\n{% endhighlight %}\n```",
         ),
         (
+            "Write `{% highlight a %}`, <!-- a -->",
+            "then `{% endhighlight %}`.",
+        ),
+    ] {
+        let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
+        assert_eq!(marked(markdown(&source)), ["!x.md", "y.md"], "{source}");
+        assert_eq!(marked(mdx(&source)), ["!x.md", "y.md"], "{source}");
+    }
+    for (open, close) in [
+        (
             "<!-- {% highlight a %} -->",
             "a <!-- {% endhighlight %} -->",
         ),
         ("    {% highlight a %}", "    {% endhighlight %}"),
+        (
+            "<code>{% highlight a %}</code>",
+            "<pre>{% endhighlight %}</pre>",
+        ),
+        (
+            "{% raw %}{% highlight a %}{% endraw %}",
+            "{% raw %}{% endhighlight %}{% endraw %}",
+        ),
+        (
+            "{% highlight html %}\n\n<!-- a",
+            "{% endhighlight %}\n\n-->",
+        ),
     ] {
         let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
-        assert_eq!(marked(markdown(&source)), ["x.md", "y.md"], "{source}");
-        assert_eq!(marked(mdx(&source)), ["x.md", "y.md"], "{source}");
+        let links = marked(markdown(&source));
+        assert_eq!(links.last().unwrap(), "y.md", "{source}");
+        if !open.ends_with("a") {
+            assert_eq!(links, ["code x.md", "y.md"], "{source}");
+        }
     }
     // Other tags are not code.
     let source = "{{< highlighted >}}\n\n[x](x.md) {% link a.md %} {{ highlight }}\n";
@@ -617,7 +651,11 @@ fn anchors() {
 
 #[test]
 fn a_link_that_lost_a_sign_of_the_heading_is_not_repaired() {
-    for (page, link) in [("## Learn C#\n", "Learn_C"), ("## C++ API\n", "C_API")] {
+    for (page, link) in [
+        ("## Learn C#\n", "Learn_C"),
+        ("## C++ API\n", "C_API"),
+        ("## Step 1.2\n", "Step_12"),
+    ] {
         assert_eq!(Anchors::of(page).candidate(link), None, "{page}");
     }
     // Here the signs only close the heading.

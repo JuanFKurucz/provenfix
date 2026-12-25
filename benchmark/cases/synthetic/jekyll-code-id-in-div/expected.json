@@ -1,0 +1,13 @@
+{
+  "about": "The id is only in a code sample. The page has no such anchor.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 7,
+      "url": "#set-up",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

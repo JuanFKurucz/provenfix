@@ -303,6 +303,11 @@ fn finish(mut report: Report) -> Report {
 
 fn push(report: &mut Report, file: &Path, line: usize, link: Link, verdict: Verdict) {
     let verdict = match verdict {
+        Verdict::Broken(why) | Verdict::Fix { evidence: why, .. } if link.code => {
+            Verdict::Unverified(format!(
+                "{why}, but it is in a `highlight` block, which some sites show as code"
+            ))
+        }
         Verdict::Fix { new, evidence } if !link.editable => {
             let why =
                 format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
