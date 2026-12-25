@@ -177,7 +177,7 @@ impl Page {
     }
 
     fn add_heading(&mut self, text: &str) {
-        let text = text.trim().trim_end_matches('#').trim_end();
+        let text = text.trim();
         let list = self.headings.entry(letters(text)).or_default();
         list.push(text.to_owned());
     }
@@ -333,12 +333,19 @@ fn starts_block(line: &str) -> bool {
     heading(text).is_some() || after_marks(text).len() < text.len()
 }
 
-/// The text of a heading with `#`.
+/// The text of a heading with `#`. The signs at the end close it only after a
+/// space: in `C#` the sign is text.
 fn heading(line: &str) -> Option<&str> {
     let line = after_marks(line);
     let text = line.trim_start_matches('#');
     let level = line.len() - text.len();
-    (matches!(level, 1..=6) && (text.is_empty() || text.starts_with(' '))).then_some(text)
+    let open = text.trim_end().trim_end_matches('#');
+    let closed = open.is_empty() || open.ends_with([' ', '\t']);
+    (matches!(level, 1..=6) && (text.is_empty() || text.starts_with(' '))).then_some(if closed {
+        open
+    } else {
+        text
+    })
 }
 
 /// Whether a line is of a kind that every Markdown renderer shows as text. The

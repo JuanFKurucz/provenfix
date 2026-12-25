@@ -160,10 +160,21 @@ async fn an_anchor_needs_one_plain_heading_in_a_plain_page() {
         ("#Set_up", "## Set `up`\n"),
         ("#1-0-release", "## 1.0 Release\n"),
         ("#v1-0", "## v1.0\n"),
+        // The number sign is part of the text.
+        ("#Learn_C", "## Learn C#\n"),
+        ("#Learn_C", "## Learn C# ##\n"),
+        ("#Learn_C", "Learn C #\n---\n"),
     ] {
         let report = check(&[("a.md", &format!("[x](b.md{link})\n")), ("b.md", page)]).await;
         if labels(&report).contains(&"FIX") {
             wrong.push((link, page));
+        }
+    }
+    // Here it only closes the heading.
+    for page in ["## Set up ##\n", "## Set up #  \n"] {
+        let report = check(&[("a.md", "[x](b.md#Set_up)\n"), ("b.md", page)]).await;
+        if labels(&report) != ["FIX"] {
+            wrong.push(("#Set_up", page));
         }
     }
     // A link that may start at another folder, and a part of other pages.
