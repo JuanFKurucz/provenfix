@@ -2,8 +2,7 @@
 
 use crate::certain::Page;
 use crate::extract::{
-    Code, RawText, Scan, body_options, decode_references, has_raw_text, html_attributes,
-    strip_front,
+    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::cell::OnceCell;
@@ -112,7 +111,7 @@ impl Anchors {
         let mut page = Self {
             declared: declared(&scan.text).0,
             ids: declared(&scan.text).1,
-            partial: includes(&scan.text, &scan.code),
+            partial: includes(&scan.text),
             // A term of a definition list has an anchor in some generators.
             uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
             ..Self::default()
@@ -120,6 +119,9 @@ impl Anchors {
         // What is only in code that the site shows, and is no anchor there.
         let mut code = Self::default();
         let mut seen: [HashMap<String, usize>; 2] = Default::default();
+        // The numbers of repeated headings where the tags mean nothing.
+        let mut together = HashMap::new();
+        let mut plain = Vec::new();
         let mut heading: Option<String> = None;
         // The same heading with the text of its images, as Docusaurus reads it.
         let mut with_images = String::new();
@@ -136,7 +138,7 @@ impl Anchors {
         let mut unsure = false;
         for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
             let [on_page, in_code] = &mut seen;
-            let (anchors, seen) = if scan.code.is_block(range.start + bom) {
+            let (anchors, seen) = if scan.code.has_block(&(range.start + bom..range.end + bom)) {
                 (&mut code, in_code)
             } else {
                 (&mut page, on_page)
@@ -167,6 +169,7 @@ impl Anchors {
                         }
                         let hidden = hidden || unsure || braces.is_some();
                         anchors.add_heading(&text, hidden, seen);
+                        plain.push(number(&slug(&text), &mut together).0);
                     }
                 }
                 Event::Start(Tag::Image { .. }) => image += 1,
@@ -223,6 +226,11 @@ impl Anchors {
                 _ => {}
             }
         }
+        if !seen[1].is_empty() {
+            let more = plain.into_iter().filter(|anchor| !page.contains(anchor));
+            let more: Vec<_> = more.map(|anchor| (anchor.clone(), key(&anchor))).collect();
+            page.rivals.extend(more);
+        }
         page.unreadable |= code.unreadable;
         page.rivals.extend(code.rivals);
         let shown = code.canonical.into_iter();
@@ -259,15 +267,7 @@ impl Anchors {
 
     fn add_heading(&mut self, text: &str, hidden: bool, seen: &mut HashMap<String, usize>) {
         let base = slug(text);
-        let mut unique = base.clone();
-        let mut number = 0;
-        while seen.contains_key(&unique) {
-            let n = seen.entry(base.clone()).or_default();
-            *n += 1;
-            number = *n;
-            unique = format!("{base}-{n}");
-        }
-        seen.insert(unique.clone(), 0);
+        let (unique, number) = number(&base, seen);
         let join = |s: &str, trim: bool| {
             let mut joined = String::new();
             for c in s.chars() {
@@ -402,9 +402,8 @@ impl Anchors {
             return None;
         };
         let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
-        // A link to C does not mean the heading about C#, although no anchor
-        // keeps the sign.
-        let lost = proof.key != wanted && proof.key.contains(['+', '#']);
+        // The anchor may have lost a sign that the heading has, as in C# or 1.2.
+        let lost = proof.key != wanted;
         (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
     }
 }
@@ -423,45 +422,37 @@ fn is_line_reference(fragment: &str) -> bool {
 }
 
 /// Whether the text includes another document, in the syntax of any generator.
-/// An include in a code sample adds no anchor to the page.
-fn includes(text: &str, code: &Code) -> bool {
-    // `{% include`, `{{< include`, `{{#include` or `<!--#include`, anywhere.
-    let signs = |c: char| c.is_whitespace() || "{}:`<!-%#@".contains(c);
-    let tag = text.match_indices("include").any(|(at, _)| {
-        let before = &text[..at];
-        let run = &before[before.trim_end_matches(signs).len()..];
-        let run = run.rsplit('}').next().unwrap_or_default();
-        // `{include}` is text, and `{#include}` is an id.
-        let brace = run
-            .find('{')
-            .filter(|open| !matches!(&run[*open..], "{" | "{#"));
-        // The include may be a comment itself.
-        let open = brace.or_else(|| run.find("<!-"));
-        open.is_some_and(|open| !code.is_sample(at - run.len() + open))
-    });
-    // `{!part.md!}` and `[!INCLUDE [x](part.md)]`.
-    let part = text.match_indices(['{', '[']).any(|(at, sign)| {
-        let after = text[at + 1..].strip_prefix('!');
-        let word = after.and_then(|after| after.as_bytes().get(..7));
-        let include = word.is_some_and(|word| word.eq_ignore_ascii_case(b"include"));
-        (include || sign == "{" && after.is_some()) && !code.is_sample(at)
-    });
-    if tag || part {
-        return true;
-    }
-    let mut at = 0;
-    text.split_inclusive('\n').any(|whole| {
-        let line = whole.trim_start();
-        let start = at + whole.len() - line.len();
-        at += whole.len();
-        if code.is_sample(start) {
-            return false;
-        }
+/// One that is only shown in a code sample counts too: generators read these
+/// before the Markdown, and the only cost is an anchor that is `UNVERIFIED`.
+fn includes(text: &str) -> bool {
+    // `{% include`, `{{< include`, `{{#include`, `<!--#include`, `[!INCLUDE` or
+    // ` ```{include}`, anywhere.
+    let signs = |c: char| c.is_whitespace() || "{}:`~<![-%#@".contains(c);
+    let words = ["include", "INCLUDE"].into_iter();
+    let tag = words
+        .flat_map(|word| text.match_indices(word))
+        .any(|(at, word)| {
+            let before = &text[..at];
+            let run = &before[before.trim_end_matches(signs).len()..];
+            let run = run.rsplit('}').next().unwrap_or_default().trim_end();
+            // `{include}` is text, `{#include}` an id, and `{ include: x }` a value.
+            let value = text[at + word.len()..].starts_with(':');
+            let brace = run.find('{').map(|open| &run[open..]);
+            brace.is_some_and(|tag| !matches!(tag, "{" | "{#") && !value)
+                || ["<!-", "[!"].iter().any(|sign| run.contains(sign))
+                || ["```{", "~~~{", ":::{"]
+                    .iter()
+                    .any(|sign| run.ends_with(sign))
+        });
+    tag || text.lines().any(|line| {
+        // It may be in a list or a quote.
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*+>".contains(c));
         let import = (line.starts_with("import ") && line.contains(['"', '\'']))
             || ["from '", "from \""].iter().any(|from| line.contains(from));
         (import && line.contains(".md"))
-            || line.trim_start_matches('-').starts_with("8<-")
+            || line.starts_with("8<-")
             || line.starts_with("include-markdown ")
+                || line.split("{!").skip(1).any(|part| part.contains("!}"))
             // docsify: `[x](page.md ':include')`
             || line.contains("':include") || line.contains("\":include")
             || ((line.starts_with(['{', ':', '<']) || line.starts_with("```")) && {
@@ -469,6 +460,20 @@ fn includes(text: &str, code: &Code) -> bool {
                 word.starts_with("include")
             })
     })
+}
+
+/// The anchor of a heading, with its number if there were others like it.
+fn number(base: &str, seen: &mut HashMap<String, usize>) -> (String, usize) {
+    let mut unique = base.to_owned();
+    let mut number = 0;
+    while seen.contains_key(&unique) {
+        let n = seen.entry(base.to_owned()).or_default();
+        *n += 1;
+        number = *n;
+        unique = format!("{base}-{n}");
+    }
+    seen.insert(unique.clone(), 0);
+    (unique, number)
 }
 
 /// The words where an id would be: right after a quote or `=`, after a `#` in

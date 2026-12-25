@@ -891,7 +891,7 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (none, page("{!p.md!}", "#gone"), "unverified"),
         (none, page("[p](a.md ':include')", "#gone"), "unverified"),
         (none, page("`include` is a word", "#gone"), "broken"),
-        // Anywhere in the text, but not in code, which gives no anchors.
+        // Anywhere in the text. In a sample a generator may still read it.
         (
             none,
             page("Intro {% include p.md %}", "#gone"),
@@ -922,16 +922,48 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (
             none,
             page("Write `{% include p.md %}` there.", "#gone"),
-            "broken",
+            "unverified",
         ),
         (
             none,
             page("```\n{% include p.md %}\n```", "#gone"),
-            "broken",
+            "unverified",
         ),
         (none, page("```{include} p.md\n```", "#gone"), "unverified"),
         (none, page("What {we} include", "#gone"), "broken"),
         (none, page("## Files {#include-files}", "#gone"), "broken"),
+        (
+            none,
+            page("`p.md`: [p](a.md ':include')", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("!!! note\n\n    --8<-- \"p.md\"", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("=== \"A\"\n\n    {!p.md!}", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- ```{include} p.md\n  ```", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- :::{include} p.md\n  :::", "#gone"),
+            "unverified",
+        ),
+        (none, page("Set { include: true } here.", "#gone"), "broken"),
+        (
+            none,
+            page("<a b={{ include: ['a'] }}></a>", "#gone"),
+            "broken",
+        ),
+        (none, page("Show {!open && 1} here.", "#gone"), "broken"),
         // A heading or an id that only a code sample has: it is never proposed,
         // and a link to it is reported.
         (
@@ -948,6 +980,28 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
                 "{% highlight md %}\n# Set up\n{% endhighlight %}",
                 "#set-up",
             ),
+            "unverified",
+        ),
+        (
+            none,
+            page(
+                "<div>\n{% highlight html %}\n<a id=\"b\"></a>\n{% endhighlight %}\n</div>",
+                "#b",
+            ),
+            "unverified",
+        ),
+        // Where the tags mean nothing, both headings have a number.
+        (
+            none,
+            page(
+                "{% highlight md %}\n\n# Set up\n\n{% endhighlight %}\n\n## Set up",
+                "#set-up-1",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            "{% highlight md %}\n[x](#gone)\n{% endhighlight %}\n".into(),
             "unverified",
         ),
         // Without an end the tag may be only text, and the heading is shown.

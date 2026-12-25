@@ -1,0 +1,13 @@
+{
+  "about": "GitHub shows the tags as text, and both headings. The second is set-up-1.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 9,
+      "url": "#set-up-1",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}
