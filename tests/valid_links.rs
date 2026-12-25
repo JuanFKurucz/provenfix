@@ -1,10 +1,13 @@
 //! A repair must never touch a link that already works, nor text that only
 //! looks like a link: HTML attributes, raw text elements and MDX comments.
 
+use provenfix::extract::mdx;
 use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
+use wiremock::matchers::any;
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const HEADING: &str = "# Getting Started\n\n";
 const LINK: &str = "[go](#Getting_Started)\n";
@@ -454,6 +457,30 @@ async fn an_anchor_that_may_be_in_a_comment_prevents_a_repair() {
     }
 }
 
+/// What was taken for a comment may be text, so a link to it is not broken.
+#[tokio::test]
+async fn an_exact_anchor_in_a_possible_comment_is_not_called_broken() {
+    for open in [
+        "export const start = /[{/*]/",
+        "<Files title=\"the pages' list\" glob='{/*.md,x}' />",
+        "{/* a real comment",
+    ] {
+        let source = format!(
+            "{open}\n\n{HEADING}<a id=\"help\"></a>\n\n{{/* real */}}\n\n\
+             [a](#getting-started) [b](#help) [c](#gone)\n"
+        );
+        let (found, diff) = outcome("a.mdx", &source).await;
+        let line = source.lines().count();
+        let expected = [
+            format!("OTHER {line} #getting-started"),
+            format!("OTHER {line} #help"),
+            format!("BROKEN {line} #gone"),
+        ];
+        assert_eq!(found, expected, "{source}");
+        assert_eq!(diff, "", "{source}");
+    }
+}
+
 #[tokio::test]
 async fn a_link_to_a_folder_named_like_a_tag_is_no_tag() {
     let dir = TempDir::new().unwrap();
@@ -624,6 +651,91 @@ async fn other_mdx_comment_forms_are_not_edited() {
     assert_unedited("a.mdx", &source, &["BROKEN 6 #Getting_Started"]).await;
 }
 
+/// Without the comment the address has other text, which is not in the file.
+#[test]
+fn a_comment_in_an_address_gives_no_edit() {
+    for source in [
+        "[(]: {/*\r\n*/}",
+        "[r]: https://a.example/{/* x */}",
+        "[r]: https://a.example/{/*x*/}",
+        "[r]: https://a.example/{/*\n*/}",
+        "[x](https://a.example/{/* x */})",
+        "[x](https://a.example/{/*x*/})",
+        "<https://a.example/{/*x*/}>",
+    ] {
+        let links = mdx(source);
+        assert_eq!(links.len(), 1, "{source:?}");
+        assert!(!links[0].editable, "{source:?}: {links:?}");
+    }
+}
+
+/// The server moves every address to the same one with a slash at the end.
+#[tokio::test]
+async fn a_redirected_address_with_a_comment_gives_no_edit() {
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(|request: &Request| {
+            let path = request.url.path();
+            if path.ends_with('/') {
+                ResponseTemplate::new(200)
+            } else {
+                ResponseTemplate::new(301).insert_header("location", format!("{path}/"))
+            }
+        })
+        .mount(&server)
+        .await;
+    let at = server.uri();
+    let options = || provenfix::Options {
+        allow_loopback_for_tests: true,
+        ..provenfix::Options::default()
+    };
+    let mut edits = Vec::new();
+    for address in ["guide", "{/*x*/}", "guide{/*x*/}", "{/*\n*/}"] {
+        for source in [
+            format!("[x]({at}/{address})\n"),
+            format!("[r]: {at}/{address}\n"),
+            format!("<{at}/{address}>\n"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            fs::write(dir.path().join("a.mdx"), &source).unwrap();
+            let report = run(dir.path(), options()).await.unwrap();
+            if !fix::diff(&fix::changes(&report)).is_empty() {
+                edits.push(source.replace(&at, ""));
+            }
+        }
+    }
+    // Without a comment the same redirect is repaired.
+    assert_eq!(edits, ["[x](/guide)\n", "[r]: /guide\n", "</guide>\n"]);
+}
+
+/// The address that a reader gets is not known, so none is requested.
+#[tokio::test]
+async fn an_address_with_a_comment_is_not_called_broken() {
+    let server = MockServer::start().await;
+    let at = server.uri();
+    for source in [
+        format!("[r]: {at}/{{/* x */}}\n"),
+        format!("[r]: {at}/{{/*\n*/}}\n"),
+        format!("[x]({at}/guide{{/*x*/}})\n"),
+        format!("<{at}/{{/*x*/}}>\n"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("a.mdx"), &source).unwrap();
+        let options = provenfix::Options {
+            allow_loopback_for_tests: true,
+            ..provenfix::Options::default()
+        };
+        let report = run(dir.path(), options).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{source}");
+        let verdict = &report.findings[0].verdict;
+        assert!(
+            matches!(verdict, Verdict::Unverified(_)),
+            "{source}: {verdict:?}"
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 /// The link is broken for readers, so `check` must fail even without a repair.
 #[test]
 fn a_proven_repair_left_to_the_author_fails_the_check() {
@@ -645,7 +757,7 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert!(text.contains("BROKEN a.md:3"), "{text}");
         assert!(text.contains("should be #one-two"), "{text}");
         assert!(go(&["fix", "--dry-run"]).stdout.is_empty());
-        assert_eq!(go(&["fix"]).status.code(), Some(0));
+        assert_eq!(go(&["fix", "--write"]).status.code(), Some(0));
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
     }
 }

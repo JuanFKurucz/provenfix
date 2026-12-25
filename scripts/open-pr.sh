@@ -10,17 +10,18 @@ die() {
 
 # The token must only ever reach GitHub itself.
 [ "$GITHUB_SERVER_URL" = "https://github.com" ] || die "only github.com is supported"
-# Never act on a pull request, in particular one from a fork.
-case "$GITHUB_EVENT_NAME" in
-  schedule | workflow_dispatch | push) ;;
-  *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
-esac
-# action.yml supplies false when omitted. An empty input must never imply write.
+# action.yml supplies true when omitted. An empty input must never imply write.
 dry_run=${INPUT_DRY_RUN-}
 case "${dry_run,,}" in
   true) dry_run=true ;;
   false) dry_run=false ;;
   *) die "dry-run must be true or false" ;;
+esac
+# On a pull request, in particular one from a fork, only a preview may run.
+case "$GITHUB_EVENT_NAME:$dry_run" in
+  schedule:* | workflow_dispatch:* | push:* | pull_request:true) ;;
+  pull_request:*) die "on pull_request, dry-run must be true" ;;
+  *) die "run on schedule, workflow_dispatch or push, not $GITHUB_EVENT_NAME" ;;
 esac
 
 workspace=$(realpath -- "$GITHUB_WORKSPACE")
@@ -188,7 +189,7 @@ if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
 fi
 
 status=0
-GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix "${args[@]}" >"$report" 2>&1 || status=$?
+GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --write "${args[@]}" >"$report" 2>&1 || status=$?
 {
   printf '### provenfix\n\n'
   quote "$report" 800000
@@ -204,6 +205,11 @@ if [ "$diff_status" -eq 0 ]; then
     complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, 0 unverified, 0 blocked, [0-9]+ notes, 0 files skipped$'
     [[ $(tail -n 1 "$report") =~ $complete ]] ||
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
+    # A site that is down counts as broken, but its earlier repair may be valid.
+    # So may one that needs an answer of the GitHub API.
+    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|GitHub API: (timed out|redirect loop|not requested)'
+    ! grep -Eq "$no_answer" "$report" ||
+      die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"
     gh pr close "$number" --repo "$GITHUB_REPOSITORY" >>"$git_log" 2>&1
@@ -271,5 +277,6 @@ if [ -n "$number" ]; then
   gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body" 2>>"$git_log"
 else
   gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch" \
-    --title "docs: fix broken links" --body-file "$body" 2>>"$git_log"
+    --title "docs: fix broken links" --body-file "$body" 2>>"$git_log" ||
+    die "branch pushed, but the pull request was not created. The reason is in the job summary. Often the workflow lacks pull-requests: write, or this is off: Settings > Actions > General > Allow GitHub Actions to create and approve pull requests"
 fi
