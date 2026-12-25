@@ -897,6 +897,13 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (none, page("Copy it from [b](a.md).", "#gone"), "broken"),
         // Words that are no attributes.
         (none, page("Set name = value", "#gone"), "broken"),
+        // After a tag nobody can tell, so the link is listed, and never dropped.
+        (
+            none,
+            page("<b>x</b>\n\nSet name = value", "#gone"),
+            "unverified",
+        ),
+        (none, page("<b>x</b>", "#gone"), "broken"),
         (
             none,
             page("+++\nname = \"x\"\n+++\n\n<b>x</b>", "#gone"),
