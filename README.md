@@ -402,6 +402,12 @@ redirect. **Read the pull request before merging it.**
   text at the margin or in a `.. _name: address` target. Any other repair is
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
   never edited, such as `<a href=#name>`, stays `BROKEN`.
+- So a link that is broken for certain can pass a check without `--strict`: when
+  one heading resembles its name, but the page has an HTML tag, a comment or
+  another sign that is not known, only the repair is in doubt, and the link is
+  `UNVERIFIED`. On the same page a link to `#gone`, which resembles no heading,
+  is `BROKEN`. The first name may be the anchor that another site makes from that
+  heading. No site makes `#gone` from any of them.
 - An anchor is repaired only if all of its page is plain in that sense, one
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is
