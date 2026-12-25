@@ -401,7 +401,9 @@ redirect. **Read the pull request before merging it.**
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
-  `id={anchor}`, no anchor repair is proposed for that page. Such an id can
+  `id={anchor}`, no anchor repair is proposed for that page, and its missing
+  anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
+  such as `name = value` counts as one too. Such an id can
   be missed, and a working link then changed, for example after a code block that
   ends with its list item, between two backticks in different blocks, after three
   backticks in prose, or right after the `>` of a quote. Ids set in other ways,
