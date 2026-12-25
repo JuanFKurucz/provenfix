@@ -1,4 +1,4 @@
-//! Whether a proposed repair is certain.
+//! Whether a proposed repair passes the checks of its place and its target.
 //!
 //! The rest of the crate lists what is known to be code, a comment or another
 //! page. This lists what is known to be plain text. A repair needs both: what
