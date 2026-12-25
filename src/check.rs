@@ -19,7 +19,7 @@ const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
 /// from ignore files of an enclosing repository and the settings of a site
-/// generator in the folder that holds `root`, and nothing is written.
+/// generator in the folders above `root`, and nothing is written.
 pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -265,7 +265,7 @@ fn scan(
             } else if is_local(&link.url) {
                 let verdict = local(tree, &path, &link.url, &mut anchors);
                 if let Some(old) = baseline
-                    && (!matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
+                    && (verdict == Verdict::Ok
                         || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
                 {
                     continue;
@@ -456,7 +456,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 
 /// Whether a generator with its own anchor rules builds the page, and whether
 /// the settings of the site change its anchors. The settings are looked for from
-/// the page up to the folder that holds the root, and only searched for a word.
+/// the page up to the top of the repository, at least one folder above the root,
+/// and only searched for a word.
 fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
     // This one has the anchors of GitHub, unless its settings change them.
     const DOCUSAURUS: [&str; 4] = [
@@ -511,7 +512,13 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool) {
                                 .trim_start_matches(['"', '\'', ':', '=', ' '])
                                 .starts_with('[')
                         };
-                        ["slugify", "maintainCase", "auto_id", "autoHeadingID"]
+                        [
+                            "slugify",
+                            "slug_func",
+                            "maintainCase",
+                            "auto_id",
+                            "autoHeadingID",
+                        ]
                             .iter()
                             .any(|word| line.contains(word))
                             // The other settings are in a file that is not read.
@@ -619,13 +626,13 @@ fn local(
         return Verdict::Ok;
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
+    if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
+        return Verdict::Ok;
+    }
     if wanted.starts_with(['/', '!']) {
         return Verdict::Unverified(format!(
             "#{wanted} may be a route of a page that runs as an application"
         ));
-    }
-    if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
-        return Verdict::Ok;
     }
     let anchors = cache.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;

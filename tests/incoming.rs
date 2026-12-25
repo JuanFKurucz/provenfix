@@ -214,7 +214,9 @@ fn added_markdown_can_shadow_a_previously_valid_target() {
     repo.commit();
     repo.write("guide.md", "# After\n");
     repo.git(&["add", "guide.md"]);
-    assert!(repo.check(1, &[]).contains("BROKEN index.md:1"));
+    // The other page still has the anchor, so nobody can tell.
+    assert!(repo.check(0, &[]).contains("UNVERIFIED index.md:1"));
+    repo.check(3, &["--strict"]);
 }
 
 #[test]

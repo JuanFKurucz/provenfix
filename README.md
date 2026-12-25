@@ -377,7 +377,7 @@ Documentation is untrusted input, and so is every server it links to.
 
 - Nothing from the scanned tree is executed, and it has no
   settings for provenfix. The settings of a site generator, also those in the
-  folders above up to the top of the repository, are only searched for words
+  folders above up to the top of the repository, and at least one, are only searched for words
   that change its anchors.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS

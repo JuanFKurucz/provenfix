@@ -402,13 +402,15 @@ fn is_line_reference(fragment: &str) -> bool {
 fn includes(text: &str) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start();
-        let import = line.starts_with("import ")
+        let import = (line.starts_with("import ") && line.contains(['"', '\'']))
             || ["from '", "from \""].iter().any(|from| line.contains(from));
         (import && line.contains(".md"))
             || line.trim_start_matches('-').starts_with("8<-")
             || line.starts_with("include-markdown ")
             || line.starts_with("{!")
-            || (line.starts_with(['{', ':', '`', '<']) && {
+            // docsify: `[x](page.md ':include')`
+            || line.contains("':include") || line.contains("\":include")
+            || ((line.starts_with(['{', ':', '<']) || line.starts_with("```")) && {
                 let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
                 word.starts_with("include")
             })
