@@ -10,6 +10,7 @@ show how often an ordinary link goes wrong. There are no real cases yet.
 | main at 5096b3a, with #47 | 117 | 82 | 8/11 | 33/35 | 15 | 1 |
 | whole addresses, on top of #47 | 117 | 65 | 9/11 | 33/35 | 13 | 1 |
 | no example addresses or templates, on top of #63 | 117 | 60 | 9/11 | 33/35 | 12 | 1 |
+| anchors that may exist, on top of that | 117 | 2 | 9/11 | 33/35 | 0 | 32 |
 
 [known-wrong.txt](known-wrong.txt) lists the cases with wrong edits that are
 still there.
