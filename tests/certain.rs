@@ -218,6 +218,22 @@ async fn a_refused_repair_is_reported_with_its_reason() {
     assert!(fix::changes(&report).is_empty());
 }
 
+/// There is no edit to refuse here, so a missing anchor stays broken.
+#[tokio::test]
+async fn a_link_that_is_never_edited_stays_broken() {
+    let escaped = format!("[x](#Set\\_up){HEADING}");
+    let unquoted = format!("<a href=#Set_up>x</a>{HEADING}");
+    for page in [&escaped, &unquoted] {
+        let report = check(&[("a.md", page)]).await;
+        assert_eq!(labels(&report), ["BROKEN"], "{page}");
+    }
+    // Two files can be the target, and the page is not plain in either.
+    let page = "<br>\n\n## Set up\n";
+    let files = [("a.md", "[x](b#Set_up)\n"), ("b.md", page), ("b.mdx", page)];
+    let report = check(&files).await;
+    assert_eq!(labels(&report), ["BROKEN"], "{}", report.render());
+}
+
 #[test]
 fn a_check_never_hides_that_links_were_not_verified() {
     let provenfix = |dir: &TempDir, args: &[&str]| {

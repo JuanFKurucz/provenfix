@@ -278,10 +278,10 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = local(tree, &path, &link.url, &mut anchors);
+                let verdict = local(tree, &path, &link.url, link.editable, &mut anchors);
                 if let Some(old) = baseline
                     && (verdict == Verdict::Ok
-                        || local(old, &path, &link.url, &mut old_anchors) != Verdict::Ok)
+                        || local(old, &path, &link.url, false, &mut old_anchors) != Verdict::Ok)
                 {
                     continue;
                 }
@@ -452,7 +452,7 @@ pub(crate) fn still_proven(
     cache: &mut HashMap<PathBuf, Option<Anchors>>,
 ) -> bool {
     is_web(url)
-        || matches!(local(&Tree::Disk(root), file, url, cache), Verdict::Fix { new: now, .. } if now == new)
+        || matches!(local(&Tree::Disk(root), file, url, true, cache), Verdict::Fix { new: now, .. } if now == new)
 }
 
 fn is_web(url: &str) -> bool {
@@ -605,6 +605,7 @@ fn local(
     tree: &Tree<'_>,
     file: &Path,
     url: &str,
+    editable: bool,
     cache: &mut HashMap<PathBuf, Option<Anchors>>,
 ) -> Verdict {
     let root = tree.root();
@@ -715,7 +716,7 @@ fn local(
         // Broken only if the link is broken in both of them.
         let own = format!("#{fragment}");
         let broken = [first, second].iter().all(|page| {
-            let verdict = local(tree, page, &own, cache);
+            let verdict = local(tree, page, &own, false, cache);
             matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
         });
         return if broken {
@@ -779,7 +780,8 @@ fn local(
             } else {
                 Some("the target file cannot be read")
             };
-            if let Some(why) = doubt {
+            // Without an edit there is nothing to refuse: the anchor is missing.
+            if let Some(why) = doubt.filter(|_| editable) {
                 return Verdict::Uncertain(format!(
                     "no anchor #{wanted} in {name}; #{anchor} may be right, but {why}"
                 ));

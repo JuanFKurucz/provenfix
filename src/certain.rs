@@ -347,7 +347,7 @@ fn is_plain(line: &str) -> bool {
     };
     // A rule, the line below a heading, or the second line of a table.
     let rule = |signs: &str| text.chars().all(|c| signs.contains(c));
-    if rule("- ") || rule("* ") || rule("_ ") || rule("=") || rule("|:- ") {
+    if rule("- ") || rule("* ") || rule("_ ") || rule("=") || (rule("|:- ") && text.contains('-')) {
         return true;
     }
     // The code of an emoji, as in `:warning: Text`.

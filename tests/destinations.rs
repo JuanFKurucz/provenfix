@@ -34,18 +34,23 @@ async fn fix_preserves_titles_and_other_attributes_byte_for_byte() {
     let file = dir.path().join("a.md");
     let page = |fragment: &str| {
         format!(
-            "\u{feff}# One Two\r\n\r\n\
-             [a]({fragment} \"see ](#One_Two)\")\r\n\
-             <a title=\"x href='#One_Two'\" href='{fragment}'>b</a>\r\n"
+            "\u{feff}[a](b.md{fragment} \"see ](#One_Two)\")\r\n\r\n\
+             <a title=\"x href='#One_Two'\" href='b.md#One_Two'>b</a>\r\n"
         )
     };
-    fs::write(&file, page("#One_Two")).unwrap();
+    let before = page("#One_Two");
+    fs::write(&file, &before).unwrap();
+    fs::write(dir.path().join("b.md"), "# One Two\n").unwrap();
     let report = run(dir.path(), Options::default()).await.unwrap();
     assert_eq!(report.links, 2);
     fix::write(dir.path(), &fix::changes(&report)).unwrap();
     assert_eq!(fs::read_to_string(file).unwrap(), page("#one-two"));
+    // An HTML link is found at its address, but a tag gets no repair.
+    let html = &report.findings[1];
+    assert!(matches!(html.verdict, Verdict::Uncertain(_)), "{html:?}");
+    assert_eq!(html.range.start, before.rfind("b.md#One_Two").unwrap());
     let again = run(dir.path(), Options::default()).await.unwrap();
-    assert!(again.findings.is_empty(), "{}", again.render());
+    assert_eq!(again.findings.len(), 1, "{}", again.render());
 }
 
 #[tokio::test]
@@ -88,7 +93,8 @@ async fn html_tags_split_across_blockquote_lines_are_checked() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("a.md");
     // Inline, block, nested and CRLF forms; the last pair splits the anchor tag.
-    let page = |link: &str| {
+    let page = {
+        let link = "#H_H";
         format!(
             "# H H\n\n> <a\n> href=\"{link}\">x</a>\n\n\
              > > see <a\r\n> > href=\"{link}\">y</a>\r\n\n\
@@ -96,7 +102,7 @@ async fn html_tags_split_across_blockquote_lines_are_checked() {
              > <a\n> id=\"here\"></a>\n\n[w](#here)\n"
         )
     };
-    fs::write(&file, page("#H_H")).unwrap();
+    fs::write(&file, &page).unwrap();
     let report = run(dir.path(), Options::default()).await.unwrap();
     assert_eq!(
         (report.links, report.findings.len()),
@@ -104,6 +110,12 @@ async fn html_tags_split_across_blockquote_lines_are_checked() {
         "{}",
         report.render()
     );
-    fix::write(dir.path(), &fix::changes(&report)).unwrap();
-    assert_eq!(fs::read_to_string(file).unwrap(), page("#h-h"));
+    // Each is found at its own bytes, but a page with a tag gets no repair.
+    let found: Vec<_> = report.findings.iter().map(|f| f.range.clone()).collect();
+    let written: Vec<_> = page
+        .match_indices("#H_H")
+        .map(|(at, link)| at..at + link.len())
+        .collect();
+    assert_eq!(found, written);
+    assert!(fix::changes(&report).is_empty());
 }

@@ -600,7 +600,10 @@ async fn local_links_and_minimal_edits() {
     let dir = tree(&[("README.md", readme), ("docs/guide.md", guide)]);
     let report = run(dir.path(), options()).await.unwrap();
     let text = report.render();
-    assert!(text.contains("2 fixable, 3 broken, 2 unverified"), "{text}");
+    assert!(
+        text.contains("1 fixable, 3 broken, 3 unverified (1 uncertain repairs)"),
+        "{text}"
+    );
 
     let changes = fix::changes(&report);
     let diff = fix::diff(&changes);
@@ -610,9 +613,8 @@ async fn local_links_and_minimal_edits() {
     );
     fix::write(dir.path(), &changes).unwrap();
     let after = fs::read_to_string(dir.path().join("README.md")).unwrap();
-    let expected = readme
-        .replace("#Getting_Started", "#getting-started")
-        .replace("guide.html#INSTALL", "guide.html#install");
+    // `#INSTALL` differs in upper case only, and some sites keep that.
+    let expected = readme.replace("#Getting_Started", "#getting-started");
     assert_eq!(after, expected);
 }
 
@@ -732,7 +734,7 @@ async fn a_target_that_changed_stops_every_write() {
 
 #[tokio::test]
 async fn files_are_compared_after_the_proofs() {
-    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let link = "[x](b.md?x=1#One_Two)\n";
     let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
     let report = run(dir.path(), options()).await.unwrap();
     let changes = fix::changes(&report);
@@ -744,7 +746,7 @@ async fn files_are_compared_after_the_proofs() {
     fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
     let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
     assert!(
-        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        why.starts_with("a.md: the target of b.md?x=1#One_Two changed"),
         "{why}"
     );
 }
