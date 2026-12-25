@@ -85,10 +85,16 @@ impl Page {
                 page.end_block(start);
             }
             // A sign that is common in text, but may be a formula or an escape.
-            let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
+            let odd = line.contains(['$', '\\'])
+                || line.matches('`').count() % 2 == 1
+                || line.matches("``").count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
             page.add_line(start..at, doubt);
-            page.read_words(line);
+            let plain = page.unknown.is_none()
+                && page.blocks.last().is_some_and(|b| b.doubt.is_none())
+                && !line.starts_with("    ")
+                && !line.contains("``");
+            page.read_words(line, plain);
             let underline = line.trim_end();
             let is_rule = |c| !underline.is_empty() && underline.chars().all(|x| x == c);
             if let Some(text) = heading(line) {
@@ -123,7 +129,7 @@ impl Page {
                 page.end_block(at);
                 continue;
             }
-            let signs = ["::", "..", "``", ":`", "{", "}", "|", "\\", "\t"];
+            let signs = ["::", "..", "``", ":`", "`:", "{", "}", "|", "\\", "\t"];
             let text = line.starts_with(|c: char| c.is_alphanumeric() || c == '`')
                 && !signs.iter().any(|sign| line.contains(sign));
             let target = line.starts_with(".. _")
@@ -156,16 +162,21 @@ impl Page {
         }
     }
 
-    fn read_words(&mut self, line: &str) {
+    /// Only a plain line can use a definition.
+    fn read_words(&mut self, line: &str, plain: bool) {
         // An image shows its address, and a reader does not follow it.
         let mut image = false;
         let mut previous = "";
+        let mut code = false;
         for (n, piece) in line.split('[').enumerate() {
             image = previous.ends_with('!') || (image && previous.ends_with(']'));
+            code ^= previous.matches('`').count() % 2 == 1;
             if n > 0
+                && plain
+                && !code
                 && !image
                 && let Some((label, after)) = piece.split_once(']')
-                && !after.starts_with(':')
+                && !after.starts_with([':', '('])
             {
                 self.labels.insert(label.to_lowercase());
             }

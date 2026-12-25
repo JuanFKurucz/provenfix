@@ -713,9 +713,9 @@ fn local(
             name(first),
             name(second)
         );
-        // Broken only if the link is broken in both of them.
+        // Broken only if the link is broken in all of them.
         let own = format!("#{fragment}");
-        let broken = [first, second].iter().all(|page| {
+        let broken = found.iter().all(|page| {
             let verdict = local(tree, page, &own, false, cache);
             matches!(verdict, Verdict::Broken(_) | Verdict::Fix { .. })
         });
@@ -767,7 +767,8 @@ fn local(
             {
                 anchors.page.get_or_init(|| Page::new(&source, false));
             }
-            let doubt = if rooted {
+            // The link itself may work, so this holds without an edit too.
+            let works = if rooted {
                 Some("the path may start at another folder")
             } else if part {
                 Some("other pages may include that one")
@@ -775,13 +776,16 @@ fn local(
                 Some("Sphinx finds the targets of all pages")
             } else if anchors.hexo {
                 Some("Hexo may build the site, and it keeps upper case")
-            } else if let Some(page) = anchors.page.get() {
-                page.doubt_of_anchor(&wanted, anchor)
             } else {
-                Some("the target file cannot be read")
+                None
             };
-            // Without an edit there is nothing to refuse: the anchor is missing.
-            if let Some(why) = doubt.filter(|_| editable) {
+            // Without an edit there is no repair to refuse.
+            let doubt = works.or_else(|| match anchors.page.get() {
+                _ if !editable => None,
+                Some(page) => page.doubt_of_anchor(&wanted, anchor),
+                None => Some("the target file cannot be read"),
+            });
+            if let Some(why) = doubt {
                 return Verdict::Uncertain(format!(
                     "no anchor #{wanted} in {name}; #{anchor} may be right, but {why}"
                 ));

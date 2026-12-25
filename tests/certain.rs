@@ -317,6 +317,11 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "[y]: URL\n\nWrite ``a ` [x][y]`` here.\n",
         ),
         ("a.md", "UNCERTAIN", "[y]: URL\n\nWrite `a\n[x][y]` here.\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "[y]: URL\n\nWrite ``a\n[x][y]\nb`` here.\n",
+        ),
         ("a.md", "UNCERTAIN", "[y]: URL\n\n    [x][y]\n"),
         (
             "a.md",

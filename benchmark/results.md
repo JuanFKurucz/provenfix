@@ -17,5 +17,5 @@ The last row loses three repairs and five reports of broken links. All of them
 are repairs that are refused on purpose: they are listed as `UNVERIFIED`, with
 the replacement and the reason. Two of the five were wrong edits.
 
-[known-wrong.txt](known-wrong.txt) lists the cases with wrong edits that are
-still there.
+No case has a wrong edit now, so [known-wrong.txt](known-wrong.txt) is empty.
+The rules were made knowing these cases, so that says nothing about others.

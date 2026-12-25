@@ -3,8 +3,8 @@
 provenfix is a code and documentation quality tool. Its first feature, and so
 far its only one, is link fixes: it finds broken links in Markdown, MDX and
 reStructuredText, and looks for proof of the new address before it rewrites one.
-It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists cases
-where it still makes a wrong edit, so read the diff before you apply it.
+No case of its [benchmark](benchmark/README.md) gets a wrong edit now, but other
+pages still can, so read the diff before you apply it.
 
 There is also a GitHub Action that keeps one pull request with the fixes open. It
 has not been run on GitHub yet
@@ -232,8 +232,7 @@ For a new hook that runs both checks, use
 ## What counts as proof
 
 Here and in the reports, *proven* means that a repair meets one of the rules
-below. A rule can still be wrong, as in the cases of
-[known-wrong.txt](benchmark/known-wrong.txt).
+below. A rule can still be wrong, as the [limits](#limits) say.
 
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes, HTML
@@ -337,7 +336,7 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links, blocked requests, sites that it could not connect to
+  unverified links other than repairs that are not certain, blocked requests, sites that it could not connect to
   and missing totals. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
@@ -401,13 +400,14 @@ redirect. **Read the pull request before merging it.**
   definition `[name]: address` that a link uses. In reST the link has to be in
   text at the margin or in a `.. _name: address` target. Any other repair is
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
-  never edited, such as `<a href=#name>`, stays `BROKEN`.
-- So a link that is broken for certain can pass a check without `--strict`: when
-  one heading resembles its name, but the page has an HTML tag, a comment or
-  another sign that is not known, only the repair is in doubt, and the link is
-  `UNVERIFIED`. On the same page a link to `#gone`, which resembles no heading,
-  is `BROKEN`. The first name may be the anchor that another site makes from that
-  heading. No site makes `#gone` from any of them.
+  never edited, such as `<a href=#name>`, stays `BROKEN`, unless the link itself
+  may work, for example on a site that may use Hexo.
+- A broken link can pass a check without `--strict`. If a replacement is found
+  but the page has something that is not known, such as an HTML tag or a
+  comment, only the repair is in doubt, and the link is `UNVERIFIED`. A link
+  without a replacement, such as `#gone`, is normally `BROKEN` on the same page.
+  They differ because the first may also be a sample that a repair would change,
+  and a commit should not be blocked for that.
 - An anchor is repaired only if all of its page is plain in that sense, one
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is
