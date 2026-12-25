@@ -339,7 +339,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         (
             "a.md",
             "UNCERTAIN",
-            "[y]: URL\n\nSee [y](https://192.0.2.1/).\n",
+            "[y]: URL\n\nSee [y](mailto:x@a.example).\n",
         ),
         ("a.md", "UNCERTAIN", "[y]: URL\n[z]: /\n\nSee [y][z].\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\n>     [x][y]\n"),
