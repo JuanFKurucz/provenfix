@@ -266,7 +266,8 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
 }
 
 /// The blocks that Jekyll and Hugo show as code, and where one starts that has
-/// no end. A tag starts its line, because prose may only mention it.
+/// no end. Without an end, only a tag that starts its line counts, because prose
+/// may mention it.
 fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
     let tag = |text: &str| {
         let text = text.trim_start_matches(['-', '<', '%']).trim_start();
@@ -300,17 +301,17 @@ fn highlighted(body: &str) -> (Vec<Range<usize>>, Option<usize>) {
         let line = body[..at].rsplit('\n').next().unwrap_or_default();
         let first = line
             .chars()
-            .all(|c| c.is_whitespace() || ">-*+".contains(c));
+            .all(|c| c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c));
         match (open, end) {
-            (None, false) if first => open = Some(at),
-            (Some(from), true) => {
+            (None | Some((_, false)), false) => open = Some((at, first)),
+            (Some((from, _)), true) => {
                 blocks.push(from..at);
                 open = None;
             }
             _ => {}
         }
     }
-    (blocks, open)
+    (blocks, open.filter(|(_, first)| *first).map(|(at, _)| at))
 }
 
 /// What a pass over the text outside code finds before Markdown is parsed.

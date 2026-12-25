@@ -676,7 +676,27 @@ async fn hexo_keeps_the_case_of_anchors() {
         ("source/b.md", "[x](#gone)\n\n## Getting Started\n"),
     ];
     assert_eq!(labels(&hexo).await, ["UNVERIFIED", "BROKEN"]);
+    let mut wrong = Vec::new();
+    // Words of Jekyll in another setting, and settings that cannot be read.
+    let long = format!("theme: landscape\n# {}\n", "x".repeat(3 << 20));
+    for hexo in [
+        "description: Moved from Jekyll to Hexo\ntheme: landscape\n",
+        "# Not jekyll, and no baseurl: here\ntheme: landscape\n",
+        "public_dir: public\nkeywords:\n  - jekyll-to-hexo\n",
+        "keywords:\n  - jekyll-to-hexo\n",
+        "theme: landscape # not jekyll-theme-minimal\n",
+        &long,
+    ] {
+        let files = [("_config.yml", hexo), ("a.md", page)];
+        if labels(&files).await != ["UNVERIFIED"] {
+            wrong.push(hexo.chars().take(60).collect::<String>());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     for jekyll in [
+        "plugins:\n  - jekyll-feed\n",
+        "plugins: [jekyll-feed]\n",
+        "remote_theme: a/b\n",
         "theme: jekyll-theme-cayman\n",
         "baseurl: /x\n",
         "markdown: kramdown\n",

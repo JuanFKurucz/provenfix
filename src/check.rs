@@ -528,7 +528,10 @@ fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -
                 continue;
             }
             let Ok(text) = tree.read(&path) else {
+                // Nobody knows what they say about anchors.
                 site.other |= CONFIG.contains(name);
+                site.custom = true;
+                site.found = true;
                 continue;
             };
             let lower = text.to_ascii_lowercase();
@@ -548,8 +551,7 @@ fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -
             site.sphinx |= *name == "conf.py";
             site.found = true;
             // Hexo has this file too, and it keeps the case of a heading.
-            let jekyll = ["jekyll", "kramdown", "baseurl", "remote_theme"];
-            site.cased |= name.starts_with("_config") && !jekyll.iter().any(|s| lower.contains(s));
+            site.cased |= name.starts_with("_config") && !is_jekyll(&lower);
             let mkdocs = name.starts_with("mkdocs");
             site.custom |= text.lines().any(|line| changes_anchors(line, mkdocs));
         }
@@ -591,6 +593,35 @@ fn generator(tree: &Tree<'_>, file: &Path, sites: &mut HashMap<PathBuf, Site>) -
         }
     }
     site
+}
+
+/// Whether the settings in `_config.yml` are of Jekyll and not of Hexo. A word in
+/// a title or a comment says nothing.
+fn is_jekyll(settings: &str) -> bool {
+    let key = |line: &str, names: &[&str]| {
+        let name = line.split_once(':').map_or("", |(name, _)| name);
+        names.contains(&name.trim_start_matches('\u{feff}'))
+    };
+    let hexo = ["public_dir", "source_dir", "new_post_name", "skip_render"];
+    let mut plugins = false;
+    let mut jekyll = false;
+    for line in settings.lines() {
+        if key(line, &hexo) {
+            return false;
+        }
+        let value = line.split_once(':').map_or("", |(_, value)| value);
+        let value = value.split(" #").next().unwrap_or_default();
+        // The items of a list may have no indentation.
+        if !line.starts_with([' ', '-', '#']) && !line.trim().is_empty() {
+            plugins = key(line, &["plugins", "gems"]);
+        }
+        jekyll |= key(line, &["baseurl", "remote_theme", "kramdown"])
+            || (key(line, &["theme", "markdown"])
+                && (value.contains("jekyll") || value.contains("kramdown")))
+            || (plugins
+                && (value.contains("jekyll-") || line.trim_start().starts_with("- jekyll-")));
+    }
+    jekyll
 }
 
 /// Whether a line of a site's settings changes how anchors are written. A line
