@@ -195,6 +195,32 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let next = skipped.partition_point(|range| range.end <= at);
         skipped.get(next).is_none_or(|range| at < range.start)
     }));
+    if body.contains('$') {
+        // Only for this, because a price may look like the start of a formula.
+        let options = markdown_options() | Options::ENABLE_MATH;
+        // GitHub is stricter than the parser: `$5 or ($6)` and `[$on]` are text.
+        let math = |event: &Event<'_>, range: &Range<usize>| match event {
+            Event::DisplayMath(_) => true,
+            Event::InlineMath(_) => {
+                let before = body[..range.start].chars().next_back();
+                let after = body[range.end..].chars().next();
+                before.is_none_or(|c| c.is_whitespace() || c == '(')
+                    && !after.is_some_and(char::is_alphanumeric)
+            }
+            _ => false,
+        };
+        let formulas: Vec<_> = Parser::new_ext(body, options)
+            .into_offset_iter()
+            .filter(|(event, range)| math(event, range))
+            .map(|(_, range)| range)
+            .collect();
+        links.retain(|link| {
+            let next = formulas.partition_point(|range| range.end <= link.range.start);
+            formulas
+                .get(next)
+                .is_none_or(|range| link.range.start < range.start)
+        });
+    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;

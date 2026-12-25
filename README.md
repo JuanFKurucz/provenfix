@@ -413,6 +413,7 @@ redirect. **Read the pull request before merging it.**
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
 - In reST only `http` and `https` links are checked.
+- Links are not looked for in formulas, between `$` or `$$` signs.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
