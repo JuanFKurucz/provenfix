@@ -206,9 +206,10 @@ async fn raw_text_without_a_certain_end_gives_no_edit() {
     ] {
         let source = format!("{HEADING}{tag}\n\n{LINK}{tail}");
         assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
-        // What comes before it is certain.
+        // What comes before it is a link for certain, but the page of the anchor
+        // has a tag, so the repair is refused.
         let (found, _) = outcome("a.md", &format!("{HEADING}{LINK}\n{tag}\n{tail}")).await;
-        assert_eq!(found, ["FIX 3 #Getting_Started"]);
+        assert_eq!(found, ["UNCERTAIN 3 #Getting_Started"]);
     }
 }
 

@@ -400,7 +400,8 @@ redirect. **Read the pull request before merging it.**
   another sign, and the link has to be written as `[text](address)` or as a
   definition `[name]: address` that a link uses. In reST the link has to be in
   text at the margin or in a `.. _name: address` target. Any other repair is
-  listed as `UNVERIFIED`, with the replacement and the reason.
+  listed as `UNVERIFIED`, with the replacement and the reason. A link that is
+  never edited, such as `<a href=#name>`, stays `BROKEN`.
 - An anchor is repaired only if all of its page is plain in that sense, one
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is
