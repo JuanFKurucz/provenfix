@@ -285,6 +285,7 @@ fn html_link_attributes_ignore_quoted_attribute_contents() {
                 range: start..start + "real.md".len(),
                 url: "real.md".to_owned(),
                 editable: true,
+                unseen: false,
             }],
             "{source}"
         );
@@ -312,7 +313,11 @@ fn rst_forms() {
 
 /// The addresses found, with a `!` before those that are never edited.
 fn marked(links: Vec<Link>) -> Vec<String> {
-    let mark = |l: Link| format!("{}{}", if l.editable { "" } else { "!" }, l.url);
+    let mark = |l: Link| match (l.unseen, l.editable) {
+        (true, editable) => format!("{}{}", if editable { "wrong " } else { "unseen " }, l.url),
+        (_, false) => format!("!{}", l.url),
+        _ => l.url,
+    };
     links.into_iter().map(mark).collect()
 }
 
@@ -330,6 +335,7 @@ fn rst_addresses_are_whole() {
         ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
         ("`n <https://a.test/x_>`_\n", &["https://a.test/x_"]),
         (".. note:: See https://a.test/x.\n", &["https://a.test/x"]),
+        ("See https://a.test/x_ now\n", &["https://a.test/x_"]),
         // Wrapped addresses.
         ("`n <https://a.test/long-\nname>`_\n", &[]),
         (".. _n: https://a.test/long-\n   name\n", &[]),
@@ -520,6 +526,141 @@ fn plain_addresses_are_whole() {
 }
 
 #[test]
+fn links_in_code_of_site_generators_are_marked() {
+    for (open, close) in [
+        ("{% highlight md %}", "{% endhighlight %}"),
+        ("{%- highlight md -%}", "{%- endhighlight -%}"),
+        ("{{< highlight md >}}", "{{< /highlight >}}"),
+        (
+            "{{% highlight md \"linenos=inline\" %}}",
+            "{{% /highlight %}}",
+        ),
+        ("{{<highlight md>}}", "{{</highlight>}}"),
+    ] {
+        let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
+        let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
+        let inside = [
+            "unseen #a",
+            "unseen https://a.test/x",
+            "unseen https://a.test/r",
+        ];
+        let expected = [&["b.md"][..], &inside, &["c.md"]].concat();
+        assert_eq!(marked(markdown(&source)), expected, "{source}");
+        // Without an end, what follows is reported and never changed.
+        let source = format!("[b](b.md)\n\n{open}\n\n[c](c.md)\n");
+        assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
+        // A page about the tag.
+        let source = format!("Write `{open}` first.\n\n[c](c.md)\n\n{open}\n{code}{close}\n");
+        let expected = [&["!c.md"][..], &inside].concat();
+        assert_eq!(marked(markdown(&source)), expected, "{source}");
+    }
+    // Tags in a code sample are examples. A site may still read them first, so
+    // the link is not edited. In other places nobody can tell. No link is lost.
+    for (open, close) in [
+        (
+            "```liquid\n{% highlight a %}\n```",
+            "```liquid\n{% endhighlight %}\n```",
+        ),
+        (
+            "> ~~~\n> {{< highlight a >}}\n> ~~~",
+            "> ~~~\n> {{< /highlight >}}\n> ~~~",
+        ),
+        (
+            "Write `a {% highlight a %}`.",
+            "Then `a {% endhighlight %}`.",
+        ),
+        (
+            "Write ``{% highlight a %}``.",
+            "```\n{% endhighlight %}\n```",
+        ),
+        (
+            "Write `{% highlight a %}`, <!-- a -->",
+            "then `{% endhighlight %}`.",
+        ),
+    ] {
+        let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
+        assert_eq!(marked(markdown(&source)), ["!x.md", "y.md"], "{source}");
+        assert_eq!(marked(mdx(&source)), ["!x.md", "y.md"], "{source}");
+    }
+    for (open, close) in [
+        (
+            "<!-- {% highlight a %} -->",
+            "a <!-- {% endhighlight %} -->",
+        ),
+        ("    {% highlight a %}", "    {% endhighlight %}"),
+        (
+            "<code>{% highlight a %}</code>",
+            "<pre>{% endhighlight %}</pre>",
+        ),
+        (
+            "{% raw %}{% highlight a %}{% endraw %}",
+            "{% raw %}{% endhighlight %}{% endraw %}",
+        ),
+        (
+            "{% highlight html %}\n\n<!-- a",
+            "{% endhighlight %}\n\n-->",
+        ),
+    ] {
+        let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
+        let links = marked(markdown(&source));
+        assert_eq!(links.last().unwrap(), "y.md", "{source}");
+        if !open.ends_with("a") {
+            assert_eq!(links, ["unseen x.md", "y.md"], "{source}");
+        }
+    }
+    // Other tags are not code.
+    let source = "{{< highlighted >}}\n\n[x](x.md) {% link a.md %} {{ highlight }}\n";
+    assert_eq!(marked(markdown(source)), ["x.md"]);
+    // A code block that shows a statement does not hide what follows.
+    let source = "```js\n\nexport a = 1\n```\n[x](x.md)\n\nexport b = '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
+    let source = "- ```sh\n  x\n  ```\n\nexport const a = '[y](y.md)'\n\n[x](x.md)\n";
+    assert_eq!(marked(mdx(source)), ["unseen y.md", "x.md"]);
+    // A label in capitals.
+    let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
+    assert_eq!(marked(markdown(source)), ["a.md#x"]);
+    // Data at the start of a page, also after empty lines.
+    for source in [
+        "\n---\na: '[y](y.md)'\n---\n\n[x](x.md)\n",
+        "\u{feff}\r\n \r\n---\r\na: '[y](y.md)'\r\n---\r\n\r\n[x](x.md)\r\n",
+        "\n+++\na = '[y](y.md)'\n+++\n\n[x](x.md)\n",
+    ] {
+        assert_eq!(marked(markdown(source)), ["x.md"], "{source}");
+    }
+    // Nothing is data after a line with only a no-break space, which is text.
+    let source = "\u{a0}\n---\nNote [y](y.md)\n\n---\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
+    // A rule is not the start of data.
+    let source = "\n---\n\n[y](y.md)\n\n---\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
+    let source = "{\n  \"a\": \"https://a.test/x\"\n}\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["x.md"]);
+}
+
+#[test]
+fn links_in_the_description_of_an_image_are_marked() {
+    for (source, expected) in [
+        ("![a [x](#b) c](p.png)", &["unseen #b", "p.png"][..]),
+        (
+            "![<https://a.test/x>](p.png)",
+            &["unseen https://a.test/x", "p.png"],
+        ),
+        (
+            "![a ![b](q.png) [x](y.md)](p.png)",
+            &["unseen q.png", "unseen y.md", "p.png"],
+        ),
+        ("![a [x][r]](p.png)\n\n[r]: #b", &["p.png", "unseen #b"]),
+        // Another link shows the definition.
+        ("![a [x][r]](p.png) [y][r]\n\n[r]: #b", &["p.png", "#b"]),
+        ("[![a](p.png)](#b)", &["p.png", "#b"]),
+        ("![a](p.png) [x](#b)", &["p.png", "#b"]),
+    ] {
+        assert_eq!(marked(markdown(source)), expected, "{source}");
+        assert_eq!(marked(mdx(source)), expected, "{source}");
+    }
+}
+
+#[test]
 fn an_editable_address_is_the_text_of_the_file() {
     for (source, editable) in [
         // Read as a comment by one reading only.
@@ -549,6 +690,20 @@ fn anchors() {
 }
 
 #[test]
+fn a_link_that_lost_a_sign_of_the_heading_is_not_repaired() {
+    for (page, link) in [
+        ("## Learn C#\n", "Learn_C"),
+        ("## C++ API\n", "C_API"),
+        ("## Step 1.2\n", "Step_12"),
+    ] {
+        assert_eq!(Anchors::of(page).candidate(link), None, "{page}");
+    }
+    // Here the signs only close the heading.
+    let closed = Anchors::of("## Learn C ##\n");
+    assert_eq!(closed.candidate("Learn_C"), Some("learn-c"));
+}
+
+#[test]
 fn long_documents_are_read_in_linear_time() {
     let start = std::time::Instant::now();
     markdown(&format!("https://a.test/{}\n", ")".repeat(300_000)));
@@ -558,112 +713,53 @@ fn long_documents_are_read_in_linear_time() {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
-/// Sphinx extensions add directives for code, so only the content of those known
-/// to hold prose is edited.
-#[test]
-fn unknown_rst_directives_are_not_edited() {
-    let edits = |source: &str| rst(source).iter().filter(|l| l.editable).count();
-    for name in [
-        "plot",
-        "digraph",
-        "graph",
-        "uml",
-        "plantuml",
-        "code-cell",
-        "terminal",
-        "exec_code",
-        "command-output",
-        "program-output",
-        "productionlist",
-        "http:example",
-        "plot ",
-    ] {
-        let source = format!(
-            ".. {name}::\n   :x: y\n\n   get(\"http://a.b/plot\")\n\n   http://a.b/c\n\nSee http://a.b/d\n"
-        );
-        assert_eq!(edits(&source), 1, "{name}");
-    }
-    for name in [
-        "note",
-        "Warning",
-        "py:function",
-        "list-table",
-        "versionadded",
-        "tab-item",
-    ] {
-        let source = format!(".. {name}:: x\n\n   See http://a.b/c\n");
-        assert_eq!(edits(&source), 1, "{name}");
-    }
-    let nested = ".. note::\n\n   .. plot::\n\n      http://a.b/c\n\n   See http://a.b/d\n";
-    assert_eq!(edits(nested), 1);
-    // The address of an image, a target and a comment.
-    assert_eq!(edits(".. image:: http://a.b/c.png\n"), 1);
-    assert_eq!(edits(".. _x: http://a.b/c\n"), 1);
-}
-
-/// Every form in which docutils finds a directive or a target.
+/// Every form in which docutils finds a directive or a target. What is below a
+/// code directive is a sample, and what is below another one is text.
 #[test]
 fn rst_directives_are_found_in_every_form() {
-    let edits = |source: &str| rst(source).iter().filter(|l| l.editable).count();
     let mut wrong = Vec::new();
     for (count, source) in [
-        (0, "..  plot::\n\n    get(\"http://a.b/plot\")\n"),
-        (0, "..\tplot::\n\n    get(\"http://a.b/plot\")\n"),
-        (0, "..  code-block:: sh\n\n    get http://a.b/plot\n"),
-        (0, "..  |x| plot::\n\n    get(\"http://a.b/plot\")\n"),
-        (
-            0,
-            "a. .. digraph:: g\n\n      \"a\" [URL=\"http://a.b/c\"];\n",
-        ),
+        // Spaces or a tab after the dots, and before the colons.
+        (0, "..  code-block:: sh\n\n    get http://a.b/c\n"),
+        (0, "..\tcode-block:: sh\n\n    get http://a.b/c\n"),
+        (0, ".. code-block :: sh\n\n   get http://a.b/c\n"),
+        (1, "..\tnote::\n\n   See http://a.b/c here.\n"),
+        // After the mark of a list or the name of a field.
         (0, "a. .. code-block:: sh\n\n      get http://a.b/c\n"),
-        (0, "iv) .. plot::\n\n      get(\"http://a.b/c\")\n"),
-        (0, "(1) .. plot::\n\n      get(\"http://a.b/c\")\n"),
-        (0, "- a. .. plot::\n\n        get(\"http://a.b/c\")\n"),
-        (0, "a. - .. plot::\n\n        get(\"http://a.b/c\")\n"),
+        (0, "iv) .. code-block:: sh\n\n       get http://a.b/c\n"),
+        (0, "(1) .. code-block:: sh\n\n       get http://a.b/c\n"),
+        (0, "- a. .. code-block:: sh\n\n        get http://a.b/c\n"),
+        (0, "a. - .. code-block:: sh\n\n        get http://a.b/c\n"),
         (
             0,
-            ":Example: .. digraph:: g\n\n      \"a\" [URL=\"http://a.b/c\"];\n",
-        ),
-        (0, ":An example: .. plot::\n\n   get(\"http://a.b/c\")\n"),
-        (0, "* Item\n\n  .. plot::\n\n\tget(\"http://a.b/plot\")\n"),
-        (
-            0,
-            "* Item\n\n  .. code-block:: sh\n\n\tget http://a.b/plot\n",
-        ),
-        (0, ".. std:productionlist::\n\n   url: \"http://a.b/c\"\n"),
-        (0, ".. py:function:: get(url=\"http://a.b/c\")\n"),
-        (0, ".. option:: --from http://a.b/c\n"),
-        (0, ".. Function:: get(\"http://a.b/c\")\n"),
-        (
-            0,
-            ".. function:: get(x)\n              get(\"http://a.b/c\")\n",
-        ),
-        (0, ".. std:ProductionList::\n\n   url: \"http://a.b/c\"\n"),
-        (0, "-\t.. plot:: x\n\n\tget(\"http://a.b/c\")\n"),
-        (
-            0,
-            "a. :Example: .. plot:: x\n\n      get(\"http://a.b/c\")\n",
+            ":An example: .. code-block:: sh\n\n   get http://a.b/c\n",
         ),
         (
             0,
-            ":Example: a. .. plot:: x\n\n      get(\"http://a.b/c\")\n",
+            "a. :Example: .. code-block:: sh\n\n      get http://a.b/c\n",
         ),
+        (1, ":Example: .. note::\n\n   See http://a.b/c here.\n"),
+        (1, "a. .. note:: x\n\n      See http://a.b/c here.\n"),
+        // A sentence is not a mark.
+        (1, "See the .. code-block:: sh\n\n   get http://a.b/c\n"),
+        // A tab goes to the next multiple of 8.
+        (0, "* Item\n\n  .. code-block:: sh\n\n\tget http://a.b/c\n"),
+        (1, "* Item\n\n\tSee http://a.b/c here.\n"),
+        // What comes after the block.
+        (
+            1,
+            "a. .. code-block:: sh\n\n      x\n\nSee http://a.b/c here.\n",
+        ),
+        // An address in two lines is not read as half of one.
         (0, "..  _x: http://a.b/c\n    /d\n"),
         (0, "..  image:: http://a.b/c\n    /d.png\n"),
         (1, "..  _x: http://a.b/c\n"),
-        (1, ".. function:: get(x)\n\nSee http://a.b/c here.\n"),
-        (
-            1,
-            ".. py:function:: get(url)\n\n   See http://a.b/c here.\n",
-        ),
-        (1, "a. .. note:: x\n\n      See http://a.b/c here.\n"),
-        (1, "a. .. plot::\n\n      x\n\nSee http://a.b/c here.\n"),
         (1, ".. _std::vector: http://a.b/c\n"),
         (1, ".. |x| image:: http://a.b/c.png\n"),
-        (1, "* Item\n\n\tSee http://a.b/c here.\n"),
     ] {
-        if edits(source) != count {
-            wrong.push((count, source));
+        let found = rst(source).len();
+        if found != count {
+            wrong.push((found, source));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

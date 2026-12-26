@@ -1,0 +1,13 @@
+{
+  "about": "The two tags are examples in code blocks. The link between them is real, and broken.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 7,
+      "url": "#gone",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}
