@@ -16,6 +16,8 @@ type Doubt = Option<&'static str>;
 struct Block {
     range: Range<usize>,
     doubt: Doubt,
+    /// It has a `|`, so each line may be the row of a table.
+    rows: bool,
 }
 
 /// What one reading of a document says about all repairs that touch it.
@@ -69,6 +71,7 @@ impl Page {
                 page.blocks.push(Block {
                     range: start..at,
                     doubt: Some("it is in a code block"),
+                    rows: false,
                 });
                 page.end_block(at);
                 (previous, lines) = ("", 0);
@@ -94,7 +97,7 @@ impl Page {
             let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
             let doubt = doubt.or(footnote.then_some("a footnote may not be shown"));
-            page.add_line(start..at, doubt);
+            page.add_line(start..at, doubt, line.contains('|'));
             page.read_words(line);
             let underline = line.trim_end();
             let is_rule = |c| !underline.is_empty() && underline.chars().all(|x| x == c);
@@ -148,7 +151,7 @@ impl Page {
             let quoted = literal && line.starts_with('`');
             let doubt = (!text && !target || quoted)
                 .then_some("only text at the margin is sure to be prose");
-            page.add_line(start..at, doubt);
+            page.add_line(start..at, doubt, false);
             literal = line.trim_end().ends_with("::") || quoted;
         }
         page
@@ -159,16 +162,22 @@ impl Page {
         self.blocks.push(Block {
             range: at..at,
             doubt: None,
+            rows: false,
         });
     }
 
-    fn add_line(&mut self, line: Range<usize>, doubt: Doubt) {
+    fn add_line(&mut self, line: Range<usize>, doubt: Doubt, rows: bool) {
         match self.blocks.last_mut() {
             Some(block) if block.range.end == line.start => {
                 block.range.end = line.end;
                 block.doubt = block.doubt.or(doubt);
+                block.rows |= rows;
             }
-            _ => self.blocks.push(Block { range: line, doubt }),
+            _ => self.blocks.push(Block {
+                range: line,
+                doubt,
+                rows,
+            }),
         }
     }
 
@@ -218,15 +227,19 @@ impl Page {
             let mut last = name.char_indices().rev().take(1000);
             let name = last.find(|(_, c)| *c == '[').and_then(|(at, _)| {
                 let line = name[..at].trim_end_matches(' ');
-                (line.is_empty() || line.ends_with('\n')).then(|| &name[at + 1..])
+                (line.is_empty() || line.ends_with('\n')).then(|| (&name[at + 1..], line))
             });
             return match name {
                 None => Some("the definition is not at the start of its line"),
-                Some(name) => (!self.labels.contains(&label(name)))
+                Some((_, above)) if !may_define_below(above) => {
+                    Some("a definition right below text is text too")
+                }
+                Some((name, _)) => (!self.labels.contains(&label(name)))
                     .then_some("no link in plain text uses the definition"),
             };
         }
-        let plain = is_plain_link(before) && after.is_some_and(closes_link);
+        let plain = is_plain_link(before, block.rows)
+            && after.is_some_and(|after| closes_link(after, block.rows));
         (!plain).then_some("it is not written as a plain Markdown link")
     }
 
@@ -462,8 +475,40 @@ fn is_plain(line: &str) -> bool {
         && !signs.iter().any(|sign| line.contains(sign))
 }
 
+/// Whether the lines above, in the same paragraph, are a heading or definitions.
+/// Below text, a definition is text as well.
+fn may_define_below(above: &str) -> bool {
+    // shortcut: a longer list of definitions is not certain, raise it if one turns up.
+    for line in above.lines().rev().take(1000) {
+        if heading(line).is_some() {
+            return true;
+        }
+        let definition = line
+            .trim_start_matches(' ')
+            .strip_prefix('[')
+            .filter(|name| !name.starts_with('^'))
+            .and_then(|name| name.split_once(']'))
+            .and_then(|(_, rest)| rest.strip_prefix(':'))
+            .is_some_and(|rest| {
+                // An address, and maybe a title.
+                let rest = rest.trim();
+                let one = !rest.is_empty() && !rest.contains(' ');
+                one || rest.ends_with(['"', '\'', ')'])
+            });
+        if !definition {
+            return false;
+        }
+    }
+    above.lines().nth(1000).is_none()
+}
+
 /// Whether the text after an address is the end of a link: `)`, or a title and `)`.
-fn closes_link(after: &str) -> bool {
+/// With `rows`, it has to be on the same line.
+fn closes_link(after: &str, rows: bool) -> bool {
+    let after = match after.split_once('\n') {
+        Some((line, _)) if rows => line,
+        _ => after,
+    };
     let rest = after.trim_start();
     let title = rest.len() < after.len();
     let end = match rest.chars().next() {
@@ -478,8 +523,8 @@ fn closes_link(after: &str) -> bool {
 }
 
 /// Whether the text before an address, from the start of its paragraph, ends in
-/// `[text](`, and not in the start of an image.
-fn is_plain_link(before: &str) -> bool {
+/// `[text](`, and not in the start of an image. With `rows`, on a single line.
+fn is_plain_link(before: &str, rows: bool) -> bool {
     let Some(text) = before.strip_suffix("](") else {
         return false;
     };
@@ -491,6 +536,7 @@ fn is_plain_link(before: &str) -> bool {
             '[' => depth -= 1,
             // In a table it ends the cell, and the link with it.
             '|' => return false,
+            '\n' if rows => return false,
             _ => {}
         }
         if depth == 0 {
