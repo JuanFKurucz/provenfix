@@ -54,6 +54,8 @@ impl Page {
         };
         let mut at = front;
         let mut previous = "";
+        // The lines since the last empty line, and whether a footnote goes on.
+        let (mut lines, mut footnote) = (0, false);
         for whole in body.split_inclusive('\n') {
             let line = whole.trim_end_matches(['\n', '\r']);
             let start = at;
@@ -69,17 +71,21 @@ impl Page {
                     doubt: Some("it is in a code block"),
                 });
                 page.end_block(at);
-                previous = "";
+                (previous, lines) = ("", 0);
                 continue;
             }
             if !is_plain(line) {
                 page.unknown.get_or_insert(start);
             }
             if line.trim().is_empty() {
-                previous = "";
+                if lines == 1 && is_mark(previous) {
+                    page.unknown.get_or_insert(start);
+                }
+                (previous, lines) = ("", 0);
                 page.end_block(at);
                 continue;
             }
+            footnote = after_marks(line).starts_with("[^") || (footnote && line.starts_with(' '));
             // An item or a heading starts another paragraph.
             if starts_block(line) {
                 page.end_block(start);
@@ -87,6 +93,7 @@ impl Page {
             // A sign that is common in text, but may be a formula or an escape.
             let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
+            let doubt = doubt.or(footnote.then_some("a footnote may not be shown"));
             page.add_line(start..at, doubt);
             page.read_words(line);
             let underline = line.trim_end();
@@ -97,6 +104,7 @@ impl Page {
                 page.add_heading(previous);
             }
             previous = line;
+            lines += 1;
         }
         let known = |(at, name): (usize, String)| {
             let block = page.block_at(at)?;
@@ -275,7 +283,10 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
                 continue;
             }
             Event::Start(Tag::Link { id, .. }) if images == 0 && !id.is_empty() => {
-                uses.push((range.start + offset, label(&id)));
+                // Readers see no link in `[][name]`.
+                if !body[range.start + 1..].trim_start().starts_with(']') {
+                    uses.push((range.start + offset, label(&id)));
+                }
                 continue;
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => info,
@@ -298,7 +309,8 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
     (fences, uses)
 }
 
-/// Whether the front matter has only simple `key: value` lines. A rule at the
+/// Whether the front matter has only simple `key: value` lines, and none that
+/// keeps the page from being published. A rule at the
 /// start of the text may be the start of one that was not understood.
 fn plain_front(front: &str, body: &str) -> bool {
     let front = front.trim_end();
@@ -312,6 +324,19 @@ fn plain_front(front: &str, body: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_-\"'".contains(c))
     };
+    let unpublished = |line: &str| {
+        let line = line.to_ascii_lowercase().replace([' ', '"', '\''], "");
+        [
+            "draft:true",
+            "unlisted:true",
+            "hidden:true",
+            "private:true",
+            "published:false",
+            "publish:false",
+        ]
+        .iter()
+        .any(|setting| line.starts_with(setting))
+    };
     let lines: Vec<&str> = front.lines().map(str::trim_end).collect();
     let [first, inner @ .., last] = lines.as_slice() else {
         return false;
@@ -322,6 +347,23 @@ fn plain_front(front: &str, body: &str) -> bool {
         && inner
             .iter()
             .all(|line| line.is_empty() || line.starts_with([' ', '-', '#']) || key(line))
+        && !inner.iter().any(|line| unpublished(line))
+}
+
+/// Whether a paragraph of one line may be the start of a sample, as `[code]` or
+/// `BEGIN SAMPLE`: it is a single word, or it has no lower case letter.
+fn is_mark(line: &str) -> bool {
+    let text = line.trim();
+    let word = !text.contains(' ') || !text.contains(|c: char| c.is_ascii_lowercase());
+    // Some languages have neither spaces nor lower case.
+    text.is_ascii()
+        && word
+        && text.contains(|c: char| c.is_ascii_alphabetic())
+        && after_marks(text) == text
+        && heading(text).is_none()
+        && !text.starts_with("http")
+        && !text.contains(['|', '<'])
+        && !text.contains("](")
 }
 
 /// The text after the marks of quotes, lists and tasks.
@@ -448,7 +490,8 @@ fn is_plain_link(before: &str) -> bool {
             _ => {}
         }
         if depth == 0 {
-            return !text[..at].ends_with('!');
+            // Readers see no link without a text.
+            return !text[..at].ends_with('!') && !text[at + 1..].trim().is_empty();
         }
     }
     false
