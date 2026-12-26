@@ -86,7 +86,16 @@ only_lookup() {
 grep -A 2 '^  dry-run:$' "$here/../action.yml" | grep -Fxq '    default: "true"' ||
   fail "the Action does not preview by default"
 
-GITHUB_EVENT_NAME=pull_request run && fail "accepted a pull_request event"
+for value in true false; do
+  INPUT_DRY_RUN=$value GITHUB_EVENT_NAME=pull_request_target run && fail "accepted pull_request_target"
+  grep -q '^provenfix: run on schedule' "$work/out.log" || fail "missing event diagnostic"
+done
+GITHUB_EVENT_NAME=pull_request run && fail "accepted writing on a pull_request event"
+grep -Fxq 'provenfix: on pull_request, dry-run must be true' "$work/out.log" || fail "missing pull request diagnostic"
+[[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "a refused event had side effects"
+INPUT_DRY_RUN=true GITHUB_EVENT_NAME=pull_request run || fail "refused a preview on a pull_request event"
+[[ ! -e $GH_LOG && -z $(git status --porcelain) ]] || fail "a preview on a pull request had side effects"
+rm "$GITHUB_STEP_SUMMARY"
 GITHUB_SERVER_URL=https://example.test run && fail "accepted another server"
 for value in typo '' ' false' 'false ' 0 1; do
   INPUT_DRY_RUN="$value" GIT_TRACE="$work/trace.log" run && fail "accepted an invalid dry-run setting"
@@ -302,7 +311,7 @@ git -c user.email= commit --quiet --message "restore complete scan"
 # prove that the report is complete before the Action can close the PR.
 cat >"$work/bin/incomplete-report" <<'EOF'
 #!/usr/bin/env bash
-printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 printf 'report truncated\n'
 EOF
 chmod +x "$work/bin/incomplete-report"
@@ -314,7 +323,7 @@ only_lookup || fail "changed a PR with missing final totals"
 cat >"$work/bin/unreachable-report" <<'EOF'
 #!/usr/bin/env bash
 printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
-printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified, 0 blocked, 0 notes, 0 files skipped\n'
+printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
 for reason in \
