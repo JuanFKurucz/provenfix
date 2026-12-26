@@ -523,11 +523,17 @@ fn closes_link(after: &str, rows: bool) -> bool {
         Some('(') if title => Some(')'),
         _ => None,
     };
-    let rest = match end.map(|end| rest[1..].split_once(end)) {
+    let rest = match end {
         None => rest,
-        // In a table a `|` ends the cell, and the link with it.
-        Some(Some((title, rest))) if !title.contains(['\\', '(', '|']) => rest.trim_start(),
-        Some(_) => return false,
+        Some(end) => match rest[1..].split_once(end) {
+            // In a table a `|` ends the cell, and the link with it.
+            Some((title, rest))
+                if !title.contains(['\\', '|']) && !(end == ')' && title.contains('(')) =>
+            {
+                rest.trim_start()
+            }
+            _ => return false,
+        },
     };
     let read = &after[..after.len() - rest.len()];
     rest.starts_with(')') && !(rows && read.contains('\n'))
