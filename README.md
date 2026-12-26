@@ -474,7 +474,8 @@ redirect. **Read the pull request before merging it.**
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
   checked like any address.
 - A host without a dot, as in `http://jenkins/`, is a name of a local network. It
-  is not requested, and it is listed as `UNVERIFIED`.
+  is not requested, and it is listed as `UNVERIFIED`. `www`, and the `https` of
+  `https://https://`, are taken for mistakes and are checked.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.

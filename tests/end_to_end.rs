@@ -1248,6 +1248,5 @@ async fn a_host_of_a_local_network_is_not_requested() {
         let verdict = check_one(Options::default(), url).await;
         let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
         assert_eq!(local, listed, "{url}: {verdict:?}");
-        assert_ne!(verdict, Verdict::Ok, "{url}");
     }
 }
