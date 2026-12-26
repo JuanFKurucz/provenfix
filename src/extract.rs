@@ -19,8 +19,9 @@ pub struct Link {
     /// Whether `range` may be replaced to change the destination.
     pub editable: bool,
     /// Whether it is where readers may see no link: in a block that a site may
-    /// show as code, in a statement of MDX, or in the description of an image. Such a link is never
-    /// edited or called broken, and never left out of the report.
+    /// show as code, in a statement of MDX, in a formula, or in the description of
+    /// an image. Such a link is never edited or called broken, and never left out
+    /// of the report.
     pub unseen: bool,
 }
 
@@ -252,29 +253,27 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     }));
     if body.contains('$') {
         // Only for this, because a price may look like the start of a formula.
-        let options = markdown_options() | Options::ENABLE_MATH;
+        let options = body_options() | Options::ENABLE_MATH;
         // GitHub is stricter than the parser: `$5 or ($6)` and `[$on]` are text.
-        let math = |event: &Event<'_>, range: &Range<usize>| match event {
-            Event::DisplayMath(_) => true,
-            Event::InlineMath(_) => {
-                let before = body[..range.start].chars().next_back();
-                let after = body[range.end..].chars().next();
-                before.is_none_or(|c| c.is_whitespace() || c == '(')
-                    && !after.is_some_and(char::is_alphanumeric)
-            }
-            _ => false,
-        };
         let formulas: Vec<_> = Parser::new_ext(body, options)
             .into_offset_iter()
-            .filter(|(event, range)| math(event, range))
+            .filter(|(event, _)| matches!(event, Event::DisplayMath(_) | Event::InlineMath(_)))
             .map(|(_, range)| range)
+            .filter(|range| {
+                let before = body[..range.start].chars().next_back();
+                let after = body[range.end..].chars().next();
+                before.is_none_or(|c| c.is_whitespace() || "(|>*_".contains(c))
+                    && !after.is_some_and(|c| c.is_alphanumeric() || "_{(".contains(c))
+            })
             .collect();
-        links.retain(|link| {
-            let next = formulas.partition_point(|range| range.end <= link.range.start);
-            formulas
-                .get(next)
-                .is_none_or(|range| link.range.start < range.start)
-        });
+        for link in &mut links {
+            let at = link.range.start;
+            let next = formulas.partition_point(|range| range.end <= at);
+            if formulas.get(next).is_some_and(|range| range.start <= at) {
+                link.unseen = true;
+                link.editable = false;
+            }
+        }
     }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {

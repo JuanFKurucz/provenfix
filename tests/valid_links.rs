@@ -770,22 +770,28 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
 
 /// <https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions>
 #[tokio::test]
-async fn formulas_hold_no_links() {
-    let source = "The mean $E[X](t)$ grows.\n\n$$\nf[n](x) = 1\n$$\n";
-    let (found, _) = outcome("a.md", source).await;
-    assert_eq!(found, [""; 0]);
-    // A price is no formula.
-    let source = "From $5 [x](y) to $6, or $5 [x](z).\n";
-    let (found, _) = outcome("a.md", source).await;
-    assert_eq!(found, ["BROKEN 1 y", "BROKEN 1 z"]);
-    // Neither are names and prices that only the parser takes for one.
-    for source in [
-        "[$emit](gone.md) and [$on](a.md)\n",
-        "It costs $5 ([x](gone.md)) or ($6).\n",
-        "Set $HOME, see [x](gone.md) ($PATH).\n",
-        "From $5, see [x](gone.md), was US$8.\n",
+async fn a_link_in_a_formula_is_not_called_broken() {
+    for (source, expected) in [
+        ("The mean $E[X](t)$ grows.\n", "UNVERIFIED 1 t"),
+        ("$$\nf[n](t) = 1\n$$\n", "UNVERIFIED 2 t"),
+        ("|a|\n|-|\n|$E[X](t)$|\n", "UNVERIFIED 3 t"),
+        (">$f[n](t)$ grows.\n", "UNVERIFIED 1 t"),
+        ("**$f[n](t)$**\n", "UNVERIFIED 1 t"),
+        // A repair is not suggested either.
+        ("$f[n](#Set_up)$\n\n## Set up\n", "UNVERIFIED 1 #Set_up"),
+        // A price is no formula, and neither is a name.
+        ("From $5 [x](t) to $6.\n", "BROKEN 1 t"),
+        ("[$emit](t) and [$on](https://a.example)\n", "BROKEN 1 t"),
+        ("It costs $5 ([x](t)) or ($6).\n", "BROKEN 1 t"),
+        ("Set $HOME, see [x](t) ($PATH).\n", "BROKEN 1 t"),
+        ("Set $HOME, see [x](t) (${PATH}).\n", "BROKEN 1 t"),
+        ("Set $x, see [x](t) ($_GET).\n", "BROKEN 1 t"),
+        ("Use $$HOME, see [x](t), and $$PATH.\n", "BROKEN 1 t"),
+        ("From $5, see [x](t), was US$8.\n", "BROKEN 1 t"),
+        // What comes after a formula is text again.
+        ("The mean $E$ is in [x](t).\n", "BROKEN 1 t"),
     ] {
         let (found, _) = outcome("a.md", source).await;
-        assert_eq!(found, ["BROKEN 1 gone.md"], "{source}");
+        assert_eq!(found, [expected], "{source}");
     }
 }
