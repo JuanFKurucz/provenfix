@@ -1,0 +1,13 @@
+{
+  "about": "The description of an image is shown as text, so there is no link to repair.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Set_up",
+      "kind": "reference",
+      "answer": "fine"
+    }
+  ]
+}

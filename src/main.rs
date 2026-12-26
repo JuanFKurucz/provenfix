@@ -52,7 +52,7 @@ enum Command {
         #[arg(long)]
         quality: bool,
     },
-    /// Show the rewrite of links for which the replacement is proven. Only
+    /// Show the suggested repairs: links whose replacement passes the checks. Only
     /// `--write` changes files.
     Fix {
         #[command(flatten)]

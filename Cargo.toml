@@ -2,6 +2,7 @@
 name = "provenfix"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 license = "MIT"
 description = "Code and documentation quality tool. Its first feature fixes broken documentation links it can prove."
 readme = "README.md"
