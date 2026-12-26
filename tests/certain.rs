@@ -124,6 +124,7 @@ async fn plain_pages_are_repaired() {
         "Run `x` and see ",
         "[![CI](https://a.example/b.svg)](https://a.example/)\n\n",
         "![shot](https://a.example/b.png)\n\n",
+        "[![CI][badge]][ci]\n\n",
         "Imported from\nfrom here.\n\n",
         "- costs $5\n- ",
         "\u{1f680} Start: ",
@@ -163,8 +164,8 @@ async fn a_link_that_readers_do_not_see_is_not_changed() {
     for page in [
         "[](#Set_up)",
         "[ ](#Set_up)",
-        "[][y]\n\n[y]: #Set_up",
-        "Text.[^1]\n\n[^1]: See [x][y].\n\n[y]: #Set_up",
+        "See [][y]\n\n[y]: #Set_up",
+        "Some text.[^1]\n\n[^1]: See [x][y].\n\n[y]: #Set_up",
     ] {
         let report = check(&[("a.md", &format!("{page}{HEADING}"))]).await;
         assert_eq!(labels(&report), ["UNCERTAIN"], "{page}");
@@ -175,7 +176,12 @@ async fn a_link_that_readers_do_not_see_is_not_changed() {
 #[tokio::test]
 async fn a_page_that_may_be_joined_with_another_is_not_changed() {
     let link = format!("[x](#Set_up){HEADING}");
-    for name in ["includes/a.md", "docs/_partials/a.md", "Snippets/b/a.md"] {
+    for name in [
+        "includes/a.md",
+        "docs/_partials/a.md",
+        "docs/_reusables/a.md",
+        "Snippets/b/a.md",
+    ] {
         let report = check(&[(name, &link)]).await;
         assert_eq!(labels(&report), ["UNVERIFIED"], "{name}");
         let other = format!("[x]({name}#Set_up)\n");
@@ -187,6 +193,8 @@ async fn a_page_that_may_be_joined_with_another_is_not_changed() {
     assert_eq!(labels(&report), ["UNVERIFIED"]);
     let report = check(&[("docs/includes.md", &link)]).await;
     assert_eq!(labels(&report), ["FIX"]);
+    let code = "Uses `std::include_str!` here.\n\n[x](#gone)\n";
+    assert_eq!(labels(&check(&[("a.md", code)]).await), ["BROKEN"]);
 }
 
 /// The place is plain, but the anchor may not be the right one.

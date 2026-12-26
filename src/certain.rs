@@ -364,6 +364,7 @@ fn is_mark(line: &str) -> bool {
         && !text.starts_with("http")
         && !text.contains(['|', '<'])
         && !text.contains("](")
+        && !text.contains("][")
 }
 
 /// The text after the marks of quotes, lists and tasks.
@@ -470,8 +471,9 @@ fn closes_link(after: &str) -> bool {
         Some('(') if title => ')',
         _ => return rest.starts_with(')'),
     };
+    // In a table a `|` ends the cell, and the link with it.
     rest[1..].split_once(end).is_some_and(|(title, rest)| {
-        !title.contains(['\\', '(']) && rest.trim_start().starts_with(')')
+        !title.contains(['\\', '(', '|']) && rest.trim_start().starts_with(')')
     })
 }
 
@@ -492,6 +494,10 @@ fn is_plain_link(before: &str) -> bool {
         if depth == 0 {
             // Readers see no link without a text.
             return !text[..at].ends_with('!') && !text[at + 1..].trim().is_empty();
+        }
+        // With a link inside, the outer one is only text. An image may be inside.
+        if c == '[' && !text[..at].ends_with('!') {
+            return false;
         }
     }
     false

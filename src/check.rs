@@ -608,20 +608,14 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
 
 /// Whether other pages may include the file, by its name or that of a folder.
 fn is_part(file: &Path) -> bool {
-    const FOLDERS: [&str; 7] = [
-        "includes",
-        "partials",
-        "snippets",
-        "reusables",
-        "_includes",
-        "_partials",
-        "_snippets",
-    ];
+    const FOLDERS: [&str; 4] = ["includes", "partials", "snippets", "reusables"];
     let name = |part: &std::ffi::OsStr| part.to_string_lossy().to_ascii_lowercase();
     file.file_name().is_some_and(|n| name(n).starts_with('_'))
-        || file
-            .parent()
-            .is_some_and(|folders| folders.iter().any(|f| FOLDERS.contains(&name(f).as_str())))
+        || file.parent().is_some_and(|folders| {
+            folders
+                .iter()
+                .any(|f| FOLDERS.contains(&name(f).trim_start_matches('_')))
+        })
 }
 
 /// Checks a link to a file in the tree, including its heading anchor.

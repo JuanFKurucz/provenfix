@@ -1250,6 +1250,7 @@ async fn only_a_link_that_ends_is_changed() {
         (" \"The title\"", false),
         (" extra)", false),
         (" \"The title\" extra)", false),
+        (" \"The | title\")", false),
     ] {
         for (open, close) in [("", ""), ("<", ">")] {
             let page = format!("See [x]({open}{url}{close}{after}\n");
@@ -1264,4 +1265,14 @@ async fn only_a_link_that_ends_is_changed() {
             assert!(expected, "{page}: {verdict:?}");
         }
     }
+    // A link in the text of another one leaves the outer one as text.
+    let page = format!("See [a [b](a.md) c]({url}) here.\n");
+    let report = run(tree(&[("a.md", &page)]).path(), options())
+        .await
+        .unwrap();
+    let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
+    assert!(
+        matches!(verdicts[..], [Verdict::Uncertain(_)]),
+        "{verdicts:?}"
+    );
 }
