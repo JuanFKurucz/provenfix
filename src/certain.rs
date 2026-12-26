@@ -489,6 +489,8 @@ fn is_plain_link(before: &str) -> bool {
         match c {
             ']' => depth += 1,
             '[' => depth -= 1,
+            // In a table it ends the cell, and the link with it.
+            '|' => return false,
             _ => {}
         }
         if depth == 0 {
