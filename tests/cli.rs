@@ -124,24 +124,6 @@ fn preview_patch_preserves_literal_filenames() {
     assert_eq!(fs::read(nested).unwrap(), original);
 }
 
-/// `similar` ends a line at a lone carriage return and Git does not.
-#[test]
-fn the_patch_of_a_line_with_a_carriage_return_applies() {
-    let dir = TempDir::new().unwrap();
-    let source = "# One Two\n\nold line\rstill the same git line\n[x](#One_Two)\r\nend";
-    fs::write(dir.path().join("a.md"), source).unwrap();
-    let preview = run(dir.path(), &["fix"]);
-    fs::write(dir.path().join("p.diff"), &preview.stdout).unwrap();
-    let applied = Command::new("git")
-        .args(["-c", "core.autocrlf=false", "apply", "p.diff"])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(applied.status.success(), "{applied:?}");
-    let after = fs::read_to_string(dir.path().join("a.md")).unwrap();
-    assert_eq!(after, source.replace("#One_Two", "#one-two"));
-}
-
 /// What was found and why must not get lost when a document cannot be written.
 #[test]
 fn a_failed_write_still_shows_the_report() {

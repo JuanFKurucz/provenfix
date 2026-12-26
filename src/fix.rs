@@ -272,4 +272,28 @@ mod tests {
         );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
     }
+
+    /// `similar` ends a line at a lone carriage return and Git does not.
+    #[test]
+    fn the_patch_of_a_line_with_a_carriage_return_applies() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "a\n\nold line\rstill the same git line\n[x](old)\r\nend";
+        let after = before.replace("(old)", "(new)");
+        fs::write(dir.path().join("a.md"), before).unwrap();
+        let patch = diff(&[Change {
+            file: Path::new("a.md"),
+            before,
+            after: after.clone(),
+            fixes: Vec::new(),
+        }]);
+        fs::write(dir.path().join("p.diff"), patch).unwrap();
+        let applied = std::process::Command::new("git")
+            .args(["-c", "core.autocrlf=false", "apply", "p.diff"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(applied.status.success(), "{applied:?}");
+        let now = fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(now, after);
+    }
 }
