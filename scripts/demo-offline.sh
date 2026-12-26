@@ -47,8 +47,8 @@ diff -u "$work/expected.diff" "$work/preview.diff" || fail 'patch differs from R
 diff -u "$work/check.report" "$work/preview.report" || fail 'preview report differs from check'
 diff -r "$work/original" "$work/fixture" || fail 'preview changed the fixture'
 
-printf '\nApply (provenfix fix)\n'
-"$binary" fix "$work/fixture" >"$work/apply.report"
+printf '\nApply (provenfix fix --write)\n'
+"$binary" fix --write "$work/fixture" >"$work/apply.report"
 diff -u "$work/check.report" "$work/apply.report" || fail 'apply report differs from check'
 diff -r "$work/expected" "$work/fixture" || fail 'apply did not produce exactly the proven repair'
 

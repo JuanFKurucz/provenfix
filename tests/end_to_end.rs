@@ -333,6 +333,10 @@ async fn private_addresses_are_never_requested() {
         let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
+    // The same for a link in a document.
+    let dir = tree(&[("a.md", &format!("[x](http://127.0.0.1:{port}/)\n"))]);
+    let report = run(dir.path(), strict()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Blocked(_)));
     assert!(s.received_requests().await.unwrap().is_empty());
 }
 
@@ -596,7 +600,10 @@ async fn local_links_and_minimal_edits() {
     let dir = tree(&[("README.md", readme), ("docs/guide.md", guide)]);
     let report = run(dir.path(), options()).await.unwrap();
     let text = report.render();
-    assert!(text.contains("2 fixable, 3 broken, 2 unverified"), "{text}");
+    assert!(
+        text.contains("1 fixable, 3 broken, 3 unverified (1 uncertain repairs)"),
+        "{text}"
+    );
 
     let changes = fix::changes(&report);
     let diff = fix::diff(&changes);
@@ -606,9 +613,8 @@ async fn local_links_and_minimal_edits() {
     );
     fix::write(dir.path(), &changes).unwrap();
     let after = fs::read_to_string(dir.path().join("README.md")).unwrap();
-    let expected = readme
-        .replace("#Getting_Started", "#getting-started")
-        .replace("guide.html#INSTALL", "guide.html#install");
+    // `#INSTALL` differs in upper case only, and some sites keep that.
+    let expected = readme.replace("#Getting_Started", "#getting-started");
     assert_eq!(after, expected);
 }
 
@@ -634,6 +640,65 @@ async fn one_changed_file_stops_every_write() {
     let now = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
     assert_eq!(now("a.md"), OWN);
     assert_eq!(now("z.md"), "edited meanwhile\n");
+}
+
+fn names(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_read_only_file_stops_every_write() {
+    let dir = tree(&[("a.md", OWN), ("b.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let locked = dir.path().join("b.md");
+    let open = fs::metadata(&locked).unwrap().permissions();
+    let mut closed = open.clone();
+    closed.set_readonly(true);
+    fs::set_permissions(&locked, closed).unwrap();
+    let result = fix::write(dir.path(), &fix::changes(&report));
+    // Windows cannot delete the folder otherwise.
+    fs::set_permissions(&locked, open).unwrap();
+    let why = result.unwrap_err().to_string();
+    assert!(why.starts_with("b.md"), "{why}");
+    assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md", "b.md"]);
+}
+
+/// A file that is replaced is whole at every moment, old or new. One that is
+/// emptied first is not, and a full disk leaves it that way.
+#[tokio::test]
+async fn a_document_is_replaced_and_not_emptied() {
+    use std::io::Read;
+    let dir = tree(&[("a.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let mut old = fs::File::open(dir.path().join("a.md")).unwrap();
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let mut text = String::new();
+    old.read_to_string(&mut text).unwrap();
+    assert_eq!(text, OWN);
+    assert_ne!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repaired_document_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in [0o600, 0o664, 0o755] {
+        let dir = tree(&[("a.md", OWN)]);
+        let file = dir.path().join("a.md");
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        fix::write(dir.path(), &fix::changes(&report)).unwrap();
+        assert_ne!(fs::read_to_string(&file).unwrap(), OWN);
+        let now = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(now & 0o7777, mode);
+    }
 }
 
 #[tokio::test]
@@ -669,7 +734,7 @@ async fn a_target_that_changed_stops_every_write() {
 
 #[tokio::test]
 async fn files_are_compared_after_the_proofs() {
-    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let link = "[x](b.md?x=1#One_Two)\n";
     let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
     let report = run(dir.path(), options()).await.unwrap();
     let changes = fix::changes(&report);
@@ -681,7 +746,7 @@ async fn files_are_compared_after_the_proofs() {
     fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
     let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
     assert!(
-        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        why.starts_with("a.md: the target of b.md?x=1#One_Two changed"),
         "{why}"
     );
 }
@@ -764,6 +829,256 @@ async fn names_reserved_for_examples_are_not_checked() {
 }
 
 #[tokio::test]
+async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
+    let page = |heading: &str, link: &str| format!("{heading}\n\n[x]({link})\n");
+    let mkdocs = ("mkdocs.yml", "site_name: x\n");
+    let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let inline = ("mkdocs.yml", "x: [{toc: {separator: \"_\"}}]\n");
+    let inherit = ("mkdocs.yml", "INHERIT: ../base.yml\n");
+    let slugs = ("conf.py", "myst_heading_slug_func = f\n");
+    let prefix = ("_config.yml", "kramdown:\n  auto_id_prefix: h-\n");
+    let search = ("mkdocs.yml", "- search:\n    separator: '[\\s\\-]+'\n");
+    let none = ("other.txt", "");
+    // An id in a form that is not read, on any site.
+    for (config, text, expected) in [
+        (
+            none,
+            page("## Set up\n{: #set_it}", "#set_it"),
+            "unverified",
+        ),
+        (none, page("## Set up {: .big #set_it}", "#set_it"), "fine"),
+        (none, page("(set_it)=\n## Set up", "#set_it"), "unverified"),
+        (
+            none,
+            page("## Set up <!-- #set_it -->", "#set_it"),
+            "unverified",
+        ),
+        (none, page("[](){#set_it}", "#set_it"), "unverified"),
+        // The link itself declares nothing, and neither does another attribute.
+        (none, page("<a data-id=set_it></a>", "#set_it"), "broken"),
+        (none, page("## Set up", "#set_it"), "broken"),
+        (
+            none,
+            "## Set up\n\n[x][r]\n\n[r]: #set_it\n".into(),
+            "broken",
+        ),
+        // Other generators may build the page.
+        (none, page("## 1. Install", "#_1-install"), "unverified"),
+        (none, page("## Vue.js", "#vue-js"), "unverified"),
+        // Letters that they write in different ways.
+        (
+            mkdocs,
+            page("## Instalaci\u{f3}n", "#instalacion"),
+            "unverified",
+        ),
+        (none, page("## Instalaci\u{f3}n", "#instalacion"), "broken"),
+        (mkdocs, page("## Install", "#gone"), "broken"),
+        // Settings of the site.
+        (settings, page("## Set up", "#set_up"), "unverified"),
+        (settings, page("## Set up", "#gone"), "unverified"),
+        (search, page("## Set up", "#gone"), "broken"),
+        (inline, page("## Set up", "#set_up"), "unverified"),
+        (inherit, page("## Set up", "#set_up"), "unverified"),
+        (prefix, page("## Set up", "#h-set-up"), "unverified"),
+        // Content of another file.
+        (none, page("-8<- \"p.md\"", "#gone"), "unverified"),
+        (none, page("::include{file=p.md}", "#gone"), "unverified"),
+        (
+            none,
+            page("{%-\n  include-markdown \"p.md\"\n%}", "#gone"),
+            "unverified",
+        ),
+        (none, page("{!p.md!}", "#gone"), "unverified"),
+        (none, page("[p](a.md ':include')", "#gone"), "unverified"),
+        (none, page("`include` is a word", "#gone"), "broken"),
+        // Anywhere in the text. In a sample a generator may still read it.
+        (
+            none,
+            page("Intro {% include p.md %}", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- a\n- b {{< include p.md >}} c", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("Intro {%\n  include p.md\n%}", "#gone"),
+            "unverified",
+        ),
+        (none, page("Intro {!p.md!}", "#gone"), "unverified"),
+        (none, page("Intro {{#include p.md}}", "#gone"), "unverified"),
+        (
+            none,
+            page("Intro <!--#include p.md -->", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("See [!INCLUDE [p](a.md)]", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("Write `{% include p.md %}` there.", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("```\n{% include p.md %}\n```", "#gone"),
+            "unverified",
+        ),
+        (none, page("```{include} p.md\n```", "#gone"), "unverified"),
+        (none, page("What {we} include", "#gone"), "broken"),
+        (none, page("## Files {#include-files}", "#gone"), "broken"),
+        (
+            none,
+            page("`p.md`: [p](a.md ':include')", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("!!! note\n\n    --8<-- \"p.md\"", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("=== \"A\"\n\n    {!p.md!}", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- ```{include} p.md\n  ```", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- :::{include} p.md\n  :::", "#gone"),
+            "unverified",
+        ),
+        (none, page("Set { include: true } here.", "#gone"), "broken"),
+        (
+            none,
+            page("<a b={{ include: ['a'] }}></a>", "#gone"),
+            "broken",
+        ),
+        (none, page("Show {!open && 1} here.", "#gone"), "broken"),
+        // A heading or an id that only a code sample has: it is never proposed,
+        // and a link to it is reported.
+        (
+            none,
+            page(
+                "{% highlight md %}\n# Set up\n{% endhighlight %}",
+                "#Set_up",
+            ),
+            "broken",
+        ),
+        (
+            none,
+            page(
+                "{% highlight md %}\n# Set up\n{% endhighlight %}",
+                "#set-up",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            page(
+                "<div>\n{% highlight html %}\n<a id=\"b\"></a>\n{% endhighlight %}\n</div>",
+                "#b",
+            ),
+            "unverified",
+        ),
+        // Where the tags mean nothing, both headings have a number.
+        (
+            none,
+            page(
+                "{% highlight md %}\n\n# Set up\n\n{% endhighlight %}\n\n## Set up",
+                "#set-up-1",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            "{% highlight md %}\n[x](#gone)\n{% endhighlight %}\n".into(),
+            "unverified",
+        ),
+        // Without an end the tag may be only text, and the heading is shown.
+        (
+            none,
+            page("{% highlight md %}\n\n# Set up\n", "#set-up"),
+            "fine",
+        ),
+        (
+            none,
+            page(
+                "{{< highlight md >}}\n<a id=\"set-up\"></a>\n{{< /highlight >}}",
+                "#set-up",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            page("```\n{% highlight a %}\n```\n\n## Set up", "#set-up"),
+            "fine",
+        ),
+        (none, page("We\nimport it from p.md", "#gone"), "broken"),
+        (slugs, page("## Set up", "#Set_up"), "unverified"),
+        (none, page("} from './p.mdx'", "#gone"), "unverified"),
+        (none, page("We include tests.", "#gone"), "broken"),
+        (none, page("::: {.code}\n:::", "#gone"), "broken"),
+        (none, page("Copy it from [b](a.md).", "#gone"), "broken"),
+        // Words that are no attributes.
+        (none, page("Set name = value", "#gone"), "broken"),
+        // After a tag nobody can tell, so the link is listed, and never dropped.
+        (
+            none,
+            page("<b>x</b>\n\nSet name = value", "#gone"),
+            "unverified",
+        ),
+        (none, page("<b>x</b>", "#gone"), "broken"),
+        (
+            none,
+            page("+++\nname = \"x\"\n+++\n\n<b>x</b>", "#gone"),
+            "broken",
+        ),
+        // A route of an application.
+        (none, page("## Guide", "#/guide"), "unverified"),
+        (none, page("## Guide", "#!/guide"), "unverified"),
+        // Nobody uses the definition.
+        (none, "# Set up\n\n[r]: #Set_up\n".into(), "fine"),
+        (
+            none,
+            "# Set up\n\n![x][r]\n\n[r]: #Set_up\n".into(),
+            "broken",
+        ),
+    ] {
+        let dir = tree(&[config, ("a.md", &text)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let found: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|f| match f.verdict {
+                Verdict::Broken(_) => "broken",
+                Verdict::Unverified(_) => "unverified",
+                _ => "other",
+            })
+            .collect();
+        let expected = if expected == "fine" {
+            vec![]
+        } else {
+            vec![expected]
+        };
+        assert_eq!(
+            found, expected,
+            "{} {text}: {:?}",
+            config.0, report.findings
+        );
+    }
+}
+
+#[tokio::test]
 async fn allowed_prefixes_are_left_alone() {
     let s = MockServer::start().await;
     let options = Options {
@@ -809,8 +1124,25 @@ fn command_line_exit_codes_and_diff() {
     let diff = String::from_utf8(dry.stdout).unwrap();
     assert!(diff.starts_with("--- a/a.md\n+++ b/a.md\n"), "{diff}");
     assert!(diff.contains("+[x](#one-two)"));
-    assert_eq!(go(&["fix"]).status.code(), Some(0));
+    assert!(dry.stderr.starts_with(b"FIX a.md:3\n"));
+    // Without an option it shows the same, writes nothing and says how to write.
+    let shown = go(&["fix"]);
+    assert_eq!(shown.status.code(), Some(0));
+    assert_eq!(String::from_utf8(shown.stdout).unwrap(), diff);
+    let report = String::from_utf8(shown.stderr).unwrap();
+    let hint = report.strip_prefix(std::str::from_utf8(&dry.stderr).unwrap());
+    assert!(hint.unwrap().contains("--write"), "{report}");
+    assert_eq!(go(&["fix", "--dry-run", "--write"]).status.code(), Some(2));
+    assert_eq!(go(&["check"]).status.code(), Some(1));
+    let written = go(&["fix", "--write"]);
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(written.stdout, dry.stderr);
+    assert!(written.stderr.is_empty());
     assert_eq!(go(&["check"]).status.code(), Some(0));
+    // With nothing to write there is no hint.
+    let shown = go(&["fix"]);
+    assert!(shown.stdout.is_empty());
+    assert!(!String::from_utf8(shown.stderr).unwrap().contains("--write"));
     assert_eq!(go(&["check", "no-such-dir"]).status.code(), Some(2));
     assert_eq!(go(&["check", "--allow", ""]).status.code(), Some(2));
 }
@@ -829,27 +1161,93 @@ fn hostile_text_is_neutralised_in_reports() {
 }
 
 #[tokio::test]
-async fn addresses_of_a_local_network_are_not_checked() {
-    let source = "Open http://myserver:PORT/ui or http://jenkins/ or <http://nas:8080/x>.\n";
-    let report = run(tree(&[("a.md", source)]).path(), options())
-        .await
-        .unwrap();
-    assert_eq!(
-        (report.findings.len(), report.external),
-        (0, 0),
-        "{:?}",
-        report.findings
-    );
-    // Written twice, the scheme is taken for a host.
-    let source = "[x](https://https://a.b/c)\n";
-    let report = run(tree(&[("a.md", source)]).path(), Options::default())
-        .await
-        .unwrap();
-    assert_eq!(report.external, 1);
-    // An address with dots is checked, also one that is a number.
-    let source = "http://1.2.3:PORT/x <http://[::1]/>\n";
-    let report = run(tree(&[("a.md", source)]).path(), Options::default())
-        .await
-        .unwrap();
-    assert_eq!(report.findings.len(), 2, "{:?}", report.findings);
+async fn a_link_to_one_of_two_files_is_broken_only_if_both_are() {
+    for (second, expected) in [("## Other\n", true), ("## Usage\n", false)] {
+        let dir = tree(&[
+            ("a.md", "[x](guide#usage)\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", second),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        assert_eq!(
+            matches!(verdict, Verdict::Broken(_)),
+            expected,
+            "{verdict:?}"
+        );
+        assert!(!matches!(verdict, Verdict::Fix { .. }));
+    }
+}
+
+#[tokio::test]
+async fn a_link_to_one_of_three_files_is_broken_only_if_all_are() {
+    for (third, expected) in [("## Other\n", true), ("## Usage\n", false)] {
+        let dir = tree(&[
+            ("a.md", "[x](guide.html#usage)\n"),
+            ("guide.html.md", "## Guide\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", third),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let broken = matches!(verdict, Verdict::Broken(_));
+        assert_eq!(broken, expected, "{verdict:?}");
+    }
+    // The path may start at another folder, also when it can mean two files.
+    for (git, expected) in [(".git/HEAD", true), ("other", false)] {
+        let dir = tree(&[
+            (git, ""),
+            ("a.md", "[x](/guide#usage)\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", "## Guide\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let broken = matches!(verdict, Verdict::Broken(_));
+        assert_eq!(broken, expected, "{git}: {verdict:?}");
+    }
+}
+
+#[tokio::test]
+async fn settings_are_found_up_to_the_top_of_the_repository() {
+    let dir = tree(&[
+        ("mkdocs.yml", "- toc:\n    separator: \"_\"\n"),
+        (".git/HEAD", ""),
+        ("docs/en/a.md", "[x](#set_up)\n\n## Set up\n"),
+    ]);
+    let report = run(&dir.path().join("docs/en"), options()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+}
+
+#[tokio::test]
+async fn long_lines_of_signs_are_read_in_linear_time() {
+    let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
+    let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
+    for text in [signs, tags] {
+        let dir = tree(&[("a.md", &text)]);
+        let start = std::time::Instant::now();
+        run(dir.path(), options()).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(30));
+    }
+}
+
+#[tokio::test]
+async fn a_host_of_a_local_network_is_not_requested() {
+    for (url, listed) in [
+        ("http://jenkins/", true),
+        ("http://NAS:8080/x", true),
+        ("https://wiki./x", true),
+        // Written twice, the scheme is taken for a host.
+        ("https://https://a.b/c", false),
+        ("http://www/x", false),
+        // Neither of these is a name.
+        ("http://[::1]/x", false),
+        ("http://2130706433/x", false),
+        ("http://jenkins:PORT/x", false),
+    ] {
+        let verdict = check_one(Options::default(), url).await;
+        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
+        assert_eq!(local, listed, "{url}: {verdict:?}");
+        assert_ne!(verdict, Verdict::Ok, "{url}");
+    }
 }

@@ -1,0 +1,13 @@
+{
+  "about": "docsify puts p.md in the page, with the anchor of the link.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#Set_up",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

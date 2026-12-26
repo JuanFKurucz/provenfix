@@ -21,6 +21,9 @@ pub enum Verdict {
     Broken(String),
     /// The check was inconclusive (rate limit, server error, timeout).
     Unverified(String),
+    /// A replacement was found, but it is not certain that it is right, or that
+    /// the text is a link. It is listed as unverified.
+    Uncertain(String),
     /// The security policy refused to request it.
     Blocked(String),
     /// Works, but something is worth a human look.
@@ -89,7 +92,7 @@ impl Report {
         let mut blocked = 0;
         for finding in &self.findings {
             match finding.verdict {
-                Verdict::Unverified(_) => unverified += 1,
+                Verdict::Unverified(_) | Verdict::Uncertain(_) => unverified += 1,
                 Verdict::Blocked(_) => blocked += 1,
                 _ => {}
             }
@@ -108,7 +111,7 @@ impl Report {
                 let (kind, label, detail) = match &finding.verdict {
                     Verdict::Fix { evidence, .. } => (0, "FIX", evidence),
                     Verdict::Broken(why) => (1, "BROKEN", why),
-                    Verdict::Unverified(why) => (2, "UNVERIFIED", why),
+                    Verdict::Unverified(why) | Verdict::Uncertain(why) => (2, "UNVERIFIED", why),
                     Verdict::Blocked(why) => (3, "BLOCKED", why),
                     Verdict::Notice(why) => (4, "NOTE", why),
                     Verdict::Ok => continue,
@@ -134,10 +137,13 @@ impl Report {
             let _ = writeln!(out, "SKIPPED {file}\n  {}", clean(why));
         }
         let [fixes, broken, unverified, blocked, notes] = counts;
+        let uncertain = |f: &&Finding| matches!(f.verdict, Verdict::Uncertain(_));
+        let uncertain = self.findings.iter().filter(uncertain).count();
         let _ = writeln!(
             out,
             "{} files, {} links, {} distinct external URLs: {fixes} fixable, {broken} broken, \
-             {unverified} unverified, {blocked} blocked, {notes} notes, {} files skipped",
+             {unverified} unverified ({uncertain} uncertain repairs), {blocked} blocked, \
+             {notes} notes, {} files skipped; unverified links fail only with check --strict",
             self.files,
             self.links,
             self.external,

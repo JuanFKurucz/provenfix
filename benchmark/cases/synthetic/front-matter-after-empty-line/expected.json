@@ -1,0 +1,13 @@
+{
+  "about": "Hugo skips the empty line, so the text is data of the page.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#Set_up",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

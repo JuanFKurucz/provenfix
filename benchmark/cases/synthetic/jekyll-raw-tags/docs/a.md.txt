@@ -1,0 +1,5 @@
+{% raw %}{% highlight a %}{% endraw %}
+
+[x](#gone)
+
+{% raw %}{% endhighlight %}{% endraw %}
