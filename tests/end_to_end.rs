@@ -1242,6 +1242,8 @@ async fn only_a_link_that_ends_is_changed() {
         (")", true),
         (" )", true),
         (" \"The title\")", true),
+        (" \"The (new) title\")", true),
+        (" 'see ](x)')", true),
         ("\n'The title' ).", true),
         (" (The title)) and (b)", true),
         ("", false),
@@ -1251,6 +1253,7 @@ async fn only_a_link_that_ends_is_changed() {
         (" extra)", false),
         (" \"The title\" extra)", false),
         (" \"The | title\")", false),
+        (" (The (new title))", false),
     ] {
         for (open, close) in [("", ""), ("<", ">")] {
             let page = format!("See [x]({open}{url}{close}{after}\n");

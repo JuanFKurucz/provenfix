@@ -473,7 +473,8 @@ fn closes_link(after: &str) -> bool {
     };
     // In a table a `|` ends the cell, and the link with it.
     rest[1..].split_once(end).is_some_and(|(title, rest)| {
-        !title.contains(['\\', '(', '|']) && rest.trim_start().starts_with(')')
+        let inner = end == ')' && title.contains('(');
+        !inner && !title.contains(['\\', '|']) && rest.trim_start().starts_with(')')
     })
 }
 
