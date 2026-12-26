@@ -4,7 +4,7 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
     if !is_suite(file) {
         return;
     }
-    let mut js = Tokens(&file.text, false);
+    let mut js = Tokens(&file.text, false, false);
     let mut previous = "";
     let mut line = 1;
     loop {
@@ -97,9 +97,10 @@ fn focused(word: &str, mut js: Tokens<'_>) -> bool {
 }
 
 /// The rest of the text, and whether `/` divides there. After signs and words that
-/// need a value it opens a regular expression.
+/// need a value it opens a regular expression. Last, whether a `.` came before: in
+/// `x.in / 2` the word is a name.
 #[derive(Clone, Copy)]
-struct Tokens<'a>(&'a str, bool);
+struct Tokens<'a>(&'a str, bool, bool);
 
 impl<'a> Tokens<'a> {
     // Return only the opening delimiter of a literal. Never inspect its contents as code.
@@ -115,6 +116,7 @@ impl<'a> Tokens<'a> {
             }
         }
         let divides = std::mem::replace(&mut self.1, true);
+        let member = std::mem::replace(&mut self.2, false);
         if self.0.starts_with('/') && !divides {
             let (mut escaped, mut class) = (false, false);
             let end = self.0[1..]
@@ -162,6 +164,10 @@ impl<'a> Tokens<'a> {
         };
         let (token, rest) = self.0.split_at(end);
         self.0 = rest;
+        self.2 = token == ".";
+        if member && identifier(first) {
+            return token;
+        }
         // Others, such as `}` and `<`, also come before `/` in JSX.
         self.1 = !matches!(
             token,
@@ -238,6 +244,7 @@ describe.only("suite", () => {
             "i++ / 2; const s = \"a/b\";\ntest.only('x', run);",
             "const a = b! / 2; const s = \"a/b\";\ntest.only('x', run);",
             "const a = b!/2; const s = \"a/b\";\ntest.only('x', run);",
+            "const n = x.in / 2; const s = \"a/b\";\ntest.only('x', run);",
             "if (!/don't/.test(s)) {}\ntest.only('x', run);",
             "const a = ! /don't/.test(s);\ntest.only('x', run);",
             "r(<Input v={v} /><Link to=\"/home\">x</Link>);\ntest.only('x', run);",

@@ -40,6 +40,8 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
 fn without_comments(text: &str) -> String {
     let mut out = text.as_bytes().to_vec();
     let mut comma = None;
+    // Whether a value ends right before.
+    let mut value = false;
     let mut at = 0;
     while at < out.len() {
         let rest = &text.as_bytes()[at..];
@@ -73,16 +75,24 @@ fn without_comments(text: &str) -> String {
                 });
                 at += end.map_or(rest.len(), |end| end + 2);
                 comma = None;
+                value = true;
                 continue;
             }
-            b',' => comma = Some(at),
+            b',' => {
+                comma = value.then_some(at);
+                value = false;
+            }
             b'}' | b']' => {
                 if let Some(comma) = comma.take() {
                     out[comma] = b' ';
                 }
+                value = true;
             }
             byte if byte.is_ascii_whitespace() => {}
-            _ => comma = None,
+            byte => {
+                comma = None;
+                value = !matches!(byte, b'{' | b'[' | b':');
+            }
         }
         at += 1;
     }
@@ -271,6 +281,8 @@ mod tests {
             ("{\n// x\n\"a\": {}\n\"b\": 1 }", "JSON001", 4),
             ("{ \"a\": 1, /* x\n*/ \"a\": 2 }", "JSON002", 2),
             ("[1,\n,]", "JSON001", 2),
+            ("[,]", "JSON001", 1),
+            ("{ \"a\": {\n,} }", "JSON001", 2),
             ("{}\n/* open", "JSON001", 2),
         ] {
             let found = issues("turbo.json", text);
