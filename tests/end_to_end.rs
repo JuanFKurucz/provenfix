@@ -1230,3 +1230,38 @@ async fn long_lines_of_signs_are_read_in_linear_time() {
         assert!(start.elapsed() < Duration::from_secs(30));
     }
 }
+
+/// Text that only starts like a link is not one.
+#[tokio::test]
+async fn only_a_link_that_ends_is_changed() {
+    let s = MockServer::start().await;
+    reply(&s, "/a", moved(301, "/a/")).await;
+    reply(&s, "/a/", ok()).await;
+    let url = format!("{}/a", s.uri());
+    for (after, fixed) in [
+        (")", true),
+        (" )", true),
+        (" \"The title\")", true),
+        ("\n'The title' ).", true),
+        (" (The title)) and (b)", true),
+        ("", false),
+        (" and more text.", false),
+        (" (b)", false),
+        (" \"The title\"", false),
+        (" extra)", false),
+        (" \"The title\" extra)", false),
+    ] {
+        for (open, close) in [("", ""), ("<", ">")] {
+            let page = format!("See [x]({open}{url}{close}{after}\n");
+            let report = run(tree(&[("a.md", &page)]).path(), options())
+                .await
+                .unwrap();
+            let verdict = &report.findings[0].verdict;
+            let expected = match fixed {
+                true => matches!(verdict, Verdict::Fix { .. }),
+                false => matches!(verdict, Verdict::Uncertain(_)),
+            };
+            assert!(expected, "{page}: {verdict:?}");
+        }
+    }
+}

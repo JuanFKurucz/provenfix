@@ -200,7 +200,11 @@ impl Page {
             return block.doubt;
         }
         let before = &source[block.range.start..range.start];
-        let before = before.strip_suffix('<').unwrap_or(before);
+        let after = &source[range.end..block.range.end];
+        let (before, after) = match before.strip_suffix('<') {
+            Some(before) => (before, after.strip_prefix('>')),
+            None => (before, Some(after)),
+        };
         if let Some(name) = before.trim_end_matches(' ').strip_suffix("]:") {
             // A label has at most 999 characters.
             let mut last = name.char_indices().rev().take(1000);
@@ -214,7 +218,8 @@ impl Page {
                     .then_some("no link in plain text uses the definition"),
             };
         }
-        (!is_plain_link(before)).then_some("it is not written as a plain Markdown link")
+        let plain = is_plain_link(before) && after.is_some_and(closes_link);
+        (!plain).then_some("it is not written as a plain Markdown link")
     }
 
     /// Why `new` may not be what a link to `wanted` in this page means. A second,
@@ -412,6 +417,20 @@ fn is_plain(line: &str) -> bool {
         && !note
         && !line.contains(char::is_control)
         && !signs.iter().any(|sign| line.contains(sign))
+}
+
+/// Whether the text after an address is the end of a link: `)`, or a title and `)`.
+fn closes_link(after: &str) -> bool {
+    let rest = after.trim_start();
+    let title = rest.len() < after.len();
+    let end = match rest.chars().next() {
+        Some(quote @ ('"' | '\'')) if title => quote,
+        Some('(') if title => ')',
+        _ => return rest.starts_with(')'),
+    };
+    rest[1..].split_once(end).is_some_and(|(title, rest)| {
+        !title.contains(['\\', '(']) && rest.trim_start().starts_with(')')
+    })
 }
 
 /// Whether the text before an address, from the start of its paragraph, ends in
