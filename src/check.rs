@@ -229,8 +229,8 @@ fn scan(
     baseline: Option<&Tree<'_>>,
 ) -> Result<Report, Error> {
     let mut report = Report::default();
-    let mut anchors = HashMap::new();
-    let mut old_anchors = HashMap::new();
+    let mut cache = Cache::default();
+    let mut old_cache = Cache::default();
     let root = tree.root();
 
     for path in paths {
@@ -278,10 +278,10 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = local(tree, &path, &link.url, link.editable, &mut anchors);
+                let verdict = local(tree, &path, &link.url, link.editable, &mut cache);
                 if let Some(old) = baseline
                     && (verdict == Verdict::Ok
-                        || local(old, &path, &link.url, false, &mut old_anchors) != Verdict::Ok)
+                        || local(old, &path, &link.url, false, &mut old_cache) != Verdict::Ok)
                 {
                     continue;
                 }
@@ -448,6 +448,14 @@ fn is_placeholder(url: &str) -> bool {
     })
 }
 
+/// What was read for earlier links.
+#[derive(Default)]
+pub(crate) struct Cache {
+    anchors: HashMap<PathBuf, Option<Anchors>>,
+    /// Whether a site generator builds the pages of a folder.
+    sites: HashMap<PathBuf, bool>,
+}
+
 /// Whether the documents, as they are now, still give this repair to a local
 /// link of `file`. Web addresses are not requested again.
 pub(crate) fn still_proven(
@@ -455,7 +463,7 @@ pub(crate) fn still_proven(
     file: &Path,
     url: &str,
     new: &str,
-    cache: &mut HashMap<PathBuf, Option<Anchors>>,
+    cache: &mut Cache,
 ) -> bool {
     is_web(url)
         || matches!(local(&Tree::Disk(root), file, url, true, cache), Verdict::Fix { new: now, .. } if now == new)
@@ -636,7 +644,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
 
 /// The page that `path` leads to from the address of `file` on a site. Many
 /// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
-fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str) -> Option<PathBuf> {
+fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<PathBuf> {
     let address = |file: &Path| match file.file_stem()?.to_str()? {
         "index" | "_index" | "README" => file.parent().map(Path::to_owned),
         _ => Some(file.with_extension("")),
@@ -652,17 +660,14 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str) -> Option<PathBuf> 
         }
     }
     let page = pages.into_iter().find(|page| tree.is_file(page))?;
-    generator(tree, file).found.then_some(page)
+    let folder = file.parent()?.to_owned();
+    let site = cache.sites.entry(folder);
+    site.or_insert_with(|| generator(tree, file).found)
+        .then_some(page)
 }
 
 /// Checks a link to a file in the tree, including its heading anchor.
-fn local(
-    tree: &Tree<'_>,
-    file: &Path,
-    url: &str,
-    editable: bool,
-    cache: &mut HashMap<PathBuf, Option<Anchors>>,
-) -> Verdict {
+fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Cache) -> Verdict {
     let root = tree.root();
     let (before, fragment) = match url.split_once('#') {
         Some((before, fragment)) => (before, Some(fragment)),
@@ -721,7 +726,7 @@ fn local(
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
-        } else if let Some(page) = page_of_address(tree, file, &path) {
+        } else if let Some(page) = page_of_address(tree, file, &path, cache) {
             Verdict::Unverified(format!(
                 "file not found, but it may be the address of {} on the site",
                 page.strip_prefix(root).unwrap_or(&page).display()
@@ -742,7 +747,7 @@ fn local(
             "#{wanted} may be a route of a page that runs as an application"
         ));
     }
-    let anchors = cache.entry(real.clone()).or_insert_with(|| {
+    let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
         let mut anchors = if has_extension(&real, &["mdx"]) {
             Anchors::of_mdx(&source)

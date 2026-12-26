@@ -1235,10 +1235,10 @@ async fn long_lines_of_signs_are_read_in_linear_time() {
 async fn an_address_of_the_site_is_not_a_missing_file() {
     let page = "[a](../b/) [b](../release-1.2/#x) [c](../../top) [d](../gone/) [e](LICENCE)\n";
     let files = [
-        ("docs/a.md", page),
-        ("docs/b.md", ""),
-        ("docs/release-1.2.md", ""),
-        ("top/index.md", ""),
+        ("docs/x/a.md", page),
+        ("docs/x/b.md", ""),
+        ("docs/x/release-1.2.md", ""),
+        ("docs/top/index.md", ""),
     ];
     for (settings, broken) in [
         ("mkdocs.yml", 2),
