@@ -1,0 +1,5 @@
+Open with <code>{% highlight a %}</code>.
+
+[x](#gone)
+
+Close with <code>{% endhighlight %}</code>.

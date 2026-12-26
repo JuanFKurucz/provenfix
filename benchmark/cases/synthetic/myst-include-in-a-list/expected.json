@@ -1,0 +1,13 @@
+{
+  "about": "MyST puts p.md in the list, with the anchor of the link.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 4,
+      "url": "#Set_up",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

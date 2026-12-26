@@ -34,8 +34,11 @@ bash scripts/check.sh supply-chain
 The central local CI runner publishes `local/ci-pr` for eligible pull
 requests into `main` and `local/ci-main` for `main`. Before merging, verify
 the local CI result and the independent review against the current PR head.
-GitHub Actions is disabled for this repository. Keep development checks local
-and leave publication of CI statuses to the central runner.
+GitHub Actions runs no checks on its own. Keep development checks local and
+leave publication of CI statuses to the central runner. The label `try-action`
+on a pull request runs the Action once in preview, on a page made for the trial.
+It runs the code of that pull request, so read it first. The label does nothing
+on a pull request from a fork. To run it again, remove the label and add it back.
 
 For a quick pre-commit check, run `bash scripts/check.sh staged` directly
 or call it from an existing hook. It checks staged whitespace and parses
