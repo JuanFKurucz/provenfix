@@ -477,51 +477,60 @@ fn is_plain(line: &str) -> bool {
         && !signs.iter().any(|sign| line.contains(sign))
 }
 
-/// Whether the lines above, in the same paragraph, are a heading or definitions.
-/// Below text, a definition is text as well.
+/// Whether the lines above, in the same paragraph, are a heading, a rule or
+/// definitions. Below text, a definition is text as well.
 fn may_define_below(above: &str) -> bool {
     // shortcut: a longer list of definitions is not certain, raise it if one turns up.
-    for line in above.lines().rev().take(1000) {
-        if heading(line).is_some() {
+    for (at, line) in above.lines().rev().take(1000).enumerate() {
+        let rule = |sign: char| line.len() > 2 && line.chars().all(|c| c == sign);
+        if heading(line).is_some() || rule('-') {
             return true;
         }
-        let definition = line
-            .trim_start_matches(' ')
-            .strip_prefix('[')
-            .filter(|name| !name.starts_with('^'))
-            .and_then(|name| name.split_once(']'))
-            .and_then(|(_, rest)| rest.strip_prefix(':'))
-            .is_some_and(|rest| {
-                // An address, and maybe a title.
-                let rest = rest.trim();
-                let one = !rest.is_empty() && !rest.contains(' ');
-                one || rest.ends_with(['"', '\'', ')'])
-            });
-        if !definition {
+        if rule('=') {
+            // It makes a heading of one line of text.
+            let mut titles = above.lines().rev().skip(at + 1);
+            let title = titles.next().filter(|_| titles.next().is_none());
+            return title.is_some_and(|line| !starts_block(line) && !is_definition(line));
+        }
+        if !is_definition(line) {
             return false;
         }
     }
     above.lines().nth(1000).is_none()
 }
 
+/// Whether a line is a whole definition: `[name]: address`, and maybe a title.
+fn is_definition(line: &str) -> bool {
+    line.trim_start_matches(' ')
+        .strip_prefix('[')
+        .filter(|name| !name.starts_with('^'))
+        .and_then(|name| name.split_once(']'))
+        .and_then(|(_, rest)| rest.strip_prefix(':'))
+        .is_some_and(|rest| {
+            let rest = rest.trim();
+            let one = !rest.is_empty() && !rest.contains(' ');
+            one || rest.ends_with(['"', '\'', ')'])
+        })
+}
+
 /// Whether the text after an address is the end of a link: `)`, or a title and `)`.
 /// With `rows`, it has to be on the same line.
 fn closes_link(after: &str, rows: bool) -> bool {
-    let after = match after.split_once('\n') {
-        Some((line, _)) if rows => line,
-        _ => after,
-    };
     let rest = after.trim_start();
     let title = rest.len() < after.len();
     let end = match rest.chars().next() {
-        Some(quote @ ('"' | '\'')) if title => quote,
-        Some('(') if title => ')',
-        _ => return rest.starts_with(')'),
+        Some(quote @ ('"' | '\'')) if title => Some(quote),
+        Some('(') if title => Some(')'),
+        _ => None,
     };
-    // In a table a `|` ends the cell, and the link with it.
-    rest[1..].split_once(end).is_some_and(|(title, rest)| {
-        !title.contains(['\\', '(', '|']) && rest.trim_start().starts_with(')')
-    })
+    let rest = match end.map(|end| rest[1..].split_once(end)) {
+        None => rest,
+        // In a table a `|` ends the cell, and the link with it.
+        Some(Some((title, rest))) if !title.contains(['\\', '(', '|']) => rest.trim_start(),
+        Some(_) => return false,
+    };
+    let read = &after[..after.len() - rest.len()];
+    rest.starts_with(')') && !(rows && read.contains('\n'))
 }
 
 /// Whether the text before an address, from the start of its paragraph, ends in
