@@ -1,0 +1,13 @@
+Open it with:
+
+```liquid
+{% highlight ruby %}
+```
+
+[x](#gone)
+
+Close it with:
+
+```liquid
+{% endhighlight %}
+```
