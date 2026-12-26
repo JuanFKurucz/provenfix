@@ -1,0 +1,13 @@
+{
+  "about": "The included file has the anchor, so the link works.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Getting_Started",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

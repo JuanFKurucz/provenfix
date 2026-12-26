@@ -3,8 +3,7 @@
 provenfix is a code and documentation quality tool. Its first feature, and so
 far its only one, is link fixes: it finds broken links in Markdown, MDX and
 reStructuredText, and looks for proof of the new address before it rewrites one.
-It is not there yet: [known-wrong.txt](benchmark/known-wrong.txt) lists cases
-where it still makes a wrong edit, so read the diff before you apply it.
+It can still make a wrong edit, so read the diff before you apply it.
 
 There is also a GitHub Action that keeps one pull request with the fixes open. It
 has not been run on GitHub yet
@@ -36,7 +35,7 @@ the same result.
 
 ## Install
 
-provenfix needs a Rust toolchain with edition 2024 support.
+provenfix needs Rust 1.88 or newer.
 
 ```sh
 cargo install --locked --git https://github.com/JuanFKurucz/provenfix
@@ -109,7 +108,7 @@ After applying fixes, run `check` to see what still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit. Allowed by default. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -137,7 +136,7 @@ UNVERIFIED guide.md:4
 BLOCKED guide.md:5
   https://192.0.2.1/
   address is not public
-1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified, 1 blocked, 0 notes, 0 files skipped
+1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified (0 uncertain repairs), 1 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict
 ```
 
 #### Preview patch
@@ -167,7 +166,7 @@ provenfix install-hook
 ```
 
 Each commit now runs the same read-only check. A broken link or one
-with a repair blocks the commit. Review the report, edit the link, stage your
+with a repair that passes the checks blocks the commit. Review the report, edit the link, stage your
 correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
@@ -232,8 +231,7 @@ For a new hook that runs both checks, use
 ## What counts as proof
 
 Here and in the reports, *proven* means that a repair meets one of the rules
-below. A rule can still be wrong, as in the cases of
-[known-wrong.txt](benchmark/known-wrong.txt).
+below. A rule can still be wrong, as the [limits](#limits) say.
 
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes, HTML
@@ -277,8 +275,9 @@ missing proves nothing. The rest of the link, including `#L10`, is kept.
 
 A relative link to a Markdown file (or `#anchor` within one) names an anchor the
 file does not have, and **exactly one** anchor in it has the same letters and
-digits, ignoring case and punctuation: `#Getting_Started` becomes
-`#getting-started`. A renamed heading is not guessed.
+digits: `#Getting_Started` becomes `#getting-started`. Case and most signs do not
+count, but `+`, `#`, a minus before a number and a sign between two numbers do,
+so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
@@ -336,7 +335,7 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links, blocked requests, sites that it could not connect to
+  unverified links other than replacements that did not pass all checks, blocked requests, sites that it could not connect to
   and missing totals. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
@@ -364,15 +363,20 @@ Behaviour:
 - GitHub does not start other workflows for pull requests opened with
   `github.token`. If required checks must run, close and reopen the pull request
   or pass a token of your own.
-- The action runs on `schedule`, `workflow_dispatch` and `push` only, and only
-  on github.com. Check out a branch, not a tag or a commit.
+- The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
+  github.com. On `pull_request` it only previews, and it
+  stops if `dry-run` is `false`. To maintain a pull request,
+  check out a branch, not a tag or a commit.
 - It builds provenfix from source on the runner (Linux).
 
 ## Security model
 
 Documentation is untrusted input, and so is every server it links to.
 
-- Nothing from the scanned tree is executed, and no setting is read from it.
+- Nothing from the scanned tree is executed, and it has no
+  settings for provenfix. The settings of a site generator, also those in the
+  folders above up to the top of the repository, and at least one, are only searched for words
+  that change its anchors.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
   answers and on every redirect hop. Environment proxies are ignored.
@@ -388,6 +392,30 @@ redirect. **Read the pull request before merging it.**
 
 ## Limits
 
+- A repair is made only in plain text. Before the link and in its paragraph
+  there may be nothing that provenfix does not know as plain Markdown, such as
+  HTML tags, comments, braces, `:::`, `$$`, tabs or a line that starts with
+  another sign, and the link has to be written as `[text](address)` or as a
+  definition `[name]: address` that a link in plain text uses. In reST the link
+  has to be in text at the margin or in a `.. _name: address` target. Any other repair is
+  listed as `UNVERIFIED`, with the replacement and the reason. A link that is
+  never edited, such as `<a href=#name>`, stays `BROKEN`, unless the link itself
+  may work, for example on a site that may use Hexo.
+- A broken link can pass a check without `--strict`. If a replacement is found
+  but the page has something that is not known, such as an HTML tag or a
+  comment, only the repair is in doubt, and the link is `UNVERIFIED`. A link
+  without a replacement, such as `#gone`, has no repair to refuse, and is
+  normally `BROKEN` on the same page.
+- An anchor is repaired only if all of its page is plain in that sense, one
+  heading has those words and no other sign, and the wanted name has only ASCII
+  letters, digits, `-` and `_`, differs in more than upper and lower case and is
+  not in the text of the page. It is never repaired when the path starts with
+  `/`, when the page is a part of others (`_name.md`), in a link to its own page
+  on a Sphinx site, or on a site that may use Hexo.
+- Some things leave no sign, and a repair there can be wrong: a page that is
+  included by another one in a way that provenfix does not know, a sample that
+  only words around it mark as one, and a site with its own rules for anchors
+  whose settings are not in a known file.
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
@@ -395,11 +423,23 @@ redirect. **Read the pull request before merging it.**
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
-  `id={anchor}`, no anchor repair is proposed for that page. Such an id can
+  `id={anchor}`, no anchor repair is proposed for that page, and its missing
+  anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
+  such as `name = value` counts as one too. Such an id can
   be missed, and a working link then changed, for example after a code block that
   ends with its list item, between two backticks in different blocks, after three
   backticks in prose, or right after the `>` of a quote. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
+- A link between two `highlight` tags of Jekyll or Hugo is probably in a code
+  sample, and a Markdown link in the description of an image is shown as text.
+  One in an `import` or `export` of MDX may be only a string, if the statement
+  starts the page or comes after an empty line. It counts up to the next empty
+  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  work. A definition that only an image description uses is treated in the same
+  way if it is a local address with an anchor. Any other definition is checked
+  like other links.
+  A missing anchor of a page that seems to include another document is
+  `UNVERIFIED` too, also when the include is only shown in a code sample.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
   for links when the end of the element is certain. When it is not, for example
   when prose only names the tag, the links that follow are reported and never
@@ -428,6 +468,12 @@ redirect. **Read the pull request before merging it.**
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
+- Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
+  query, are templates, and `localhost`,
+  `example.com`, `example.net`, `example.org` and names under them or ending in
+  `.test`, `.example` or `.invalid` are examples. They are neither requested,
+  reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
+  checked like any address.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
@@ -463,7 +509,7 @@ No release has been published yet; [install from source](#install).
 
 The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
 publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run, because GitHub Actions is disabled for this repository.
+It has not run yet.
 
 ## Roadmap
 

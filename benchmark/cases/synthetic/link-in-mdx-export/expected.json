@@ -1,0 +1,13 @@
+{
+  "about": "The component is shown on the page, and its link is broken.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.mdx",
+      "line": 1,
+      "url": "./gone.md",
+      "kind": "html",
+      "answer": "broken"
+    }
+  ]
+}
