@@ -120,6 +120,9 @@ impl<'a> Tokens<'a> {
             let end = self.0[1..]
                 .chars()
                 .take_while(|&c| c != '\n')
+                // shortcut: a longer one is read as a division. It keeps a line of
+                // many signs fast, so raise it only a little.
+                .take(500)
                 .scan(1, |at, c| {
                     *at += c.len_utf8();
                     let last = c == '/' && !escaped && !class;
@@ -183,7 +186,7 @@ impl<'a> Tokens<'a> {
                 | "do"
                 | "await"
                 | "yield"
-        ) && !(token == "!" && rest.starts_with('/'))
+        ) && !(token == "!" && !divides)
             // The end of `=>`.
             && !(token == ">" && !divides);
         token
@@ -234,11 +237,22 @@ describe.only("suite", () => {
             "const a = b / c; const d = 'e' / 2;\ntest.only('x', run);",
             "i++ / 2; const s = \"a/b\";\ntest.only('x', run);",
             "const a = b! / 2; const s = \"a/b\";\ntest.only('x', run);",
+            "const a = b!/2; const s = \"a/b\";\ntest.only('x', run);",
+            "if (!/don't/.test(s)) {}\ntest.only('x', run);",
+            "const a = ! /don't/.test(s);\ntest.only('x', run);",
             "r(<Input v={v} /><Link to=\"/home\">x</Link>);\ntest.only('x', run);",
             "r(<p>x</p> <img src=\"/a.png\" />);\ntest.only('x', run);",
         ] {
             assert_eq!(findings("a.test.js", text).len(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn a_line_of_open_signs_is_read_in_linear_time() {
+        let text = format!("{}\ntest.only('x', run);", "=/[".repeat(100_000));
+        let start = std::time::Instant::now();
+        assert_eq!(findings("a.test.js", &text).len(), 1);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]
