@@ -132,6 +132,8 @@ async fn plain_pages_are_repaired() {
         "---\ndraft: false\n---\n\n",
         "\u{4f7f}\u{7528}\u{65b9}\u{6cd5}\n\n",
         "[site](https://a.example/)\n\n",
+        "First\n\n",
+        "Example:\n\n",
         "# API\n\nTEXT IN\ntwo lines.\n\n",
         "[^1]: Text.\n\nMore, ",
     ] {

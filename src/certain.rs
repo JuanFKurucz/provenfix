@@ -351,13 +351,15 @@ fn plain_front(front: &str, body: &str) -> bool {
 }
 
 /// Whether a paragraph of one line may be the start of a sample, as `[code]` or
-/// `BEGIN SAMPLE`: it is a single word, or it has no lower case letter.
+/// `BEGIN SAMPLE`: it is a word with a sign in it, or it has no lower case letter.
 fn is_mark(line: &str) -> bool {
     let text = line.trim();
-    let word = !text.contains(' ') || !text.contains(|c: char| c.is_ascii_lowercase());
+    let bare = text.trim_end_matches(['.', ':', ',', '!', '?']);
+    let sign = !text.contains(' ') && bare.contains(|c: char| !c.is_ascii_alphabetic());
+    let upper = !text.contains(|c: char| c.is_ascii_lowercase());
     // Some languages have neither spaces nor lower case.
     text.is_ascii()
-        && word
+        && (sign || upper)
         && text.contains(|c: char| c.is_ascii_alphabetic())
         && after_marks(text) == text
         && heading(text).is_none()

@@ -395,9 +395,10 @@ redirect. **Read the pull request before merging it.**
 - A repair is made only in plain text. Before the link and in its paragraph
   there may be nothing that provenfix does not know as plain Markdown, such as
   HTML tags, comments, braces, `:::`, `$$`, tabs, a line that starts with
-  another sign, or a paragraph that is one word or has only upper case, such as
-  `BEGIN SAMPLE`. A link in a footnote, a link without a text and a page with
-  `draft: true` or the like are left alone too. The link has to be written as
+  another sign, or a paragraph that is one word with a sign in it, such as
+  `[code]`, or has only upper case, such as `BEGIN SAMPLE`. A link in a
+  footnote, a link without a text and a page with `draft: true` or the like are
+  left alone too. The link has to be written as
   `[text](address)` or `[text](address "title")`, up to its `)`, or as a
   definition `[name]: address` that a link in plain text uses. In reST the link
   has to be in text at the margin or in a `.. _name: address` target. Any other repair is
