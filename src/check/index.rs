@@ -178,15 +178,19 @@ impl Index {
                 return Err("invalid Git object ID".into());
             }
             // Symlink blobs and submodules are not regular documents or targets.
-            if !matches!(mode, Some("100644" | "100755")) {
-                others.insert(path(&record[tab + 1..])?);
-                continue;
-            }
-            let file = path(&record[tab + 1..])?;
+            let regular = matches!(mode, Some("100644" | "100755"));
+            let file = match path(&record[tab + 1..]) {
+                Err(_) if !regular => continue,
+                file => file?,
+            };
             for parent in file.ancestors().skip(1) {
                 if !directories.insert(parent.to_owned()) {
                     break;
                 }
+            }
+            if !regular {
+                others.insert(file);
+                continue;
             }
             files.insert(file, (oid.to_owned(), mode == Some("100755")));
         }

@@ -214,7 +214,9 @@ fn added_markdown_can_shadow_a_previously_valid_target() {
     repo.commit();
     repo.write("guide.md", "# After\n");
     repo.git(&["add", "guide.md"]);
-    assert!(repo.check(1, &[]).contains("BROKEN index.md:1"));
+    // The other page still has the anchor, so nobody can tell.
+    assert!(repo.check(0, &[]).contains("UNVERIFIED index.md:1"));
+    repo.check(3, &["--strict"]);
 }
 
 #[test]
@@ -249,14 +251,33 @@ fn a_staged_link_to_a_symlink_or_submodule_is_not_broken() {
     repo.git(&["update-index", "--add", "--cacheinfo", &link]);
     let module = format!("160000,{},lib", "1".repeat(40));
     repo.git(&["update-index", "--add", "--cacheinfo", &module]);
-    repo.write("a.md", "[c](CLAUDE.md) [l](lib/README.md) [m](lib)\n");
+    let deep = format!("160000,{},third/one", "1".repeat(40));
+    repo.git(&["update-index", "--add", "--cacheinfo", &deep]);
+    repo.write(
+        "a.md",
+        "[c](CLAUDE.md) [d](CLAUDE) [l](lib/README.md) [m](lib) [t](third/)\n",
+    );
     repo.git(&["add", "a.md"]);
     let text = repo.check(0, &[]);
-    assert!(
-        text.contains("UNVERIFIED") && !text.contains("BROKEN"),
-        "{text}"
-    );
+    // The folder that holds a submodule is there.
+    assert_eq!(text.matches("UNVERIFIED a.md:1").count(), 4, "{text}");
+    assert!(!text.contains("BROKEN"), "{text}");
     repo.write("a.md", "[c](CLAUDE.txt) [l](library/README.md)\n");
     repo.git(&["add", "a.md"]);
     repo.check(1, &[]);
+}
+
+/// A repair that is not certain does not block a commit, but it is listed.
+#[test]
+fn an_uncertain_repair_of_an_unchanged_page_is_listed() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b.md#set-up-now)\n");
+    repo.write("b.md", "<br>\n\n## Set up now\n");
+    repo.commit();
+    repo.write("b.md", "<br>\n\n## Setup now\n");
+    repo.git(&["add", "b.md"]);
+    let text = repo.check(0, &[]);
+    assert!(text.contains("UNVERIFIED a.md:1"), "{text}");
+    assert!(text.contains("(1 uncertain repairs)"), "{text}");
+    repo.check(3, &["--strict"]);
 }

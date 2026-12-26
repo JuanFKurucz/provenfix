@@ -32,6 +32,8 @@ async fn outcome(name: &str, source: &str) -> (Vec<String>, String) {
             Verdict::Fix { .. } => "FIX",
             Verdict::Broken(_) => "BROKEN",
             Verdict::Notice(_) => "NOTE",
+            Verdict::Unverified(_) => "UNVERIFIED",
+            Verdict::Uncertain(_) => "UNCERTAIN",
             _ => "OTHER",
         };
         format!("{label} {} {}", f.line, f.url)
@@ -121,12 +123,13 @@ async fn ambiguous_ids_give_no_edit() {
         "id=\"a&#150;b\"",
     ] {
         let source = format!("{HEADING}<div {id}></div>\n\n{LINK}");
-        assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
+        assert_unedited("a.md", &source, &["UNVERIFIED 5 #Getting_Started"]).await;
     }
-    // Other attributes, and an `&` that starts no reference, are no obstacle.
+    // Other attributes, and an `&` that starts no reference, do not hide the
+    // anchor. The repair is refused, as any page with an HTML tag.
     for tag in ["<div class={x}></div>", "<a name=\"Q&A\"></a>"] {
         let (found, _) = outcome("a.md", &format!("{HEADING}{tag}\n\n{LINK}")).await;
-        assert_eq!(found, ["FIX 5 #Getting_Started"], "{tag}");
+        assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"], "{tag}");
     }
 }
 
@@ -145,7 +148,7 @@ async fn character_references_are_decoded_to_compare() {
     // Decoded once only: this id is the text `Getting&#95;Started`.
     let source = format!("{HEADING}<a id=\"Getting&amp;#95;Started\"></a>\n\n{LINK}");
     let (found, _) = outcome("a.md", &source).await;
-    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"]);
 
     // A link written with a reference is understood, and its bytes are kept.
     let source = format!("{HEADING}<a href=\"#Getting&#95;Started\">x</a>\n");
@@ -169,7 +172,8 @@ async fn raw_text_elements_hold_no_links() {
             assert_unedited("a.md", &format!("{HEADING}{source}"), &[]).await;
         }
     }
-    // Content after the element, in the same block or not, is read again.
+    // Content after the element, in the same block or not, is read again. A page
+    // with a tag gets no repair, so the link is only reported.
     for source in [
         format!("<div>\n{anchor}\n</div>\n"),
         format!("<div><title>\"it's</title>\n{anchor}\n</div>\n"),
@@ -179,8 +183,8 @@ async fn raw_text_elements_hold_no_links() {
     ] {
         let (found, diff) = outcome("a.md", &format!("{HEADING}{source}")).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
-        assert!(diff.contains("#getting-started"), "{diff}");
+        assert!(found[0].starts_with("UNCERTAIN"), "{source}: {found:?}");
+        assert_eq!(diff, "", "{source}");
     }
 }
 
@@ -204,9 +208,10 @@ async fn raw_text_without_a_certain_end_gives_no_edit() {
     ] {
         let source = format!("{HEADING}{tag}\n\n{LINK}{tail}");
         assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
-        // What comes before it is certain.
+        // What comes before it is a link for certain, but the page of the anchor
+        // has a tag, so the repair is refused.
         let (found, _) = outcome("a.md", &format!("{HEADING}{LINK}\n{tag}\n{tail}")).await;
-        assert_eq!(found, ["FIX 3 #Getting_Started"]);
+        assert_eq!(found, ["UNCERTAIN 3 #Getting_Started"]);
     }
 }
 
@@ -416,13 +421,11 @@ async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
         for file in ["a.md", "a.mdx"] {
             assert_unedited(file, &source, &[]).await;
         }
-        let after = format!("{source}\n[after]: #Getting_Started\n");
-        let (found, diff) = outcome("a.md", &after).await;
-        assert_eq!(
-            (found.len(), diff.matches("\n+").count()),
-            (1, 2),
-            "{after}"
-        );
+        let after = format!("{source}\n[x][after]\n\n[after]: #Getting_Started\n");
+        // The used one is found, but a page with a tag gets no repair.
+        let line = after.lines().count();
+        let expected = format!("UNCERTAIN {line} #Getting_Started");
+        assert_unedited("a.md", &after, &[&expected]).await;
     }
     let hidden = "[go](#Getting_Started)";
     for comment in [
@@ -473,8 +476,8 @@ async fn an_exact_anchor_in_a_possible_comment_is_not_called_broken() {
         let (found, diff) = outcome("a.mdx", &source).await;
         let line = source.lines().count();
         let expected = [
-            format!("OTHER {line} #getting-started"),
-            format!("OTHER {line} #help"),
+            format!("UNVERIFIED {line} #getting-started"),
+            format!("UNVERIFIED {line} #help"),
             format!("BROKEN {line} #gone"),
         ];
         assert_eq!(found, expected, "{source}");
@@ -498,21 +501,22 @@ async fn a_link_to_a_folder_named_like_a_tag_is_no_tag() {
 #[tokio::test]
 async fn mdx_comments_do_not_hide_visible_content() {
     // Comment syntax in code or escaped, an unclosed comment, and Markdown.
-    for (name, before) in [
-        ("a.mdx", "```\n{/*\n```\n\n"),
-        ("a.mdx", "~~~js\n{/*\n```\n~~~\n\n"),
-        ("a.mdx", "- ```\n  {/*\n  ```\n\n"),
-        ("a.mdx", "`{/*` and ``a ` {/*``\n\n"),
-        ("a.mdx", "\\{/* text\n\n"),
-        ("a.md", "{/* text\n\n"),
+    // Outside a code block, a brace leaves the repair to the author.
+    for (name, before, label) in [
+        ("a.mdx", "```\n{/*\n```\n\n", "FIX"),
+        ("a.mdx", "~~~js\n{/*\n```\n~~~\n\n", "FIX"),
+        ("a.mdx", "- ```\n  {/*\n  ```\n\n", "FIX"),
+        ("a.mdx", "`{/*` and ``a ` {/*``\n\n", "UNCERTAIN"),
+        ("a.mdx", "\\{/* text\n\n", "UNCERTAIN"),
+        ("a.md", "{/* text\n\n", "UNCERTAIN"),
     ] {
         let source = format!("{HEADING}{before}{LINK}\n`*/`\n");
         let (found, _) = outcome(name, &source).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
+        assert!(found[0].starts_with(label), "{source}: {found:?}");
     }
     let (found, _) = outcome("a.mdx", &format!("{HEADING}{{/* open\n\n{LINK}")).await;
-    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"]);
 }
 
 #[tokio::test]
@@ -582,7 +586,8 @@ async fn capitalised_mdx_tags_are_components() {
         assert_unedited("a.mdx", &source, &[]).await;
         let source = format!("{HEADING}a <{html} class=\"c\" />\n\n{LINK}");
         let (found, _) = outcome("a.mdx", &source).await;
-        assert_eq!(found, ["FIX 5 #Getting_Started"], "{source}");
+        // Visible, but a page with a tag gets no repair.
+        assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"], "{source}");
     }
 }
 
@@ -604,22 +609,23 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
         "- item\n\n      <a id={\"Getting_Started\"}></a>",
     ] {
         let source = format!("{tag}\n\n{HEADING}{LINK}");
-        let expected = format!("BROKEN {} #Getting_Started", source.lines().count());
+        let expected = format!("UNVERIFIED {} #Getting_Started", source.lines().count());
         assert_unedited("a.mdx", &source, &[&expected]).await;
         // Some generators read `.md` files as MDX.
         assert_unedited("a.md", &source, &[&expected]).await;
     }
-    // Code, other attributes and queries are no obstacle.
-    for text in [
-        "`<a id={x}>`",
-        "```jsx\n<a id={x} style={{}}>\n```",
-        "<Foo data-id={x} grid={y} />",
-        "[q](?id=1&name=2)",
+    // Code, other attributes and queries do not hide the anchor. A sign that may
+    // open something still leaves the repair to the author.
+    for (text, label) in [
+        ("`<a id={x}>`", "UNCERTAIN"),
+        ("```jsx\n<a id={x} style={{}}>\n```", "FIX"),
+        ("<Foo data-id={x} grid={y} />", "UNCERTAIN"),
+        ("[q](?id=1&name=2)", "FIX"),
     ] {
         let source = format!("{text}\n\n{HEADING}{LINK}");
         let (found, _) = outcome("a.mdx", &source).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
+        assert!(found[0].starts_with(label), "{source}: {found:?}");
     }
 }
 
@@ -647,7 +653,7 @@ async fn other_mdx_comment_forms_are_not_edited() {
     assert_unedited("a.mdx", &source, &["BROKEN 3 #Getting_Started"]).await;
     let source = format!("{HEADING}{{x /* a */}}\n\n{LINK}");
     let (found, _) = outcome("a.mdx", &source).await;
-    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"]);
     let source = format!("{{x /*\n{HEADING}*/}}\n\n{LINK}");
     assert_unedited("a.mdx", &source, &["BROKEN 6 #Getting_Started"]).await;
 }
@@ -694,7 +700,7 @@ async fn a_redirected_address_with_a_comment_gives_no_edit() {
     for address in ["guide", "{/*x*/}", "guide{/*x*/}", "{/*\n*/}"] {
         for source in [
             format!("[x]({at}/{address})\n"),
-            format!("[r]: {at}/{address}\n"),
+            format!("[x][r]\n\n[r]: {at}/{address}\n"),
             format!("<{at}/{address}>\n"),
         ] {
             let dir = TempDir::new().unwrap();
@@ -705,8 +711,9 @@ async fn a_redirected_address_with_a_comment_gives_no_edit() {
             }
         }
     }
-    // Without a comment the same redirect is repaired.
-    assert_eq!(edits, ["[x](/guide)\n", "[r]: /guide\n", "</guide>\n"]);
+    // Without a comment the same redirect is repaired. An address in `<>` is also
+    // the text that readers see, so it stays.
+    assert_eq!(edits, ["[x](/guide)\n", "[x][r]\n\n[r]: /guide\n"]);
 }
 
 /// The address that a reader gets is not known, so none is requested.
@@ -776,14 +783,22 @@ async fn broken(files: &[(&str, &str)]) -> Vec<String> {
 /// `@site` is the folder of a Docusaurus site:
 /// <https://docusaurus.io/docs/markdown-features/links>.
 #[tokio::test]
-async fn paths_with_an_alias_are_not_files() {
+async fn paths_with_an_alias_may_start_at_the_site() {
     let page = "![l](@site/static/l.png) [a](@/b.md) [b](~@/b.md) [c](~/b.md) [d](@gone/b.md)\n";
-    assert_eq!(broken(&[("docs/a.md", page)]).await, ["@gone/b.md"]);
+    let (found, _) = outcome("a.md", page).await;
+    let lines = ["@site/static/l.png", "@/b.md", "~@/b.md", "~/b.md"];
+    let mut expected: Vec<_> = lines
+        .iter()
+        .map(|url| format!("UNVERIFIED 1 {url}"))
+        .collect();
+    expected.push("BROKEN 1 @gone/b.md".into());
+    assert_eq!(found, expected);
 }
 
 /// GitHub shows a template at the address of an issue or a pull request.
 #[tokio::test]
 async fn links_of_templates_do_not_start_at_their_file() {
+    let page = "[a](../blob/main/CONTRIBUTING.md) [b](gone.md) [c](#Gone)\n";
     for name in [
         ".github/PULL_REQUEST_TEMPLATE.md",
         ".github/ISSUE_TEMPLATE/bug.md",
@@ -791,22 +806,29 @@ async fn links_of_templates_do_not_start_at_their_file() {
         "PULL_REQUEST_TEMPLATE/one.md",
         "issue_template.md",
     ] {
-        let page = "[a](../blob/main/CONTRIBUTING.md) [b](../issues) [c](#Gone)\n";
+        let report = scan(&[(name, page)]).await;
+        assert_eq!(report.findings.len(), 3, "{name}: {}", report.render());
         assert_eq!(broken(&[(name, page)]).await, ["#Gone"], "{name}");
     }
-    let page = "[a](../blob/main/CONTRIBUTING.md)\n";
-    assert_eq!(broken(&[(".github/README.md", page)]).await.len(), 1);
-    // The folder of the templates may be scanned alone, but one above it says nothing.
-    let dir = TempDir::new().unwrap();
-    let folder = dir.path().join("ISSUE_TEMPLATE");
-    fs::create_dir_all(folder.join("docs")).unwrap();
-    fs::write(folder.join("docs/a.md"), "[a](gone.md)\n").unwrap();
-    for (root, count) in [(folder.clone(), 0), (folder.join("docs"), 1)] {
-        let report = run(&root, provenfix::Options::default()).await.unwrap();
-        let broken = report.findings.iter();
-        let broken = broken.filter(|f| matches!(f.verdict, Verdict::Broken(_)));
-        assert_eq!(broken.count(), count, "{root:?}");
+    // GitHub takes no template from these.
+    for name in [
+        ".github/README.md",
+        "packages/issue_template/README.md",
+        "ISSUE_TEMPLATE/docs/a.md",
+        "issue_template.github.io/a.md",
+    ] {
+        assert!(
+            broken(&[(name, page)]).await.contains(&"gone.md".into()),
+            "{name}"
+        );
     }
+    // The name of the scanned folder says nothing.
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("issue_template");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("a.md"), "[a](gone.md)\n").unwrap();
+    let report = run(&root, provenfix::Options::default()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
 }
 
 #[tokio::test]
@@ -830,12 +852,28 @@ async fn the_top_of_a_page_has_no_case() {
 /// The files of a submodule are often not there.
 #[tokio::test]
 async fn a_submodule_that_is_not_checked_out_is_not_broken() {
-    let modules = "[submodule \"lib\"]\n\tpath = libs/one\n\turl = https://a.b/c\n";
-    let page = "[a](libs/one/README.md) [b](libs/onetwo/README.md)\n";
-    let files = [(".gitmodules", modules), ("a.md", page)];
-    assert_eq!(broken(&files).await, ["libs/onetwo/README.md"]);
-    // With its files there, a missing one is broken.
-    let files = [files[0], files[1], ("libs/one/LICENSE", "")];
-    let both = ["libs/one/README.md", "libs/onetwo/README.md"];
-    assert_eq!(broken(&files).await, both);
+    let page = "[a](libs/one/docs/README.md) [b](libs/two.md)\n";
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join("libs/one")).unwrap();
+    fs::write(dir.path().join("a.md"), page).unwrap();
+    fs::write(dir.path().join("libs/three.md"), "Text.\n").unwrap();
+    let both = ["libs/one/docs/README.md", "libs/two.md"];
+    // An empty folder says nothing in a repository without submodules.
+    for (file, expected) in [
+        ("b.md", &both[..]),
+        (".gitmodules", &both[1..]),
+        ("libs/one/LICENSE", &both[..]),
+    ] {
+        fs::write(dir.path().join(file), "").unwrap();
+        let report = run(dir.path(), provenfix::Options::default())
+            .await
+            .unwrap();
+        let broken = report
+            .findings
+            .iter()
+            .filter(|f| matches!(f.verdict, Verdict::Broken(_)));
+        let broken: Vec<_> = broken.map(|f| f.url.as_str()).collect();
+        assert_eq!(broken, expected, "{file}");
+        assert_eq!(report.findings.len(), 2);
+    }
 }
