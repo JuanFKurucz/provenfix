@@ -942,6 +942,14 @@ pub fn rst(source: &str) -> Vec<Link> {
                 &mut links,
             );
         }
+        // A backslash says that the address is no link, unless it is itself escaped.
+        let mut index = 0;
+        links.retain(|link| {
+            index += 1;
+            let before = &body[..link.range.start];
+            let signs = before.len() - before.trim_end_matches('\\').len();
+            index <= first || signs % 2 == 0
+        });
         // The address may go on, up to the `>` on the next line.
         let tail = next.split_whitespace().next().unwrap_or_default();
         let end = start + line.trim_end().len();

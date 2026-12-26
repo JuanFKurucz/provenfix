@@ -756,6 +756,10 @@ fn rst_directives_are_found_in_every_form() {
         (1, "..  _x: http://a.b/c\n"),
         (1, ".. _std::vector: http://a.b/c\n"),
         (1, ".. |x| image:: http://a.b/c.png\n"),
+        // A backslash before it says that it is no link.
+        (0, "The name is \\http://a.b/c here.\n"),
+        (1, "See http://a.b/c and \\http://a.b/d here.\n"),
+        (1, "Two signs are one that is shown: \\\\http://a.b/c\n"),
     ] {
         let found = rst(source).len();
         if found != count {
