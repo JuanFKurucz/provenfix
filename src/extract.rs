@@ -4,7 +4,7 @@
 //! Links written with escapes, entities or without quotes in HTML are still
 //! checked, never rewritten.
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -18,6 +18,10 @@ pub struct Link {
     pub url: String,
     /// Whether `range` may be replaced to change the destination.
     pub editable: bool,
+    /// Whether it is where readers may see no link: in a block that a site may
+    /// show as code, in a statement of MDX, or in the description of an image. Such a link is never
+    /// edited or called broken, and never left out of the report.
+    pub unseen: bool,
 }
 
 /// Markdown dialect options shared by link and heading parsing.
@@ -69,24 +73,7 @@ pub fn mdx(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, true, false));
     }
-    let mut code = Vec::new();
-    let (mut at, body) = strip_front(source);
-    let (mut start, mut statement) = (true, false);
-    for line in body.split_inclusive('\n') {
-        let blank = is_blank(line);
-        let opens = line.starts_with("import ") || line.starts_with("export ");
-        statement = !blank && (statement || (start && opens));
-        if statement {
-            code.push(at..at + line.len());
-        }
-        start = blank;
-        at += line.len();
-    }
-    found.retain(|link| {
-        let next = code.partition_point(|range| range.end <= link.range.start);
-        code.get(next)
-            .is_none_or(|range| link.range.start < range.start)
-    });
+    scan.code.mark(&mut found);
     found
 }
 
@@ -96,6 +83,7 @@ pub fn markdown(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, false, false));
     }
+    Code::new(source, source, false).mark(&mut found);
     found
 }
 
@@ -132,8 +120,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let after = after_ref_label(body, &span);
         definitions.push((label(name), destination(body, span, after, &def.dest)));
     }
-    // Labels used by links, not only by images.
+    // Labels used by links, not only by images or in their descriptions.
     let (mut used, mut used_by_image) = (HashSet::new(), HashSet::new());
+    let mut used_unseen = HashSet::new();
+    // Depth of images, whose description shows no link.
+    let mut images = 0usize;
     // Raw text elements, whose content holds no definitions either.
     let mut skipped: Vec<Range<usize>> = Vec::new();
 
@@ -182,7 +173,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             ) => {
                 let image = body[range.clone()].starts_with('!');
                 if !id.is_empty() {
-                    let of = if image { &mut used_by_image } else { &mut used };
+                    let of = match (images, image) {
+                        (0, true) => &mut used_by_image,
+                        (0, false) => &mut used,
+                        _ => &mut used_unseen,
+                    };
                     of.insert(label(&id));
                 }
                 quiet += 1;
@@ -190,9 +185,11 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                 let real = range.start >= raw.until;
                 if real && link_type == LinkType::Autolink {
                     let mut link = destination(body, range.clone(), Some(range.start), &dest_url);
-                    link.editable &= !heading;
+                    link.unseen = images > 0;
+                    link.editable &= !heading && !link.unseen;
                     links.push(link);
                 }
+                images += usize::from(image);
                 // The link text ends at its last child; until a child is seen
                 // it ends right after the opening `[` (or `![`).
                 last_end = range.start + 1 + usize::from(image);
@@ -200,6 +197,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
             }
             Event::End(end @ (TagEnd::Link | TagEnd::Image)) => {
                 quiet = quiet.saturating_sub(1);
+                images = images.saturating_sub(usize::from(end == TagEnd::Image));
                 if let Some(Some((element, dest))) = open.pop() {
                     // The destination follows the `](` that closes the text, not
                     // a `](` that happens to sit inside the title.
@@ -208,7 +206,9 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
                         .is_some_and(|rest| rest.starts_with("]("))
                         .then_some(previous_end + 2);
                     let mut link = destination(body, element, after, &dest);
+                    link.unseen = images > 0;
                     link.editable &= end == TagEnd::Link || !names_a_heading(&link.url);
+                    link.editable &= !link.unseen;
                     links.push(link);
                 }
             }
@@ -239,7 +239,10 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         if names_a_heading(&link.url) {
             link.editable &= used.contains(&name);
             if !used.contains(&name) && !used_by_image.contains(&name) {
-                return None;
+                link.unseen = true;
+                if !used_unseen.contains(&name) {
+                    return None;
+                }
             }
         }
         let at = link.range.start;
@@ -247,24 +250,6 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let shown = skipped.get(next).is_none_or(|range| at < range.start);
         shown.then_some(link)
     }));
-    let (code, unclosed) = highlighted(body);
-    if !code.is_empty() {
-        let within = |link: &Link, sure: bool| {
-            let at = link.range.start;
-            code.iter()
-                .any(|(block, first)| *first == sure && block.contains(&at))
-        };
-        links.retain(|link| !within(link, true));
-        for link in &mut links {
-            link.editable &= !within(link, false);
-        }
-    }
-    // Nobody can tell what follows, so it is reported and not edited.
-    if let Some(from) = unclosed {
-        for link in links.iter_mut().filter(|l| l.range.start >= from) {
-            link.editable = false;
-        }
-    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
@@ -273,10 +258,62 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
     finish(links, bom)
 }
 
-/// The blocks that Jekyll and Hugo show as code, and where one starts that has
-/// no end. Prose may mention a tag, so it is only sure when the tag starts its
-/// line. The flag of a block says so.
-fn highlighted(body: &str) -> (Vec<(Range<usize>, bool)>, Option<usize>) {
+/// What a site shows as code, or does not show at all, although a Markdown
+/// parser reads it as text. Links and anchors both use this answer.
+#[derive(Default)]
+pub(crate) struct Code {
+    /// The `highlight` blocks of Jekyll and Hugo. A tag in a code sample of
+    /// Markdown is an example here.
+    blocks: Vec<Range<usize>>,
+    /// The same, if a tag in a sample starts or ends a block too. A site may read
+    /// its tags before the Markdown.
+    maybe: Vec<Range<usize>>,
+    /// Where a block starts that has no end.
+    open: Option<usize>,
+    /// The `import` and `export` statements of MDX.
+    statements: Vec<Range<usize>>,
+}
+
+impl Code {
+    /// `text` is the source without the comments of MDX, at the same positions.
+    fn new(source: &str, text: &str, mdx: bool) -> Self {
+        let mut code = Self::default();
+        if text.contains("highlight") {
+            (code.maybe, _) = highlighted(text, &[]);
+            (code.blocks, code.open) = highlighted(text, &samples(text));
+        }
+        if mdx {
+            code.statements = statements(source);
+        }
+        code
+    }
+
+    /// Whether a part of the text at `range` is in a `highlight` block.
+    pub(crate) fn has_block(&self, range: &Range<usize>) -> bool {
+        let next = self.blocks.partition_point(|b| b.end <= range.start);
+        self.blocks.get(next).is_some_and(|b| b.start < range.end)
+    }
+
+    /// Whether the text at `at` may be code that only a site generator knows.
+    fn hides(&self, at: usize) -> bool {
+        let known = [&self.blocks, &self.maybe, &self.statements];
+        // Without an end, nobody can tell what the rest is.
+        known.iter().any(|ranges| within(ranges, at)) || self.open.is_some_and(|open| at >= open)
+    }
+
+    fn mark(&self, links: &mut [Link]) {
+        for link in links {
+            let at = link.range.start;
+            link.unseen |= within(&self.blocks, at) || within(&self.statements, at);
+            link.editable &= !self.hides(link.range.start);
+        }
+    }
+}
+
+/// The blocks between the `highlight` tags that are not in `samples`, and where
+/// one without an end starts.
+fn highlighted(source: &str, samples: &[Range<usize>]) -> (Vec<Range<usize>>, Option<usize>) {
+    let (offset, body) = strip_front(source);
     let tag = |text: &str| {
         let text = text.trim_start_matches(['-', '<', '%']).trim_start();
         let (text, end) = match text.strip_prefix('/') {
@@ -290,8 +327,7 @@ fn highlighted(body: &str) -> (Vec<(Range<usize>, bool)>, Option<usize>) {
         rest.starts_with(|c: char| c.is_whitespace() || "%->".contains(c))
             .then_some(end)
     };
-    let mut blocks = Vec::new();
-    let mut open = None;
+    let (mut blocks, mut open) = (Vec::new(), None);
     let mut last = 0;
     for (at, _) in body.match_indices('{') {
         // `{{<` and `{{%` are one tag.
@@ -306,22 +342,69 @@ fn highlighted(body: &str) -> (Vec<(Range<usize>, bool)>, Option<usize>) {
             continue;
         };
         last = at + 2;
-        let line = body[..at].rsplit('\n').next().unwrap_or_default();
-        let first = line
-            .chars()
-            .all(|c| c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c));
-        // In a code span it is a mention: Jekyll would run it and break the page.
-        let mention = line.ends_with('`');
+        let at = at + offset;
         match (open, end) {
-            (None | Some((_, false)), false) if !mention => open = Some((at, first)),
-            (Some((from, first)), true) => {
-                blocks.push((from..at, first));
+            _ if within(samples, at) => {}
+            (None, false) => open = Some(at),
+            (Some(from), true) => {
+                blocks.push(from..at);
                 open = None;
             }
             _ => {}
         }
     }
-    (blocks, open.filter(|(_, first)| *first).map(|(at, _)| at))
+    (blocks, open)
+}
+
+/// Whether one of the ranges, which are in order, has `at` in it.
+fn within(ranges: &[Range<usize>], at: usize) -> bool {
+    let next = ranges.partition_point(|range| range.end <= at);
+    ranges.get(next).is_some_and(|range| range.start <= at)
+}
+
+/// The fenced code blocks and code spans, whose tags are only shown.
+fn samples(source: &str) -> Vec<Range<usize>> {
+    let (offset, body) = strip_front(source);
+    let sample = |(event, range): (Event, Range<usize>)| {
+        let fenced = matches!(
+            event,
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+        );
+        (fenced || matches!(event, Event::Code(_)))
+            .then(|| range.start + offset..range.end + offset)
+    };
+    let events = Parser::new_ext(body, body_options()).into_offset_iter();
+    events.filter_map(sample).collect()
+}
+
+/// The `import` and `export` statements of MDX.
+fn statements(source: &str) -> Vec<Range<usize>> {
+    let mut code = Vec::new();
+    let (mut at, body) = strip_front(source);
+    let (mut start, mut statement) = (true, false);
+    // The marks of an open code block, whose lines are no statements.
+    let mut fence = "";
+    for line in body.split_inclusive('\n') {
+        let blank = is_blank(line);
+        // It may be in a list or a quote.
+        let mark = |c: char| c.is_whitespace() || c.is_ascii_digit() || "-*+>.)".contains(c);
+        let text = line.trim_start_matches(mark).trim_end();
+        let marks = text.len() - text.trim_start_matches(['`', '~']).len();
+        if !statement && marks > 2 && fence.is_empty() {
+            fence = &text[..marks];
+        } else if marks == text.len() && !fence.is_empty() && text.starts_with(fence) {
+            fence = "";
+        }
+        let opens =
+            fence.is_empty() && (line.starts_with("import ") || line.starts_with("export "));
+        statement = !blank && (statement || (start && opens));
+        if statement {
+            code.push(at..at + line.len());
+        }
+        start = blank;
+        at += line.len();
+    }
+    code
 }
 
 /// What a pass over the text outside code finds before Markdown is parsed.
@@ -337,6 +420,7 @@ pub(crate) struct Scan {
     pub(crate) ids: Vec<usize>,
     /// Text that may be a comment in an expression.
     doubt: Vec<Range<usize>>,
+    pub(crate) code: Code,
 }
 
 impl Scan {
@@ -344,12 +428,22 @@ impl Scan {
         let mut ids = Vec::new();
         let mut doubt = Vec::new();
         let text = scan(source, mdx, &mut ids, &mut doubt);
-        Self { text, ids, doubt }
+        let code = Code::new(source, &text, mdx);
+        Self {
+            text,
+            ids,
+            doubt,
+            code,
+        }
     }
 
-    pub(crate) fn in_doubt(&self, at: usize) -> bool {
-        let next = self.doubt.partition_point(|range| range.end <= at);
-        self.doubt.get(next).is_some_and(|range| range.start <= at)
+    /// Whether the text at `at` may not be on the page.
+    pub(crate) fn may_hide(&self, at: usize) -> bool {
+        self.in_doubt(at) || self.code.hides(at)
+    }
+
+    fn in_doubt(&self, at: usize) -> bool {
+        within(&self.doubt, at)
     }
 }
 
@@ -577,30 +671,34 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
 }
 
 /// The end of the YAML or TOML frontmatter, or `first` if there is none.
-fn frontmatter_end(source: &str, first: usize) -> usize {
-    let mut lines = source[first..].split_inclusive('\n');
+fn frontmatter_end(source: &str, start: usize) -> usize {
+    let mut lines = source[start..].split_inclusive('\n');
     // Hugo also reads JSON.
-    if source[first..].starts_with("{\n") || source[first..].starts_with("{\r\n") {
-        let mut end = first;
+    if source[start..].starts_with("{\n") || source[start..].starts_with("{\r\n") {
+        let mut end = start;
         for line in lines.by_ref() {
             end += line.len();
             if line.trim_end() == "}" {
                 return end;
             }
         }
-        return first;
+        return start;
     }
+    // Hugo skips empty lines before it. A no-break space is text.
+    let empty = |line: &&str| line.bytes().all(|byte| byte.is_ascii_whitespace());
+    let blank = lines.clone().take_while(empty);
+    let mut end = start + blank.map(str::len).sum::<usize>();
     let Some(open) = lines
-        .next()
+        .find(|line| !empty(line))
         .filter(|l| matches!(l.trim_end(), "---" | "+++"))
     else {
-        return first;
+        return start;
     };
     // A rule is followed by an empty line, frontmatter is not.
     if lines.clone().next().is_none_or(is_blank) {
-        return first;
+        return start;
     }
-    let mut end = first + open.len();
+    end += open.len();
     for line in lines {
         end += line.len();
         let line = line.trim_end();
@@ -608,7 +706,7 @@ fn frontmatter_end(source: &str, first: usize) -> usize {
             return end;
         }
     }
-    first
+    start
 }
 
 fn is_blank(line: &str) -> bool {
@@ -786,6 +884,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                     range: start + at..start + at + url.len(),
                     url: url.to_owned(),
                     editable: !in_table,
+                    unseen: false,
                 });
             }
             if wrapped {
@@ -922,8 +1021,10 @@ fn names_a_heading(url: &str) -> bool {
 }
 
 /// The form in which labels of references are compared.
-fn label(name: &str) -> String {
-    let words: Vec<_> = name.split_whitespace().map(str::to_lowercase).collect();
+pub(crate) fn label(name: &str) -> String {
+    // Only both ways make `ẞ` and `SS` equal.
+    let fold = |word: &str| word.to_lowercase().to_uppercase();
+    let words: Vec<_> = name.split_whitespace().map(fold).collect();
     words.join(" ")
 }
 
@@ -963,6 +1064,7 @@ fn destination(body: &str, element: Range<usize>, after: Option<usize>, dest: &s
     let range = found.unwrap_or(element.start..element.start);
     Link {
         editable: !range.is_empty() && &body[range.clone()] == dest,
+        unseen: false,
         range,
         url: dest.to_owned(),
     }
@@ -1324,6 +1426,7 @@ pub(crate) fn html_attributes(
             ambiguous |= unclear;
             out.push(Link {
                 editable: quote.is_some() && !unclear && url == value,
+                unseen: false,
                 range: range.start + start..range.start + end,
                 url,
             });
@@ -1412,6 +1515,7 @@ fn bare_urls(
             range: at..at + url.len(),
             url: url.to_owned(),
             editable,
+            unseen: false,
         });
     }
 }

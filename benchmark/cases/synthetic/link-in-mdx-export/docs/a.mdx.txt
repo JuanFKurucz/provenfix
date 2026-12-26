@@ -1,0 +1,5 @@
+export const Help = () => <a href="./gone.md">help</a>
+
+# Page
+
+See <Help />.

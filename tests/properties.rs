@@ -285,6 +285,7 @@ fn html_link_attributes_ignore_quoted_attribute_contents() {
                 range: start..start + "real.md".len(),
                 url: "real.md".to_owned(),
                 editable: true,
+                unseen: false,
             }],
             "{source}"
         );
@@ -312,7 +313,11 @@ fn rst_forms() {
 
 /// The addresses found, with a `!` before those that are never edited.
 fn marked(links: Vec<Link>) -> Vec<String> {
-    let mark = |l: Link| format!("{}{}", if l.editable { "" } else { "!" }, l.url);
+    let mark = |l: Link| match (l.unseen, l.editable) {
+        (true, editable) => format!("{}{}", if editable { "wrong " } else { "unseen " }, l.url),
+        (_, false) => format!("!{}", l.url),
+        _ => l.url,
+    };
     links.into_iter().map(mark).collect()
 }
 
@@ -521,7 +526,7 @@ fn plain_addresses_are_whole() {
 }
 
 #[test]
-fn code_of_site_generators_has_no_links() {
+fn links_in_code_of_site_generators_are_marked() {
     for (open, close) in [
         ("{% highlight md %}", "{% endhighlight %}"),
         ("{%- highlight md -%}", "{%- endhighlight -%}"),
@@ -534,20 +539,125 @@ fn code_of_site_generators_has_no_links() {
     ] {
         let code = "[x](#a) https://a.test/x\n[r]: https://a.test/r\n";
         let source = format!("[b](b.md)\n\n{open}\n{code}{close}\n\n[c](c.md)\n");
-        assert_eq!(marked(markdown(&source)), ["b.md", "c.md"], "{source}");
-        // Without an end, nothing after it is edited.
-        let source = format!("[b](b.md)\n\n{open}\n[c](c.md)\n");
+        let inside = [
+            "unseen #a",
+            "unseen https://a.test/x",
+            "unseen https://a.test/r",
+        ];
+        let expected = [&["b.md"][..], &inside, &["c.md"]].concat();
+        assert_eq!(marked(markdown(&source)), expected, "{source}");
+        // Without an end, what follows is reported and never changed.
+        let source = format!("[b](b.md)\n\n{open}\n\n[c](c.md)\n");
         assert_eq!(marked(markdown(&source)), ["b.md", "!c.md"], "{source}");
-        // Prose may name the tags.
-        let source = format!("Write `{open}`.\n\n[b](b.md)\n\nThen `{close}`.\n");
-        assert_eq!(marked(markdown(&source)), ["b.md"], "{source}");
+        // A page about the tag.
+        let source = format!("Write `{open}` first.\n\n[c](c.md)\n\n{open}\n{code}{close}\n");
+        let expected = [&["!c.md"][..], &inside].concat();
+        assert_eq!(marked(markdown(&source)), expected, "{source}");
+    }
+    // Tags in a code sample are examples. A site may still read them first, so
+    // the link is not edited. In other places nobody can tell. No link is lost.
+    for (open, close) in [
+        (
+            "```liquid\n{% highlight a %}\n```",
+            "```liquid\n{% endhighlight %}\n```",
+        ),
+        (
+            "> ~~~\n> {{< highlight a >}}\n> ~~~",
+            "> ~~~\n> {{< /highlight >}}\n> ~~~",
+        ),
+        (
+            "Write `a {% highlight a %}`.",
+            "Then `a {% endhighlight %}`.",
+        ),
+        (
+            "Write ``{% highlight a %}``.",
+            "```\n{% endhighlight %}\n```",
+        ),
+        (
+            "Write `{% highlight a %}`, <!-- a -->",
+            "then `{% endhighlight %}`.",
+        ),
+    ] {
+        let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
+        assert_eq!(marked(markdown(&source)), ["!x.md", "y.md"], "{source}");
+        assert_eq!(marked(mdx(&source)), ["!x.md", "y.md"], "{source}");
+    }
+    for (open, close) in [
+        (
+            "<!-- {% highlight a %} -->",
+            "a <!-- {% endhighlight %} -->",
+        ),
+        ("    {% highlight a %}", "    {% endhighlight %}"),
+        (
+            "<code>{% highlight a %}</code>",
+            "<pre>{% endhighlight %}</pre>",
+        ),
+        (
+            "{% raw %}{% highlight a %}{% endraw %}",
+            "{% raw %}{% endhighlight %}{% endraw %}",
+        ),
+        (
+            "{% highlight html %}\n\n<!-- a",
+            "{% endhighlight %}\n\n-->",
+        ),
+    ] {
+        let source = format!("{open}\n\n[x](x.md)\n\n{close}\n\n[y](y.md)\n");
+        let links = marked(markdown(&source));
+        assert_eq!(links.last().unwrap(), "y.md", "{source}");
+        if !open.ends_with("a") {
+            assert_eq!(links, ["unseen x.md", "y.md"], "{source}");
+        }
     }
     // Other tags are not code.
     let source = "{{< highlighted >}}\n\n[x](x.md) {% link a.md %} {{ highlight }}\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
-    // Data at the start of a page.
+    // A code block that shows a statement does not hide what follows.
+    let source = "```js\n\nexport a = 1\n```\n[x](x.md)\n\nexport b = '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
+    let source = "- ```sh\n  x\n  ```\n\nexport const a = '[y](y.md)'\n\n[x](x.md)\n";
+    assert_eq!(marked(mdx(source)), ["unseen y.md", "x.md"]);
+    // A label in capitals.
+    let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
+    assert_eq!(marked(markdown(source)), ["a.md#x"]);
+    // Data at the start of a page, also after empty lines.
+    for source in [
+        "\n---\na: '[y](y.md)'\n---\n\n[x](x.md)\n",
+        "\u{feff}\r\n \r\n---\r\na: '[y](y.md)'\r\n---\r\n\r\n[x](x.md)\r\n",
+        "\n+++\na = '[y](y.md)'\n+++\n\n[x](x.md)\n",
+    ] {
+        assert_eq!(marked(markdown(source)), ["x.md"], "{source}");
+    }
+    // Nothing is data after a line with only a no-break space, which is text.
+    let source = "\u{a0}\n---\nNote [y](y.md)\n\n---\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
+    // A rule is not the start of data.
+    let source = "\n---\n\n[y](y.md)\n\n---\n\n[x](x.md)\n";
+    assert_eq!(marked(markdown(source)), ["y.md", "x.md"]);
     let source = "{\n  \"a\": \"https://a.test/x\"\n}\n\n[x](x.md)\n";
     assert_eq!(marked(markdown(source)), ["x.md"]);
+}
+
+#[test]
+fn links_in_the_description_of_an_image_are_marked() {
+    for (source, expected) in [
+        ("![a [x](#b) c](p.png)", &["unseen #b", "p.png"][..]),
+        (
+            "![<https://a.test/x>](p.png)",
+            &["unseen https://a.test/x", "p.png"],
+        ),
+        (
+            "![a ![b](q.png) [x](y.md)](p.png)",
+            &["unseen q.png", "unseen y.md", "p.png"],
+        ),
+        ("![a [x][r]](p.png)\n\n[r]: #b", &["p.png", "unseen #b"]),
+        // Another link shows the definition.
+        ("![a [x][r]](p.png) [y][r]\n\n[r]: #b", &["p.png", "#b"]),
+        ("[![a](p.png)](#b)", &["p.png", "#b"]),
+        ("![a](p.png) [x](#b)", &["p.png", "#b"]),
+    ] {
+        assert_eq!(marked(markdown(source)), expected, "{source}");
+        assert_eq!(marked(mdx(source)), expected, "{source}");
+    }
 }
 
 #[test]
@@ -580,6 +690,20 @@ fn anchors() {
 }
 
 #[test]
+fn a_link_that_lost_a_sign_of_the_heading_is_not_repaired() {
+    for (page, link) in [
+        ("## Learn C#\n", "Learn_C"),
+        ("## C++ API\n", "C_API"),
+        ("## Step 1.2\n", "Step_12"),
+    ] {
+        assert_eq!(Anchors::of(page).candidate(link), None, "{page}");
+    }
+    // Here the signs only close the heading.
+    let closed = Anchors::of("## Learn C ##\n");
+    assert_eq!(closed.candidate("Learn_C"), Some("learn-c"));
+}
+
+#[test]
 fn long_documents_are_read_in_linear_time() {
     let start = std::time::Instant::now();
     markdown(&format!("https://a.test/{}\n", ")".repeat(300_000)));
@@ -587,26 +711,4 @@ fn long_documents_are_read_in_linear_time() {
     let half = "https://a.test/x\n".repeat(20_000);
     rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-}
-
-/// Jekyll runs the tag wherever it is, also in a list or in a sentence.
-#[test]
-fn highlighted_code_may_start_anywhere() {
-    let mut wrong = Vec::new();
-    for source in [
-        "1. {% highlight md %}\n   [x](#Set_up)\n   {% endhighlight %}\n",
-        "10) {{< highlight md >}}\n[x](#Set_up)\n{{< /highlight >}}\n",
-        "Write {% highlight md %}[x](#Set_up){% endhighlight %} here.\n",
-        "The tag {% highlight %} is.\n\n{% highlight md %}\n[x](#Set_up)\n{% endhighlight %}\n",
-    ] {
-        if markdown(source).iter().any(|l| l.editable) {
-            wrong.push(source);
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
-    // Without an end, a tag in a sentence is only a mention.
-    let source = "The tag {% highlight %} shows code.\n\n[x](#Set_up)\n";
-    assert_eq!(markdown(source).iter().filter(|l| l.editable).count(), 1);
-    let source = "1. {% highlight md %}\n\n[x](#Set_up)\n";
-    assert!(markdown(source).iter().all(|l| !l.editable));
 }

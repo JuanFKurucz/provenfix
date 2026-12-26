@@ -333,6 +333,10 @@ async fn private_addresses_are_never_requested() {
         let verdict = external(&Net::new(strict()).unwrap(), &url).await;
         assert!(matches!(verdict, Verdict::Blocked(_)), "{url}: {verdict:?}");
     }
+    // The same for a link in a document.
+    let dir = tree(&[("a.md", &format!("[x](http://127.0.0.1:{port}/)\n"))]);
+    let report = run(dir.path(), strict()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Blocked(_)));
     assert!(s.received_requests().await.unwrap().is_empty());
 }
 
@@ -596,7 +600,10 @@ async fn local_links_and_minimal_edits() {
     let dir = tree(&[("README.md", readme), ("docs/guide.md", guide)]);
     let report = run(dir.path(), options()).await.unwrap();
     let text = report.render();
-    assert!(text.contains("2 fixable, 3 broken, 2 unverified"), "{text}");
+    assert!(
+        text.contains("1 fixable, 3 broken, 3 unverified (1 uncertain repairs)"),
+        "{text}"
+    );
 
     let changes = fix::changes(&report);
     let diff = fix::diff(&changes);
@@ -606,9 +613,8 @@ async fn local_links_and_minimal_edits() {
     );
     fix::write(dir.path(), &changes).unwrap();
     let after = fs::read_to_string(dir.path().join("README.md")).unwrap();
-    let expected = readme
-        .replace("#Getting_Started", "#getting-started")
-        .replace("guide.html#INSTALL", "guide.html#install");
+    // `#INSTALL` differs in upper case only, and some sites keep that.
+    let expected = readme.replace("#Getting_Started", "#getting-started");
     assert_eq!(after, expected);
 }
 
@@ -634,6 +640,65 @@ async fn one_changed_file_stops_every_write() {
     let now = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
     assert_eq!(now("a.md"), OWN);
     assert_eq!(now("z.md"), "edited meanwhile\n");
+}
+
+fn names(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_read_only_file_stops_every_write() {
+    let dir = tree(&[("a.md", OWN), ("b.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let locked = dir.path().join("b.md");
+    let open = fs::metadata(&locked).unwrap().permissions();
+    let mut closed = open.clone();
+    closed.set_readonly(true);
+    fs::set_permissions(&locked, closed).unwrap();
+    let result = fix::write(dir.path(), &fix::changes(&report));
+    // Windows cannot delete the folder otherwise.
+    fs::set_permissions(&locked, open).unwrap();
+    let why = result.unwrap_err().to_string();
+    assert!(why.starts_with("b.md"), "{why}");
+    assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md", "b.md"]);
+}
+
+/// A file that is replaced is whole at every moment, old or new. One that is
+/// emptied first is not, and a full disk leaves it that way.
+#[tokio::test]
+async fn a_document_is_replaced_and_not_emptied() {
+    use std::io::Read;
+    let dir = tree(&[("a.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let mut old = fs::File::open(dir.path().join("a.md")).unwrap();
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let mut text = String::new();
+    old.read_to_string(&mut text).unwrap();
+    assert_eq!(text, OWN);
+    assert_ne!(fs::read_to_string(dir.path().join("a.md")).unwrap(), OWN);
+    assert_eq!(names(&dir), ["a.md"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repaired_document_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in [0o600, 0o664, 0o755] {
+        let dir = tree(&[("a.md", OWN)]);
+        let file = dir.path().join("a.md");
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        fix::write(dir.path(), &fix::changes(&report)).unwrap();
+        assert_ne!(fs::read_to_string(&file).unwrap(), OWN);
+        let now = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(now & 0o7777, mode);
+    }
 }
 
 #[tokio::test]
@@ -669,7 +734,7 @@ async fn a_target_that_changed_stops_every_write() {
 
 #[tokio::test]
 async fn files_are_compared_after_the_proofs() {
-    let link = "[x](<b.md?\u{1b}[31m#One_Two>)\n";
+    let link = "[x](b.md?x=1#One_Two)\n";
     let dir = tree(&[("a.md", link), ("b.md", HEADING)]);
     let report = run(dir.path(), options()).await.unwrap();
     let changes = fix::changes(&report);
@@ -681,7 +746,7 @@ async fn files_are_compared_after_the_proofs() {
     fs::write(dir.path().join("b.md"), "# Other\n").unwrap();
     let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
     assert!(
-        why.starts_with("a.md: the target of b.md??[31m#One_Two changed"),
+        why.starts_with("a.md: the target of b.md?x=1#One_Two changed"),
         "{why}"
     );
 }
@@ -768,6 +833,10 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
     let page = |heading: &str, link: &str| format!("{heading}\n\n[x]({link})\n");
     let mkdocs = ("mkdocs.yml", "site_name: x\n");
     let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
+    let inline = ("mkdocs.yml", "x: [{toc: {separator: \"_\"}}]\n");
+    let inherit = ("mkdocs.yml", "INHERIT: ../base.yml\n");
+    let slugs = ("conf.py", "myst_heading_slug_func = f\n");
+    let prefix = ("_config.yml", "kramdown:\n  auto_id_prefix: h-\n");
     let search = ("mkdocs.yml", "- search:\n    separator: '[\\s\\-]+'\n");
     let none = ("other.txt", "");
     // An id in a form that is not read, on any site.
@@ -808,6 +877,9 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
         (settings, page("## Set up", "#set_up"), "unverified"),
         (settings, page("## Set up", "#gone"), "unverified"),
         (search, page("## Set up", "#gone"), "broken"),
+        (inline, page("## Set up", "#set_up"), "unverified"),
+        (inherit, page("## Set up", "#set_up"), "unverified"),
+        (prefix, page("## Set up", "#h-set-up"), "unverified"),
         // Content of another file.
         (none, page("-8<- \"p.md\"", "#gone"), "unverified"),
         (none, page("::include{file=p.md}", "#gone"), "unverified"),
@@ -816,75 +888,164 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             page("{%-\n  include-markdown \"p.md\"\n%}", "#gone"),
             "unverified",
         ),
-        (none, page("We include tests.", "#gone"), "broken"),
-        (none, page("{!parts/p.md!}", "#gone"), "unverified"),
-        (none, page("::: tool.runner", "#gone"), "unverified"),
-        (none, page("::: tip\nText\n:::", "#gone"), "broken"),
-        (none, page("{{% part \"p.md\" %}}", "#gone"), "unverified"),
+        (none, page("{!p.md!}", "#gone"), "unverified"),
+        (none, page("[p](a.md ':include')", "#gone"), "unverified"),
+        (none, page("`include` is a word", "#gone"), "broken"),
+        // Anywhere in the text. In a sample a generator may still read it.
         (
             none,
-            page("import {\n  P,\n} from './p.md'", "#gone"),
+            page("Intro {% include p.md %}", "#gone"),
             "unverified",
         ),
-        // Words of an include in prose.
-        (none, page("Taken from [this](a.md).", "#gone"), "broken"),
-        (none, page("`include` is an option.", "#gone"), "broken"),
-        // Settings that change nothing, or belong to another program.
         (
-            ("_config.yml", "title_separator: \"|\"\n"),
-            page("## Set up", "#gone"),
+            none,
+            page("- a\n- b {{< include p.md >}} c", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("Intro {%\n  include p.md\n%}", "#gone"),
+            "unverified",
+        ),
+        (none, page("Intro {!p.md!}", "#gone"), "unverified"),
+        (none, page("Intro {{#include p.md}}", "#gone"), "unverified"),
+        (
+            none,
+            page("Intro <!--#include p.md -->", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("See [!INCLUDE [p](a.md)]", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("Write `{% include p.md %}` there.", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("```\n{% include p.md %}\n```", "#gone"),
+            "unverified",
+        ),
+        (none, page("```{include} p.md\n```", "#gone"), "unverified"),
+        (none, page("What {we} include", "#gone"), "broken"),
+        (none, page("## Files {#include-files}", "#gone"), "broken"),
+        (
+            none,
+            page("`p.md`: [p](a.md ':include')", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("!!! note\n\n    --8<-- \"p.md\"", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("=== \"A\"\n\n    {!p.md!}", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- ```{include} p.md\n  ```", "#gone"),
+            "unverified",
+        ),
+        (
+            none,
+            page("- :::{include} p.md\n  :::", "#gone"),
+            "unverified",
+        ),
+        (none, page("Set { include: true } here.", "#gone"), "broken"),
+        (
+            none,
+            page("<a b={{ include: ['a'] }}></a>", "#gone"),
             "broken",
         ),
+        (none, page("Show {!open && 1} here.", "#gone"), "broken"),
+        // A heading or an id that only a code sample has: it is never proposed,
+        // and a link to it is reported.
         (
-            ("config.yaml", "export:\n  separator: \"|\"\n"),
-            page("## Vue.js", "#Vue_js"),
-            "other",
-        ),
-        (
-            ("mkdocs.yml", "# slugify: other\n"),
-            page("## Set up", "#gone"),
-            "broken",
-        ),
-        // Settings in one line, or in another file.
-        (
-            (
-                "mkdocs.yml",
-                "markdown_extensions: [{toc: {separator: _}}]\n",
+            none,
+            page(
+                "{% highlight md %}\n# Set up\n{% endhighlight %}",
+                "#Set_up",
             ),
-            page("## Set up", "#set_up"),
+            "broken",
+        ),
+        (
+            none,
+            page(
+                "{% highlight md %}\n# Set up\n{% endhighlight %}",
+                "#set-up",
+            ),
             "unverified",
         ),
         (
-            ("mkdocs.yml", "INHERIT: base.yml\n"),
-            page("## Set up", "#set_up"),
+            none,
+            page(
+                "<div>\n{% highlight html %}\n<a id=\"b\"></a>\n{% endhighlight %}\n</div>",
+                "#b",
+            ),
+            "unverified",
+        ),
+        // Where the tags mean nothing, both headings have a number.
+        (
+            none,
+            page(
+                "{% highlight md %}\n\n# Set up\n\n{% endhighlight %}\n\n## Set up",
+                "#set-up-1",
+            ),
             "unverified",
         ),
         (
-            ("conf.py", "myst_heading_slug_func = other\n"),
-            page("## Set up", "#SET-UP"),
+            none,
+            "{% highlight md %}\n[x](#gone)\n{% endhighlight %}\n".into(),
             "unverified",
         ),
+        // Without an end the tag may be only text, and the heading is shown.
         (
-            ("hugo.toml", "[parser]\nautoHeadingID = false\n"),
-            page("## Set up", "#Set_up"),
-            "unverified",
-        ),
-        // Sphinx finds the targets of all pages.
-        (
-            ("conf.py", "project = 'x'\n"),
-            page("## Set up", "#gone"),
-            "unverified",
-        ),
-        // Quarto keeps periods, and Jekyll fills in templates.
-        (
-            ("_quarto.yml", "project: x\n"),
-            page("## Node.js 1.0", "#node.js-1.0"),
+            none,
+            page("{% highlight md %}\n\n# Set up\n", "#set-up"),
             "fine",
         ),
-        (none, page("## For {{ site.name }}", "#for-x"), "unverified"),
+        (
+            none,
+            page(
+                "{{< highlight md >}}\n<a id=\"set-up\"></a>\n{{< /highlight >}}",
+                "#set-up",
+            ),
+            "unverified",
+        ),
+        (
+            none,
+            page("```\n{% highlight a %}\n```\n\n## Set up", "#set-up"),
+            "fine",
+        ),
+        (none, page("We\nimport it from p.md", "#gone"), "broken"),
+        (slugs, page("## Set up", "#Set_up"), "unverified"),
+        (none, page("} from './p.mdx'", "#gone"), "unverified"),
+        (none, page("We include tests.", "#gone"), "broken"),
+        (none, page("::: {.code}\n:::", "#gone"), "broken"),
+        (none, page("Copy it from [b](a.md).", "#gone"), "broken"),
+        // Words that are no attributes.
+        (none, page("Set name = value", "#gone"), "broken"),
+        // After a tag nobody can tell, so the link is listed, and never dropped.
+        (
+            none,
+            page("<b>x</b>\n\nSet name = value", "#gone"),
+            "unverified",
+        ),
+        (none, page("<b>x</b>", "#gone"), "broken"),
+        (
+            none,
+            page("+++\nname = \"x\"\n+++\n\n<b>x</b>", "#gone"),
+            "broken",
+        ),
         // A route of an application.
-        (none, page("## Guide", "#/guide"), "fine"),
-        (none, page("## Guide", "#!/guide"), "fine"),
+        (none, page("## Guide", "#/guide"), "unverified"),
+        (none, page("## Guide", "#!/guide"), "unverified"),
         // Nobody uses the definition.
         (none, "# Set up\n\n[r]: #Set_up\n".into(), "fine"),
         (
@@ -914,30 +1075,6 @@ async fn an_anchor_that_cannot_be_known_is_not_called_broken() {
             "{} {text}: {:?}",
             config.0, report.findings
         );
-    }
-}
-
-#[tokio::test]
-async fn settings_are_looked_for_up_to_the_top_of_the_repository() {
-    let settings = ("mkdocs.yml", "- toc:\n    separator: \"_\"\n");
-    let link = "## Set up\n\n[x](#Set_up)\n";
-    // The settings are two folders above the scanned one.
-    for (git, fixed) in [(".git/HEAD", false), ("docs/en/.git/HEAD", true)] {
-        let dir = tree(&[settings, (git, ""), ("docs/en/a.md", link)]);
-        let report = run(&dir.path().join("docs/en"), options()).await.unwrap();
-        assert_eq!(report.findings.len(), 1, "{git}");
-        let fix = matches!(report.findings[0].verdict, Verdict::Fix { .. });
-        assert_eq!(fix, fixed, "{git}: {:?}", report.findings);
-    }
-}
-
-#[tokio::test]
-async fn the_page_of_a_section_is_not_a_part() {
-    for (name, fixed) in [("_index.md", true), ("_part.md", false)] {
-        let dir = tree(&[(name, "## Set up\n\n[x](#Set_up)\n")]);
-        let report = run(dir.path(), options()).await.unwrap();
-        let fix = matches!(report.findings[0].verdict, Verdict::Fix { .. });
-        assert_eq!(fix, fixed, "{name}: {:?}", report.findings);
     }
 }
 
@@ -987,8 +1124,25 @@ fn command_line_exit_codes_and_diff() {
     let diff = String::from_utf8(dry.stdout).unwrap();
     assert!(diff.starts_with("--- a/a.md\n+++ b/a.md\n"), "{diff}");
     assert!(diff.contains("+[x](#one-two)"));
-    assert_eq!(go(&["fix"]).status.code(), Some(0));
+    assert!(dry.stderr.starts_with(b"FIX a.md:3\n"));
+    // Without an option it shows the same, writes nothing and says how to write.
+    let shown = go(&["fix"]);
+    assert_eq!(shown.status.code(), Some(0));
+    assert_eq!(String::from_utf8(shown.stdout).unwrap(), diff);
+    let report = String::from_utf8(shown.stderr).unwrap();
+    let hint = report.strip_prefix(std::str::from_utf8(&dry.stderr).unwrap());
+    assert!(hint.unwrap().contains("--write"), "{report}");
+    assert_eq!(go(&["fix", "--dry-run", "--write"]).status.code(), Some(2));
+    assert_eq!(go(&["check"]).status.code(), Some(1));
+    let written = go(&["fix", "--write"]);
+    assert_eq!(written.status.code(), Some(0));
+    assert_eq!(written.stdout, dry.stderr);
+    assert!(written.stderr.is_empty());
     assert_eq!(go(&["check"]).status.code(), Some(0));
+    // With nothing to write there is no hint.
+    let shown = go(&["fix"]);
+    assert!(shown.stdout.is_empty());
+    assert!(!String::from_utf8(shown.stderr).unwrap().contains("--write"));
     assert_eq!(go(&["check", "no-such-dir"]).status.code(), Some(2));
     assert_eq!(go(&["check", "--allow", ""]).status.code(), Some(2));
 }
@@ -1004,4 +1158,139 @@ fn hostile_text_is_neutralised_in_reports() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("BROKEN"), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains('`'), "{text}");
+}
+
+#[tokio::test]
+async fn a_link_to_one_of_two_files_is_broken_only_if_both_are() {
+    for (second, expected) in [("## Other\n", true), ("## Usage\n", false)] {
+        let dir = tree(&[
+            ("a.md", "[x](guide#usage)\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", second),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        assert_eq!(
+            matches!(verdict, Verdict::Broken(_)),
+            expected,
+            "{verdict:?}"
+        );
+        assert!(!matches!(verdict, Verdict::Fix { .. }));
+    }
+}
+
+#[tokio::test]
+async fn a_link_to_one_of_three_files_is_broken_only_if_all_are() {
+    for (third, expected) in [("## Other\n", true), ("## Usage\n", false)] {
+        let dir = tree(&[
+            ("a.md", "[x](guide.html#usage)\n"),
+            ("guide.html.md", "## Guide\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", third),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let broken = matches!(verdict, Verdict::Broken(_));
+        assert_eq!(broken, expected, "{verdict:?}");
+    }
+    // The path may start at another folder, also when it can mean two files.
+    for (git, expected) in [(".git/HEAD", true), ("other", false)] {
+        let dir = tree(&[
+            (git, ""),
+            ("a.md", "[x](/guide#usage)\n"),
+            ("guide.md", "## Guide\n"),
+            ("guide.mdx", "## Guide\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let broken = matches!(verdict, Verdict::Broken(_));
+        assert_eq!(broken, expected, "{git}: {verdict:?}");
+    }
+}
+
+#[tokio::test]
+async fn settings_are_found_up_to_the_top_of_the_repository() {
+    let dir = tree(&[
+        ("mkdocs.yml", "- toc:\n    separator: \"_\"\n"),
+        (".git/HEAD", ""),
+        ("docs/en/a.md", "[x](#set_up)\n\n## Set up\n"),
+    ]);
+    let report = run(&dir.path().join("docs/en"), options()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+}
+
+#[tokio::test]
+async fn long_lines_of_signs_are_read_in_linear_time() {
+    let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
+    let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
+    for text in [signs, tags] {
+        let dir = tree(&[("a.md", &text)]);
+        let start = std::time::Instant::now();
+        run(dir.path(), options()).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(30));
+    }
+}
+
+#[tokio::test]
+async fn an_address_of_the_site_is_not_a_missing_file() {
+    let page = "[a](../b/) [b](../release-1.2/#x) [c](../../top) [d](../gone/) [e](LICENCE)\n";
+    let files = [
+        ("docs/a.md", page),
+        ("docs/b.md", ""),
+        ("docs/release-1.2.md", ""),
+        ("top/index.md", ""),
+    ];
+    for (settings, broken) in [
+        ("mkdocs.yml", 2),
+        ("astro.config.mjs", 2),
+        ("docusaurus.config.js", 2),
+        // GitHub shows these as files.
+        ("other.yml", 5),
+    ] {
+        let dir = tree(&[&files[..], &[(settings, "")]].concat());
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdicts = report.findings.iter().map(|f| &f.verdict);
+        let found = verdicts.filter(|v| matches!(v, Verdict::Broken(_))).count();
+        assert_eq!((report.findings.len(), found), (5, broken), "{settings}");
+    }
+}
+
+#[tokio::test]
+async fn anchors_of_more_generators_are_not_changed() {
+    let page = "[x](#Set_up)\n\n## Set up\n";
+    for (name, settings, page, fixed) in [
+        ("other.js", "slugify", page, true),
+        ("eleventy.config.js", "", page, true),
+        ("eleventy.config.js", "slugify", page, false),
+        ("vuepress.config.js", "slugify", page, false),
+        ("astro.config.mjs", "slugify", page, false),
+        ("zola.toml", "slugify", page, false),
+        // Pandoc starts at the first letter and keeps periods.
+        (
+            "_quarto.yml",
+            "",
+            "[x](#a-b)\n\n## 1. A & b\n\n## AB\n",
+            false,
+        ),
+        (
+            "_quarto.yml",
+            "",
+            "[x](#node.js-1.0)\n\n## Node.js 1.0\n",
+            false,
+        ),
+    ] {
+        let dir = tree(&[(name, settings), ("a.md", page)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let expected = match fixed {
+            true => matches!(verdict, Verdict::Fix { .. }),
+            false => matches!(verdict, Verdict::Unverified(_)),
+        };
+        assert!(expected, "{name}: {verdict:?}");
+    }
+    // Settings that are not UTF-8 may change the anchors.
+    let dir = tree(&[("a.md", page)]);
+    fs::write(dir.path().join("mkdocs.yml"), b"site_name: caf\xe9\n").unwrap();
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
 }

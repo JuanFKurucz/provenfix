@@ -1,10 +1,12 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
+use crate::certain::Page;
 use crate::extract::{
     RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 /// Why an anchor may be proposed.
@@ -25,10 +27,12 @@ pub struct Anchors {
     variants: HashSet<String>,
     /// Spellings that count only if the site is not built like GitHub's.
     foreign: HashSet<String>,
+    /// Anchors that Pandoc (Quarto) creates.
+    pandoc: HashSet<String>,
     /// Anchors that may exist, such as those in what looks like a comment, with
     /// their keys. They prove nothing, but one that is similar to a repair makes
     /// it uncertain.
-    rivals: HashSet<(String, String)>,
+    rivals: BTreeSet<(String, String)>,
     /// Words that may be ids in a form that is not read, such as `id={"x"}`.
     declared: HashSet<String>,
     /// Those that follow the name of an `id`, or have another form of an id.
@@ -43,8 +47,10 @@ pub struct Anchors {
     pub(crate) custom: bool,
     /// Sphinx builds the site, where an anchor may be defined in any page.
     pub(crate) sphinx: bool,
-    /// The site may be built by Hexo, which keeps the case of a heading.
-    pub(crate) cased: bool,
+    /// Hexo may build the site, and it keeps the case of a heading.
+    pub(crate) hexo: bool,
+    /// A second reading, only needed for a repair.
+    pub(crate) page: OnceCell<Page>,
     /// Even renderers with the same rules may differ on a heading here.
     uncertain: bool,
     /// Generators differ on how they write letters that are not ASCII.
@@ -93,6 +99,7 @@ impl Anchors {
         self.rivals.extend(more.map(|(a, proof)| (a, proof.key)));
         self.rivals.extend(other.rivals);
         self.foreign.extend(other.foreign);
+        self.pandoc.extend(other.pandoc);
         self.declared.extend(other.declared);
         self.ids.extend(other.ids);
         self.partial |= other.partial;
@@ -104,18 +111,20 @@ impl Anchors {
         let (bom, body) = strip_front(&scan.text);
         // Where the values that were read start.
         let mut read = HashSet::new();
-        let mut anchors = Self {
+        let mut page = Self {
             declared: declared(&scan.text).0,
             ids: declared(&scan.text).1,
             partial: includes(&scan.text),
             // A term of a definition list has an anchor in some generators.
-            uncertain: scan
-                .text
-                .lines()
-                .any(|line| line.trim_start().starts_with(": ")),
+            uncertain: scan.text.lines().any(|line| line.starts_with(": ")),
             ..Self::default()
         };
-        let mut seen: HashMap<String, usize> = HashMap::new();
+        // What is only in code that the site shows, and is no anchor there.
+        let mut code = Self::default();
+        let mut seen: [HashMap<String, usize>; 2] = Default::default();
+        // The numbers of repeated headings where the tags mean nothing.
+        let mut together = HashMap::new();
+        let mut plain = Vec::new();
         let mut heading: Option<String> = None;
         // The same heading with the text of its images, as Docusaurus reads it.
         let mut with_images = String::new();
@@ -131,12 +140,18 @@ impl Anchors {
         // Something in the heading is not read like GitHub or a generator does.
         let mut unsure = false;
         for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
+            let [on_page, in_code] = &mut seen;
+            let (anchors, seen) = if scan.code.has_block(&(range.start + bom..range.end + bom)) {
+                (&mut code, in_code)
+            } else {
+                (&mut page, on_page)
+            };
             match event {
                 Event::Start(Tag::Heading { id, .. }) => {
                     heading = Some(String::new());
                     with_images.clear();
                     unsure = false;
-                    hidden = range.start < raw.until || scan.in_doubt(range.start + bom);
+                    hidden = range.start < raw.until || scan.may_hide(range.start + bom);
                     if let Some(id) = id {
                         anchors.add_id(id.into_string(), hidden);
                     }
@@ -156,7 +171,8 @@ impl Anchors {
                             anchors.foreign.insert(slug(&with_images));
                         }
                         let hidden = hidden || unsure || braces.is_some();
-                        anchors.add_heading(&text, hidden, &mut seen);
+                        anchors.add_heading(&text, hidden, seen);
+                        plain.push(number(&slug(&text), &mut together).0);
                     }
                 }
                 Event::Start(Tag::Image { .. }) => image += 1,
@@ -198,7 +214,7 @@ impl Anchors {
                     let mut previous = None;
                     for link in found {
                         // An unquoted value could be text in a script.
-                        let hidden = !link.editable || scan.in_doubt(link.range.start + bom);
+                        let hidden = !link.editable || scan.may_hide(link.range.start + bom);
                         // A browser reads the first of two equal attributes, and
                         // `name` only on a link.
                         let attribute = attribute(body, start, link.range.start);
@@ -213,9 +229,28 @@ impl Anchors {
                 _ => {}
             }
         }
-        // JSX attributes, or a tag that the Markdown parser takes for text.
-        anchors.unreadable |= scan.ids.iter().any(|at| !read.contains(at));
-        anchors
+        if !seen[1].is_empty() {
+            let more = plain.into_iter().filter(|anchor| !page.contains(anchor));
+            let more: Vec<_> = more.map(|anchor| (anchor.clone(), key(&anchor))).collect();
+            page.rivals.extend(more);
+        }
+        page.unreadable |= code.unreadable;
+        page.rivals.extend(code.rivals);
+        let shown = code.canonical.into_iter();
+        page.rivals.extend(shown.map(|(a, proof)| (a, proof.key)));
+        // JSX attributes, or a tag that the Markdown parser takes for text. In
+        // the front matter, or before any sign that opens something, they are no
+        // attributes.
+        let first = body.find(['<', '{']).map_or(usize::MAX, |at| at + bom);
+        page.unreadable |= scan.ids.iter().any(|at| *at > first && !read.contains(at));
+        page
+    }
+
+    /// Whether the anchor is only in a part that may not be shown.
+    pub(crate) fn may_contain(&self, fragment: &str) -> bool {
+        let from = (fragment.to_owned(), String::new());
+        let next = self.rivals.range(from..).next();
+        next.is_some_and(|(anchor, _)| anchor == fragment)
     }
 
     fn add_id(&mut self, id: String, hidden: bool) {
@@ -235,15 +270,7 @@ impl Anchors {
 
     fn add_heading(&mut self, text: &str, hidden: bool, seen: &mut HashMap<String, usize>) {
         let base = slug(text);
-        let mut unique = base.clone();
-        let mut number = 0;
-        while seen.contains_key(&unique) {
-            let n = seen.entry(base.clone()).or_default();
-            *n += 1;
-            number = *n;
-            unique = format!("{base}-{n}");
-        }
-        seen.insert(unique.clone(), 0);
+        let (unique, number) = number(&base, seen);
         let join = |s: &str, trim: bool| {
             let mut joined = String::new();
             for c in s.chars() {
@@ -281,20 +308,12 @@ impl Anchors {
         // kramdown (Jekyll) starts with the first letter.
         let letter = base.trim_start_matches(|c: char| !c.is_alphabetic());
         self.foreign.insert(letter.to_owned());
-        // markdown-it-anchor keeps every sign.
-        let words: Vec<_> = text.split_whitespace().collect();
-        self.foreign.insert(words.join("-").to_lowercase());
-        // Pandoc (Quarto) does too, and it keeps periods.
-        let pandoc: String = text
-            .to_lowercase()
-            .chars()
-            .filter(|&c| c.is_alphanumeric() || " -_.".contains(c))
-            .map(|c| if c == ' ' { '-' } else { c })
-            .collect();
+        // Pandoc does too, and it keeps periods.
+        let kept = |c: &char| c.is_alphanumeric() || " -_.".contains(*c);
+        let pandoc: String = text.to_lowercase().chars().filter(kept).collect();
+        let pandoc = pandoc.split_whitespace().collect::<Vec<_>>().join("-");
         let pandoc = pandoc.trim_start_matches(|c: char| !c.is_alphabetic());
-        self.foreign.insert(join(pandoc, false));
-        // A template that a generator fills in.
-        self.uncertain |= text.contains("{{") || text.contains("{%");
+        self.pandoc.insert(pandoc.to_owned());
         self.foreign.insert(if digit {
             format!("_{vitepress}")
         } else {
@@ -353,7 +372,7 @@ impl Anchors {
             Some("an id may be set in a form that is not read")
         } else if self.custom {
             Some("the settings of the site change its anchors")
-        } else if self.foreign.contains(fragment) {
+        } else if self.created_elsewhere(fragment) {
             Some("some site generators create it")
         } else if self.only_letters_differ(fragment) {
             Some("site generators write some of its headings in different ways")
@@ -368,7 +387,12 @@ impl Anchors {
             && !self.unreadable
             && !self.custom
             && !self.ids.contains(fragment)
-            && !self.foreign.contains(fragment)
+            && !self.created_elsewhere(fragment)
+    }
+
+    /// Whether some site generator creates it for a heading of this document.
+    fn created_elsewhere(&self, fragment: &str) -> bool {
+        self.foreign.contains(fragment) || (self.other_generator && self.pandoc.contains(fragment))
     }
 
     /// The only anchor whose heading or id has the same letters, digits and
@@ -392,7 +416,9 @@ impl Anchors {
             return None;
         };
         let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
-        (!rival && (proof.plain || !self.other_generator)).then_some(only)
+        // The anchor may have lost a sign that the heading has, as in C# or 1.2.
+        let lost = proof.key != wanted;
+        (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
     }
 }
 
@@ -410,43 +436,66 @@ fn is_line_reference(fragment: &str) -> bool {
 }
 
 /// Whether the text includes another document, in the syntax of any generator.
+/// One that is only shown in a code sample counts too: generators read these
+/// before the Markdown, and the only cost is an anchor that is `UNVERIFIED`.
 fn includes(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.trim_start();
-        let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
-        let markdown = line.contains(".md");
-        // An import may take several lines, and the last one has the file.
-        let import = ["import ", "from ", "} from "]
-            .iter()
-            .any(|start| line.starts_with(start))
-            && line.contains(['"', '\'']);
-        // A shortcode of Hugo that names a page and is not a link to it.
-        let shortcode = (line.starts_with("{{<") || line.starts_with("{{%"))
-            && !word.starts_with("ref")
-            && !word.starts_with("relref");
-        // The page of a Python object, such as `::: package.module`.
-        let object = line
-            .strip_prefix("::: ")
-            .is_some_and(|name| !name.contains(' ') && name.trim_end_matches('.').contains('.'));
-        (markdown && (import || shortcode))
-            || object
-            || line.trim_start_matches('-').starts_with("8<-")
-            || line.starts_with("include-markdown ")
-            || line.starts_with("{!")
-            || (line.starts_with(['{', ':', '<']) && word.starts_with("include"))
-            // A code span at the start of a line may only mention it.
-            || (line.starts_with("```")
-                && ["{include", "{auto"]
+    // `{% include`, `{{< include`, `{{#include`, `<!--#include`, `[!INCLUDE` or
+    // ` ```{include}`, anywhere.
+    let signs = |c: char| c.is_whitespace() || "{}:`~<![-%#@".contains(c);
+    let words = ["include", "INCLUDE"].into_iter();
+    let tag = words
+        .flat_map(|word| text.match_indices(word))
+        .any(|(at, word)| {
+            let before = &text[..at];
+            let run = &before[before.trim_end_matches(signs).len()..];
+            let run = run.rsplit('}').next().unwrap_or_default().trim_end();
+            // `{include}` is text, `{#include}` an id, and `{ include: x }` a value.
+            let value = text[at + word.len()..].starts_with(':');
+            let brace = run.find('{').map(|open| &run[open..]);
+            brace.is_some_and(|tag| !matches!(tag, "{" | "{#") && !value)
+                || ["<!-", "[!"].iter().any(|sign| run.contains(sign))
+                || ["```{", "~~~{", ":::{"]
                     .iter()
-                    .any(|start| line.trim_start_matches('`').starts_with(start)))
+                    .any(|sign| run.ends_with(sign))
+        });
+    tag || text.lines().any(|line| {
+        // It may be in a list or a quote.
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*+>".contains(c));
+        let import = (line.starts_with("import ") && line.contains(['"', '\'']))
+            || ["from '", "from \""].iter().any(|from| line.contains(from));
+        (import && line.contains(".md"))
+            || line.starts_with("8<-")
+            || line.starts_with("include-markdown ")
+                || line.split("{!").skip(1).any(|part| part.contains("!}"))
+            // docsify: `[x](page.md ':include')`
+            || line.contains("':include") || line.contains("\":include")
+            || ((line.starts_with(['{', ':', '<']) || line.starts_with("```")) && {
+                let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
+                word.starts_with("include")
+            })
     })
+}
+
+/// The anchor of a heading, with its number if there were others like it.
+fn number(base: &str, seen: &mut HashMap<String, usize>) -> (String, usize) {
+    let mut unique = base.to_owned();
+    let mut number = 0;
+    while seen.contains_key(&unique) {
+        let n = seen.entry(base.to_owned()).or_default();
+        *n += 1;
+        number = *n;
+        unique = format!("{base}-{n}");
+    }
+    seen.insert(unique.clone(), 0);
+    (unique, number)
 }
 
 /// The words where an id would be: right after a quote or `=`, after a `#` in
 /// braces or in a comment, and in `(id)=` at the start of a line. The second set
 /// leaves out quotes and `=` after another name.
 fn declared(source: &str) -> (HashSet<String>, HashSet<String>) {
-    let ends = |c: char| c.is_whitespace() || "\"'`<>{}=".contains(c);
+    // With `#` no two words share a part, so this is linear.
+    let ends = |c: char| c.is_whitespace() || "\"'`<>{}=#".contains(c);
     let (mut words, mut ids) = (HashSet::new(), HashSet::new());
     for line in source.lines() {
         if let Some((id, _)) = line

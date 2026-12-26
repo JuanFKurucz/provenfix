@@ -1,0 +1,13 @@
+{
+  "about": "Jekyll shows the tags between raw and endraw. The link is real, and broken.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 3,
+      "url": "#gone",
+      "kind": "heading",
+      "answer": "broken"
+    }
+  ]
+}

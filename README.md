@@ -1,17 +1,23 @@
 # provenfix
 
 provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is proven link fixes: it finds broken links in Markdown, MDX
-and reStructuredText, and rewrites **only the links whose replacement it can
-prove**. Everything else goes into a report. Run it locally, or let its GitHub
-Action keep one pull request with the proven fixes open in your repository.
+far its only one, is link fixes: it finds broken links in Markdown, MDX and
+reStructuredText, and looks for proof of the new address before it rewrites one.
+It can still make a wrong edit, so read the diff before you apply it.
+
+There is also a GitHub Action that keeps one pull request with the fixes open. It
+has not been run on GitHub yet
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
 
 The project was called linkmender. If you used it under that name, update the
 command and the `uses:` line, and close any pull request left open from the
 `linkmender/fixes` branch: the Action now uses `provenfix/fixes`.
 
-It is deterministic: no heuristics that guess a destination, no AI, and the same
-tree with the same server answers gives the same result.
+Before, `fix` and the Action changed files by default. Now they only show the
+changes: add `--write` to the command, or set `dry-run: "false"` in the Action.
+
+It is deterministic: no AI, and the same tree with the same server answers gives
+the same result.
 
 ## Contents
 
@@ -51,8 +57,8 @@ provenfix check --staged --explain  # explain coverage even on a silent run
 provenfix check --staged --incoming # include regressions in unchanged pages
 provenfix quality [ROOT]            # offline source and documentation checks
 provenfix quality --staged          # inspect staged blobs only
-provenfix fix --dry-run [ROOT]      # unified diff on stdout, report on stderr
-provenfix fix [ROOT]                # apply the proven fixes, print the report
+provenfix fix [ROOT]                # show the fixes: diff on stdout, report on stderr
+provenfix fix --write [ROOT]        # apply the fixes, print the report
 ```
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
@@ -72,16 +78,29 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 | Command | Exit 0 | Exit 1 | Exit 2 |
 | --- | --- | --- | --- |
 | `check` | nothing broken or fixable | broken or fixable links | usage or runtime error |
-| `fix`, `fix --dry-run` | finished | not used | usage or runtime error |
+| `fix`, `fix --write` | finished | not used | usage or runtime error |
 
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
-If a document or the target of a local link changes while `fix` runs, it writes
-nothing and exits 2. Run it again. After applying fixes, run `check` to see what
-still needs attention.
+`fix` writes nothing unless you add `--write`. `--dry-run` asks for that default
+by name, and the two cannot go together.
+If a document or the target of a local link changes while `fix --write` runs, or a
+document cannot be written, it writes nothing and exits 2. After a change, run it
+again; for a document that cannot be written, first correct what the error names.
+Each new text goes into a temporary file beside its document, `.provenfix-*`, and
+then takes its place, so a document is never empty or cut. If one document changes
+or fails at that last step, it stays as it is and the error names the files that
+were written and the ones that were not. Still, do not save documents while `fix
+--write` runs: a moment remains between the last look and the change. A file whose
+owner, group or permission bits cannot be kept is one that cannot be written. A
+hard link to a repaired document keeps the old text. Access rules or other data
+attached to the document are lost, so if it had stricter rules than its folder,
+others may be able to read it. If `fix --write` is stopped, `.provenfix-*` files
+can stay: delete them.
+After applying fixes, run `check` to see what still needs attention.
 
-`git apply` accepts the dry-run diff when run from `ROOT`.
+`git apply` accepts the diff when run from `ROOT`.
 
 ### Reading a report
 
@@ -89,7 +108,7 @@ still needs attention.
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
 | `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, or an anchor that the site generator may create. Allowed by default. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -117,12 +136,12 @@ UNVERIFIED guide.md:4
 BLOCKED guide.md:5
   https://192.0.2.1/
   address is not public
-1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified, 1 blocked, 0 notes, 0 files skipped
+1 files, 5 links, 1 distinct external URLs: 1 fixable, 2 broken, 1 unverified (0 uncertain repairs), 1 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict
 ```
 
 #### Preview patch
 
-`fix --dry-run` writes the report to stderr and this patch to stdout.
+`fix` writes the report to stderr and this patch to stdout.
 
 ```diff
 --- a/guide.md
@@ -146,8 +165,8 @@ provenfix check --staged
 provenfix install-hook
 ```
 
-Each commit now runs the same read-only check. A broken link or a proven
-repair blocks the commit. Review the report, edit the link, stage your
+Each commit now runs the same read-only check. A broken link or one
+with a repair that passes the checks blocks the commit. Review the report, edit the link, stage your
 correction and commit again. Provenfix never edits or stages files in
 this mode. It reads both the source and the target from Git's index, so
 an unstaged fix cannot hide a broken commit.
@@ -211,6 +230,9 @@ For a new hook that runs both checks, use
 
 ## What counts as proof
 
+Here and in the reports, *proven* means that a repair meets one of the rules
+below. A rule can still be wrong, as the [limits](#limits) say.
+
 Only the bytes of the URL are replaced. Line endings, byte order mark, quoting
 and the rest of the file stay as they are. A link written with escapes, HTML
 entities or an unquoted HTML attribute is reported, never rewritten.
@@ -253,13 +275,19 @@ missing proves nothing. The rest of the link, including `#L10`, is kept.
 
 A relative link to a Markdown file (or `#anchor` within one) names an anchor the
 file does not have, and **exactly one** anchor in it has the same letters and
-digits, ignoring case and punctuation: `#Getting_Started` becomes
-`#getting-started`. A renamed heading is not guessed.
+digits: `#Getting_Started` becomes `#getting-started`. Case and most signs do not
+count, but `+`, `#`, a minus before a number and a sign between two numbers do,
+so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
-Start with a read-only preview. Open the run summary to inspect the
-evidence and patch before granting write access.
+The Action has not been run on GitHub yet
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)). Its script is tested
+only on a local repository, with a stand-in for `gh`. What follows is how it is
+meant to work.
+
+The Action only previews unless you set `dry-run: "false"`. Open the run summary
+to inspect the evidence and patch before granting write access.
 
 ```yaml
 name: provenfix
@@ -295,7 +323,7 @@ approve pull requests**.
 | --- | --- | --- |
 | `path` | `.` | directory to scan, inside the workspace |
 | `allow` | empty | URL prefixes to leave alone, one per line |
-| `dry-run` | `false` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
+| `dry-run` | `true` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
 | `token` | `github.token` | used for the API, the push and the pull request |
 
 Behaviour:
@@ -307,8 +335,8 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links, blocked requests and missing totals. Any of these
-  makes the run fail and leaves the PR open. Review the job summary and
+  unverified links other than replacements that did not pass all checks, blocked requests, sites that it could not connect to
+  and missing totals. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
@@ -331,20 +359,24 @@ Behaviour:
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
   run stops before pushing. Narrow `path` and rerun. For truncated job output,
-  run `provenfix fix --dry-run` locally with the same path and allow list.
+  run `provenfix fix` locally with the same path and allow list.
 - GitHub does not start other workflows for pull requests opened with
   `github.token`. If required checks must run, close and reopen the pull request
   or pass a token of your own.
-- The action runs on `schedule`, `workflow_dispatch` and `push` only, and only
-  on github.com. Check out a branch, not a tag or a commit.
+- The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
+  github.com. On `pull_request` it only previews, and it
+  stops if `dry-run` is `false`. To maintain a pull request,
+  check out a branch, not a tag or a commit.
 - It builds provenfix from source on the runner (Linux).
 
 ## Security model
 
 Documentation is untrusted input, and so is every server it links to.
 
-- Nothing from the scanned tree is executed, and it cannot change the settings of
-  provenfix. The settings of a site generator are only searched for a few words.
+- Nothing from the scanned tree is executed, and it has no
+  settings for provenfix. The settings of a site generator, also those in the
+  folders above up to the top of the repository, and at least one, are only searched for words
+  that change its anchors.
 - Only public addresses are contacted. Private, loopback, link-local, cloud
   metadata and reserved ranges are refused, for literal addresses, for DNS
   answers and on every redirect hop. Environment proxies are ignored.
@@ -360,21 +392,54 @@ redirect. **Read the pull request before merging it.**
 
 ## Limits
 
+- A repair is made only in plain text. Before the link and in its paragraph
+  there may be nothing that provenfix does not know as plain Markdown, such as
+  HTML tags, comments, braces, `:::`, `$$`, tabs or a line that starts with
+  another sign, and the link has to be written as `[text](address)` or as a
+  definition `[name]: address` that a link in plain text uses. In reST the link
+  has to be in text at the margin or in a `.. _name: address` target. Any other repair is
+  listed as `UNVERIFIED`, with the replacement and the reason. A link that is
+  never edited, such as `<a href=#name>`, stays `BROKEN`, unless the link itself
+  may work, for example on a site that may use Hexo.
+- A broken link can pass a check without `--strict`. If a replacement is found
+  but the page has something that is not known, such as an HTML tag or a
+  comment, only the repair is in doubt, and the link is `UNVERIFIED`. A link
+  without a replacement, such as `#gone`, has no repair to refuse, and is
+  normally `BROKEN` on the same page.
+- An anchor is repaired only if all of its page is plain in that sense, one
+  heading has those words and no other sign, and the wanted name has only ASCII
+  letters, digits, `-` and `_`, differs in more than upper and lower case and is
+  not in the text of the page. It is never repaired when the path starts with
+  `/`, when the page is a part of others (`_name.md`), in a link to its own page
+  on a Sphinx site, or on a site that may use Hexo.
+- Some things leave no sign, and a repair there can be wrong: a page that is
+  included by another one in a way that provenfix does not know, a sample that
+  only words around it mark as one, and a site with its own rules for anchors
+  whose settings are not in a known file.
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
-  HTML `id`/`name`. Anchors produced by components are invisible.
-- Site generators write some anchors in other ways. A missing anchor is listed
-  as `UNVERIFIED` when the page includes another one, when a generator that
-  provenfix knows may create it, or when the settings of the site change its
-  anchors. The settings are looked for from the page up to the top of the
-  repository, also above `ROOT`, and only searched for a few words. Settings in
-  another folder, or in a file that the main one imports, are not seen. A
-  working anchor can then be reported as broken, or be changed.
+  HTML `id`/`name`; other generators may differ, and anchors produced by
+  includes or components are invisible.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
-  `id={anchor}`, no anchor repair is proposed for that page. Ids set in other
-  ways, such as `{...props}` or inside a component, are not seen.
+  `id={anchor}`, no anchor repair is proposed for that page, and its missing
+  anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
+  such as `name = value` counts as one too. Such an id can
+  be missed, and a working link then changed, for example after a code block that
+  ends with its list item, between two backticks in different blocks, after three
+  backticks in prose, or right after the `>` of a quote. Ids set in other ways,
+  such as `{...props}` or inside a component, are not seen.
+- A link between two `highlight` tags of Jekyll or Hugo is probably in a code
+  sample, and a Markdown link in the description of an image is shown as text.
+  One in an `import` or `export` of MDX may be only a string, if the statement
+  starts the page or comes after an empty line. It counts up to the next empty
+  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  work. A definition that only an image description uses is treated in the same
+  way if it is a local address with an anchor. Any other definition is checked
+  like other links.
+  A missing anchor of a page that seems to include another document is
+  `UNVERIFIED` too, also when the include is only shown in a code sample.
 - The content of `<script>`, `<style>`, `<textarea>` and `<title>` is not read
   for links when the end of the element is certain. When it is not, for example
   when prose only names the tag, the links that follow are reported and never
@@ -382,8 +447,12 @@ redirect. **Read the pull request before merging it.**
 - In MDX, comments that start an expression, `{/* ... */}` and `{// ...}`, are
   ignored, except a heading id written as `{/* #id */}`. Links between other
   `/*` and `*/` pairs, and in such comments after an open quote or an apostrophe, are
-  reported and never rewritten. An unclosed comment is read as text.
+  reported and never rewritten. An unclosed comment is read as text. An anchor
+  found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
+  a link whose web address has `{/* ... */}` in it, which is not requested.
 - In reST only `http` and `https` links are checked.
+- On a site whose settings are found, `../b/` in `a.md` may be the address of
+  `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
@@ -400,7 +469,8 @@ redirect. **Read the pull request before merging it.**
 - URLs in reST tables, and those shown as text in a heading, are reported and
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
-- Web addresses with `{`, `}`, `<` or `>` are templates, and `localhost`,
+- Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
+  query, are templates, and `localhost`,
   `example.com`, `example.net`, `example.org` and names under them or ending in
   `.test`, `.example` or `.invalid` are examples. They are neither requested,
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
@@ -424,7 +494,7 @@ a cold `check` took 711 s, about 6 URLs a second. Most of those URLs are on
 github.com. The original report with the breakdown by finding is unavailable.
 To measure a new run against a local checkout of that revision, use
 `env -u GITHUB_TOKEN provenfix check /path/to/cargo/doc > cargo-report.txt`.
-The final line counts broken links, proven fixes and notes, including
+The final line counts broken links, fixes and notes, including
 refused rewrites. Use `tail -n 1 cargo-report.txt` to inspect the counts.
 
 Time is dominated by the network: requests to one host are spaced 50 ms apart
@@ -440,7 +510,7 @@ No release has been published yet; [install from source](#install).
 
 The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
 publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run, because GitHub Actions is disabled for this repository.
+It has not run yet.
 
 ## Roadmap
 

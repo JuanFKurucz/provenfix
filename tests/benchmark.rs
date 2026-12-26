@@ -2,8 +2,8 @@
 //! The format and the scoring rules are in `benchmark/README.md`.
 //!
 //! `cargo test --locked --test benchmark` fails when the cases with a wrong
-//! edit differ from `benchmark/known-wrong.txt`. With `-- --gate` it fails on
-//! any wrong edit.
+//! edit differ from `benchmark/known-wrong.txt`, or those with a false alarm
+//! from `benchmark/known-false-alarms.txt`. With `-- --gate` it fails on any.
 
 use provenfix::{Options, Verdict, extract, fix, run};
 use serde_json::Value;
@@ -419,6 +419,7 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
         })
         .collect();
     let mut notes = Vec::new();
+    let mut refused = BTreeSet::new();
     let mut edits: BTreeMap<String, Vec<(Range<usize>, String)>> = BTreeMap::new();
     for finding in &report.findings {
         let file = Path::new(scanned).join(&finding.file);
@@ -455,8 +456,11 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
                 true
             }
             Verdict::Broken(_) => true,
-            Verdict::Unverified(_) | Verdict::Blocked(_) => {
+            Verdict::Unverified(_) | Verdict::Uncertain(_) | Verdict::Blocked(_) => {
                 score.cannot_tell = 1;
+                if matches!(finding.verdict, Verdict::Uncertain(_)) {
+                    refused.insert(slot);
+                }
                 false
             }
             Verdict::Notice(_) | Verdict::Ok => false,
@@ -499,9 +503,11 @@ async fn score(folder: &Path) -> Result<Outcome, Fail> {
             notes.push(format!("wrong edit: {name} changed outside its links"));
         }
     }
-    for (link, (_, score)) in links.iter().zip(&scores) {
+    for (slot, (link, (_, score))) in links.iter().zip(&scores).enumerate() {
         let text = web.original(&docs[&link.file][link.range.clone()]);
-        if score.broken[0] < score.broken[1] {
+        if refused.contains(&slot) && score.broken[1] + score.repairs[1] > 0 {
+            notes.push(format!("refused on purpose: {} {text}", link.file));
+        } else if score.broken[0] < score.broken[1] {
             notes.push(format!("missed broken link: {} {text}", link.file));
         } else if score.repairs[0] < score.repairs[1] && score.wrong == 0 {
             notes.push(format!("missed repair: {} {text}", link.file));

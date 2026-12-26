@@ -1,0 +1,13 @@
+{
+  "about": "The snippet in the note has the anchor of the link.",
+  "issues": [],
+  "links": [
+    {
+      "file": "a.md",
+      "line": 5,
+      "url": "#Set_up",
+      "kind": "heading",
+      "answer": "fine"
+    }
+  ]
+}

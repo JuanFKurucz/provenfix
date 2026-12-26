@@ -38,8 +38,8 @@ Only the latest release and the `main` branch receive fixes.
 | A redirect target injects Markdown, HTML or reST | A replacement may contain only a restricted set of URL characters, balanced parentheses, no entity-like sequences, and at most 2048 bytes. |
 | Text injects terminal escapes, workflow commands or mentions | Control and bidirectional characters and backticks are replaced in reports. The action pauses workflow commands while it runs and never prints document text or messages from Git to the log; the summary and the pull request body hold it in indented code blocks, and carriage returns, which Markdown treats as line breaks, are replaced first. |
 | Resource exhaustion | 2 MiB per document and per compared body, 10 redirects, 10 s to connect, 20 s per request, at most two retries, each waiting at most 10 s whatever `Retry-After` asks, 8 concurrent requests per host and 32 in total. |
-| Pull requests from forks gain access | The action refuses every event other than `schedule`, `workflow_dispatch` and `push`. |
-| Dependency or action compromise | `Cargo.lock` is used with `--locked`, `scripts/check.sh supply-chain` runs cargo-deny and cargo-audit and must pass before merging, third-party actions are pinned by commit SHA, and the release job that can sign runs no third-party build code. |
+| Pull requests from forks gain access | On `pull_request` the action only previews and refuses to write. It refuses `pull_request_target` and every other event except `schedule`, `workflow_dispatch` and `push`. |
+| Dependency or action compromise | `Cargo.lock` is used with `--locked`, `scripts/check.sh supply-chain` runs cargo-deny and cargo-audit, third-party actions are pinned by commit SHA, and the release job that can sign runs no third-party build code. |
 
 ### Residual risks
 
