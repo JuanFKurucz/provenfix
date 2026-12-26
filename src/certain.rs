@@ -238,7 +238,9 @@ impl Page {
                     .then_some("no link in plain text uses the definition"),
             };
         }
-        let plain = is_plain_link(before, block.rows)
+        // Some sites end a cell at a `|` in the address too.
+        let plain = !source[range.clone()].contains('|')
+            && is_plain_link(before, block.rows)
             && after.is_some_and(|after| closes_link(after, block.rows));
         (!plain).then_some("it is not written as a plain Markdown link")
     }
@@ -549,4 +551,23 @@ fn is_plain_link(before: &str, rows: bool) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_in_an_address_may_end_a_cell() {
+        for (url, plain) in [
+            ("https://a.example/b", true),
+            ("https://a.example/b|c", false),
+        ] {
+            let source = format!("See [x](<{url}>) here.\n");
+            let at = source.find(url).unwrap();
+            let doubt =
+                Page::new(&source, false).doubt_of_place(&source, &(at..at + url.len()), false);
+            assert_eq!(doubt.is_none(), plain, "{url}: {doubt:?}");
+        }
+    }
 }
