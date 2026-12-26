@@ -1,9 +1,11 @@
 //! Heading anchors of a Markdown file, and the single-candidate repair rule.
 
+use crate::certain::Page;
 use crate::extract::{
     RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
@@ -41,6 +43,12 @@ pub struct Anchors {
     pub(crate) other_generator: bool,
     /// The settings of the site change its anchors.
     pub(crate) custom: bool,
+    /// Sphinx builds the site, where an anchor may be defined in any page.
+    pub(crate) sphinx: bool,
+    /// Hexo may build the site, and it keeps the case of a heading.
+    pub(crate) hexo: bool,
+    /// A second reading, only needed for a repair.
+    pub(crate) page: OnceCell<Page>,
     /// Even renderers with the same rules may differ on a heading here.
     uncertain: bool,
     /// Generators differ on how they write letters that are not ASCII.

@@ -32,6 +32,10 @@ The edits are written to a copy of the documents and the files are compared
 byte by byte. A repair that does not change the link counts as a report, not
 as an edit. A `NOTE` counts as neither.
 
+Below a case, `refused on purpose` is a repair or a broken link that was found
+and left to the author, because the page has something that may not be plain
+Markdown. `missed` is one that was not found.
+
 ## A case
 
 ```text

@@ -1021,7 +1021,7 @@ fn names_a_heading(url: &str) -> bool {
 }
 
 /// The form in which labels of references are compared.
-fn label(name: &str) -> String {
+pub(crate) fn label(name: &str) -> String {
     // Only both ways make `ẞ` and `SS` equal.
     let fold = |word: &str| word.to_lowercase().to_uppercase();
     let words: Vec<_> = name.split_whitespace().map(fold).collect();

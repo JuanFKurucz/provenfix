@@ -202,8 +202,9 @@ if [ "$diff_status" -eq 0 ]; then
   if [ -n "$number" ]; then
     # An empty diff alone is not evidence that earlier repairs are obsolete.
     # Require the CLI's final totals, even if the rendered summary was truncated.
-    complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, 0 unverified, 0 blocked, [0-9]+ notes, 0 files skipped$'
-    [[ $(tail -n 1 "$report") =~ $complete ]] ||
+    complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, ([0-9]+) unverified \(([0-9]+) uncertain repairs\), 0 blocked, [0-9]+ notes, 0 files skipped; unverified links fail only with check --strict$'
+    # A replacement that did not pass all checks was looked at; any other unverified link was not.
+    [[ $(tail -n 1 "$report") =~ $complete && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] ||
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     # A site that is down counts as broken, but its earlier repair may be valid.
     # So may one that needs an answer of the GitHub API.

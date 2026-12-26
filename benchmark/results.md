@@ -15,6 +15,12 @@ wrong. There are no real cases yet.
 | no example addresses or templates, with 17 more cases | 134 | 70 | 9/11 | 41/44 | 12 | 1 |
 | anchors that may exist, with 17 more cases | 134 | 11 | 9/11 | 37/44 | 0 | 34 |
 | links that may not be seen listed, every include counted | 134 | 2 | 9/11 | 38/44 | 0 | 53 |
+| repairs only in text known as plain Markdown | 134 | 0 | 6/11 | 33/44 | 0 | 58 |
 
-[known-wrong.txt](known-wrong.txt) lists the cases with wrong edits that are
-still there.
+The last row loses three repairs and five reports of broken links. All of them
+are repairs that are refused on purpose: they are listed as `UNVERIFIED`, with
+the replacement and the reason. Two of the five were wrong edits.
+
+No case has a wrong edit now, so [known-wrong.txt](known-wrong.txt) is empty.
+The rules were made knowing these cases, so that says nothing about others:
+other pages can still get a wrong edit.

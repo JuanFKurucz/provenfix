@@ -31,6 +31,7 @@ async fn outcome(name: &str, source: &str) -> (Vec<String>, String) {
             Verdict::Broken(_) => "BROKEN",
             Verdict::Notice(_) => "NOTE",
             Verdict::Unverified(_) => "UNVERIFIED",
+            Verdict::Uncertain(_) => "UNCERTAIN",
             _ => "OTHER",
         };
         format!("{label} {} {}", f.line, f.url)
@@ -122,10 +123,11 @@ async fn ambiguous_ids_give_no_edit() {
         let source = format!("{HEADING}<div {id}></div>\n\n{LINK}");
         assert_unedited("a.md", &source, &["UNVERIFIED 5 #Getting_Started"]).await;
     }
-    // Other attributes, and an `&` that starts no reference, are no obstacle.
+    // Other attributes, and an `&` that starts no reference, do not hide the
+    // anchor. The repair is refused, as any page with an HTML tag.
     for tag in ["<div class={x}></div>", "<a name=\"Q&A\"></a>"] {
         let (found, _) = outcome("a.md", &format!("{HEADING}{tag}\n\n{LINK}")).await;
-        assert_eq!(found, ["FIX 5 #Getting_Started"], "{tag}");
+        assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"], "{tag}");
     }
 }
 
@@ -144,7 +146,7 @@ async fn character_references_are_decoded_to_compare() {
     // Decoded once only: this id is the text `Getting&#95;Started`.
     let source = format!("{HEADING}<a id=\"Getting&amp;#95;Started\"></a>\n\n{LINK}");
     let (found, _) = outcome("a.md", &source).await;
-    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"]);
 
     // A link written with a reference is understood, and its bytes are kept.
     let source = format!("{HEADING}<a href=\"#Getting&#95;Started\">x</a>\n");
@@ -168,7 +170,8 @@ async fn raw_text_elements_hold_no_links() {
             assert_unedited("a.md", &format!("{HEADING}{source}"), &[]).await;
         }
     }
-    // Content after the element, in the same block or not, is read again.
+    // Content after the element, in the same block or not, is read again. A page
+    // with a tag gets no repair, so the link is only reported.
     for source in [
         format!("<div>\n{anchor}\n</div>\n"),
         format!("<div><title>\"it's</title>\n{anchor}\n</div>\n"),
@@ -178,8 +181,8 @@ async fn raw_text_elements_hold_no_links() {
     ] {
         let (found, diff) = outcome("a.md", &format!("{HEADING}{source}")).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
-        assert!(diff.contains("#getting-started"), "{diff}");
+        assert!(found[0].starts_with("UNCERTAIN"), "{source}: {found:?}");
+        assert_eq!(diff, "", "{source}");
     }
 }
 
@@ -203,9 +206,10 @@ async fn raw_text_without_a_certain_end_gives_no_edit() {
     ] {
         let source = format!("{HEADING}{tag}\n\n{LINK}{tail}");
         assert_unedited("a.md", &source, &["BROKEN 5 #Getting_Started"]).await;
-        // What comes before it is certain.
+        // What comes before it is a link for certain, but the page of the anchor
+        // has a tag, so the repair is refused.
         let (found, _) = outcome("a.md", &format!("{HEADING}{LINK}\n{tag}\n{tail}")).await;
-        assert_eq!(found, ["FIX 3 #Getting_Started"]);
+        assert_eq!(found, ["UNCERTAIN 3 #Getting_Started"]);
     }
 }
 
@@ -416,12 +420,10 @@ async fn definitions_and_comments_that_are_not_shown_are_not_edited() {
             assert_unedited(file, &source, &[]).await;
         }
         let after = format!("{source}\n[x][after]\n\n[after]: #Getting_Started\n");
-        let (found, diff) = outcome("a.md", &after).await;
-        assert_eq!(
-            (found.len(), diff.matches("\n+").count()),
-            (1, 2),
-            "{after}"
-        );
+        // The used one is found, but a page with a tag gets no repair.
+        let line = after.lines().count();
+        let expected = format!("UNCERTAIN {line} #Getting_Started");
+        assert_unedited("a.md", &after, &[&expected]).await;
     }
     let hidden = "[go](#Getting_Started)";
     for comment in [
@@ -497,21 +499,22 @@ async fn a_link_to_a_folder_named_like_a_tag_is_no_tag() {
 #[tokio::test]
 async fn mdx_comments_do_not_hide_visible_content() {
     // Comment syntax in code or escaped, an unclosed comment, and Markdown.
-    for (name, before) in [
-        ("a.mdx", "```\n{/*\n```\n\n"),
-        ("a.mdx", "~~~js\n{/*\n```\n~~~\n\n"),
-        ("a.mdx", "- ```\n  {/*\n  ```\n\n"),
-        ("a.mdx", "`{/*` and ``a ` {/*``\n\n"),
-        ("a.mdx", "\\{/* text\n\n"),
-        ("a.md", "{/* text\n\n"),
+    // Outside a code block, a brace leaves the repair to the author.
+    for (name, before, label) in [
+        ("a.mdx", "```\n{/*\n```\n\n", "FIX"),
+        ("a.mdx", "~~~js\n{/*\n```\n~~~\n\n", "FIX"),
+        ("a.mdx", "- ```\n  {/*\n  ```\n\n", "FIX"),
+        ("a.mdx", "`{/*` and ``a ` {/*``\n\n", "UNCERTAIN"),
+        ("a.mdx", "\\{/* text\n\n", "UNCERTAIN"),
+        ("a.md", "{/* text\n\n", "UNCERTAIN"),
     ] {
         let source = format!("{HEADING}{before}{LINK}\n`*/`\n");
         let (found, _) = outcome(name, &source).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
+        assert!(found[0].starts_with(label), "{source}: {found:?}");
     }
     let (found, _) = outcome("a.mdx", &format!("{HEADING}{{/* open\n\n{LINK}")).await;
-    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"]);
 }
 
 #[tokio::test]
@@ -581,7 +584,8 @@ async fn capitalised_mdx_tags_are_components() {
         assert_unedited("a.mdx", &source, &[]).await;
         let source = format!("{HEADING}a <{html} class=\"c\" />\n\n{LINK}");
         let (found, _) = outcome("a.mdx", &source).await;
-        assert_eq!(found, ["FIX 5 #Getting_Started"], "{source}");
+        // Visible, but a page with a tag gets no repair.
+        assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"], "{source}");
     }
 }
 
@@ -608,17 +612,18 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
         // Some generators read `.md` files as MDX.
         assert_unedited("a.md", &source, &[&expected]).await;
     }
-    // Code, other attributes and queries are no obstacle.
-    for text in [
-        "`<a id={x}>`",
-        "```jsx\n<a id={x} style={{}}>\n```",
-        "<Foo data-id={x} grid={y} />",
-        "[q](?id=1&name=2)",
+    // Code, other attributes and queries do not hide the anchor. A sign that may
+    // open something still leaves the repair to the author.
+    for (text, label) in [
+        ("`<a id={x}>`", "UNCERTAIN"),
+        ("```jsx\n<a id={x} style={{}}>\n```", "FIX"),
+        ("<Foo data-id={x} grid={y} />", "UNCERTAIN"),
+        ("[q](?id=1&name=2)", "FIX"),
     ] {
         let source = format!("{text}\n\n{HEADING}{LINK}");
         let (found, _) = outcome("a.mdx", &source).await;
         assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].starts_with("FIX"), "{source}: {found:?}");
+        assert!(found[0].starts_with(label), "{source}: {found:?}");
     }
 }
 
@@ -646,7 +651,7 @@ async fn other_mdx_comment_forms_are_not_edited() {
     assert_unedited("a.mdx", &source, &["BROKEN 3 #Getting_Started"]).await;
     let source = format!("{HEADING}{{x /* a */}}\n\n{LINK}");
     let (found, _) = outcome("a.mdx", &source).await;
-    assert_eq!(found, ["FIX 5 #Getting_Started"]);
+    assert_eq!(found, ["UNCERTAIN 5 #Getting_Started"]);
     let source = format!("{{x /*\n{HEADING}*/}}\n\n{LINK}");
     assert_unedited("a.mdx", &source, &["BROKEN 6 #Getting_Started"]).await;
 }
@@ -693,7 +698,7 @@ async fn a_redirected_address_with_a_comment_gives_no_edit() {
     for address in ["guide", "{/*x*/}", "guide{/*x*/}", "{/*\n*/}"] {
         for source in [
             format!("[x]({at}/{address})\n"),
-            format!("[r]: {at}/{address}\n"),
+            format!("[x][r]\n\n[r]: {at}/{address}\n"),
             format!("<{at}/{address}>\n"),
         ] {
             let dir = TempDir::new().unwrap();
@@ -704,8 +709,9 @@ async fn a_redirected_address_with_a_comment_gives_no_edit() {
             }
         }
     }
-    // Without a comment the same redirect is repaired.
-    assert_eq!(edits, ["[x](/guide)\n", "[r]: /guide\n", "</guide>\n"]);
+    // Without a comment the same redirect is repaired. An address in `<>` is also
+    // the text that readers see, so it stays.
+    assert_eq!(edits, ["[x](/guide)\n", "[x][r]\n\n[r]: /guide\n"]);
 }
 
 /// The address that a reader gets is not known, so none is requested.
