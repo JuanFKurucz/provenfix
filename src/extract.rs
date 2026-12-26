@@ -832,12 +832,20 @@ pub fn rst(source: &str) -> Vec<Link> {
             item = rest;
         }
         // Other marks count only before a directive, because prose has them too.
-        let mut indent = indent + trimmed.len() - item.len();
+        let start_of = |rest: &str| column(&line[..line.trim_end().len() - rest.len()]);
+        let mut indent = start_of(item);
+        // Where the text around a sample starts. The sample is right of it.
+        let mut around = indent;
+        let mut marked = false;
         if let Some((mark, rest)) = before_directive(item) {
             // What belongs to a field is only right of its mark.
-            if !mark.contains(':') {
-                indent += item.len() - rest.len();
-            }
+            let field = mark.find(':').map(|from| &item[from..]);
+            indent = start_of(field.unwrap_or(rest));
+            around = match field {
+                Some(_) => field_text(&body[offset..], indent),
+                None => indent,
+            };
+            marked = true;
             item = rest;
         }
         if let Some(directive) = explicit_markup(item) {
@@ -849,11 +857,11 @@ pub fn rst(source: &str) -> Vec<Link> {
             let (name, kind) = directive.split_once("::").unwrap_or_default();
             let name = name.trim_end();
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {
-                literal = Some(indent);
+                literal = Some(around);
                 if name.eq_ignore_ascii_case("raw") && kind.trim().eq_ignore_ascii_case("html") {
                     let content: usize = body[offset..]
                         .split_inclusive('\n')
-                        .take_while(|l| l.trim().is_empty() || indentation(l) > indent)
+                        .take_while(|l| l.trim().is_empty() || indentation(l) > around)
                         .map(str::len)
                         .sum();
                     let content = offset..offset + content;
@@ -867,6 +875,9 @@ pub fn rst(source: &str) -> Vec<Link> {
                         ..link
                     }));
                 }
+            } else if marked && !kind.trim().is_empty() && kind.trim_end().ends_with("::") {
+                literal = Some(around);
+                expected = true;
             }
         } else if trimmed.ends_with("::") {
             literal = Some(indent);
@@ -943,13 +954,11 @@ pub fn rst(source: &str) -> Vec<Link> {
             );
         }
         // A backslash says that the address is no link, unless it is itself escaped.
-        let mut index = 0;
-        links.retain(|link| {
-            index += 1;
+        let found = links.split_off(first);
+        links.extend(found.into_iter().filter(|link| {
             let before = &body[..link.range.start];
-            let signs = before.len() - before.trim_end_matches('\\').len();
-            index <= first || signs % 2 == 0
-        });
+            (before.len() - before.trim_end_matches('\\').len()) % 2 == 0
+        }));
         // The address may go on, up to the `>` on the next line.
         let tail = next.split_whitespace().next().unwrap_or_default();
         let end = start + line.trim_end().len();
@@ -1006,10 +1015,28 @@ fn explicit_markup(line: &str) -> Option<&str> {
     rest.starts_with([' ', '\t']).then(|| rest.trim_start())
 }
 
-/// The column where the text of a line starts. A tab goes to the next multiple of 8.
+/// The column where the text of a line starts.
 fn indentation(line: &str) -> usize {
-    let blank = line.chars().take_while(|c| c.is_whitespace());
-    blank.fold(0, |at, c| if c == '\t' { at / 8 * 8 + 8 } else { at + 1 })
+    column(&line[..line.len() - line.trim_start().len()])
+}
+
+/// The column after a text at the start of a line. A tab goes to the next
+/// multiple of 8.
+fn column(text: &str) -> usize {
+    text.chars()
+        .fold(0, |at, c| if c == '\t' { at / 8 * 8 + 8 } else { at + 1 })
+}
+
+/// The column of the text of a field that starts with a sample, if there is text
+/// after the sample, and otherwise the column of the field.
+fn field_text(after: &str, field: usize) -> usize {
+    let mut columns = after
+        .split_inclusive('\n')
+        .filter(|line| !line.trim().is_empty())
+        .map(indentation)
+        .take_while(|&at| at > field);
+    let sample = columns.next().unwrap_or(field);
+    columns.min().filter(|&text| text < sample).unwrap_or(field)
 }
 
 /// Follows the tables of a reST document. An edit in one could move a column,

@@ -750,6 +750,20 @@ fn rst_directives_are_found_in_every_form() {
             1,
             "a. .. code-block:: sh\n\n      x\n\nSee http://a.b/c here.\n",
         ),
+        (
+            1,
+            ":Example: .. code-block:: sh\n\n      get http://a.b/d\n\n   See http://a.b/c here.\n",
+        ),
+        (
+            1,
+            "a. :Example: .. code-block:: sh\n\n         get http://a.b/d\n\n   See http://a.b/c here.\n",
+        ),
+        (
+            1,
+            "*\t.. code-block:: sh\n\n\t   get http://a.b/d\n\n\tSee http://a.b/c here.\n",
+        ),
+        // A paragraph that starts on the line of the directive ends with `::`.
+        (0, "a. .. note:: Run::\n\n         get http://a.b/c\n"),
         // An address in two lines is not read as half of one.
         (0, "..  _x: http://a.b/c\n    /d\n"),
         (0, "..  image:: http://a.b/c\n    /d.png\n"),
