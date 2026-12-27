@@ -1240,19 +1240,25 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
         ("docs/x/b.md", ""),
         ("docs/x/release-1.2.md", ""),
         ("docs/top/index.md", ""),
+        // This one leaves the scanned folder.
+        ("top.md", "[f](../gone/)\n"),
     ];
-    for (settings, broken) in [
-        ("mkdocs.yml", 2),
-        ("astro.config.mjs", 2),
-        ("docusaurus.config.js", 2),
+    const SITE: &str = "UUUBBU";
+    for (settings, expected) in [
+        ("mkdocs.yml", SITE),
+        ("astro.config.mjs", SITE),
+        ("docusaurus.config.js", SITE),
         // GitHub shows these as files.
-        ("other.yml", 5),
+        ("other.yml", "BBBBBU"),
     ] {
         let dir = tree(&[&files[..], &[(settings, "")]].concat());
         let report = run(dir.path(), options()).await.unwrap();
-        let verdicts = report.findings.iter().map(|f| &f.verdict);
-        let found = verdicts.filter(|v| matches!(v, Verdict::Broken(_))).count();
-        assert_eq!((report.findings.len(), found), (5, broken), "{settings}");
+        let verdicts = report.findings.iter().map(|f| match f.verdict {
+            Verdict::Unverified(_) => 'U',
+            Verdict::Broken(_) => 'B',
+            _ => '?',
+        });
+        assert_eq!(verdicts.collect::<String>(), expected, "{settings}");
     }
 }
 
