@@ -809,7 +809,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         let indent = indentation(line);
         let in_table = table.holds(trimmed);
         if trimmed.is_empty() {
-            (doctest, code) = (false, false);
+            (doctest, code, target) = (false, false, None);
             continue;
         }
         if let Some(outer) = literal {

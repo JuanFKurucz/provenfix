@@ -333,6 +333,11 @@ fn rst_addresses_are_whole() {
         ),
         (".. |i| image:: https://a.test/x_\n", &["https://a.test/x_"]),
         ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
+        // An address does not go on after an empty line.
+        (
+            "..  _x:\n   >>> f()\n\nSee: https://a.test/x.\n",
+            &["https://a.test/x"],
+        ),
         ("`n <https://a.test/x_>`_\n", &["https://a.test/x_"]),
         (".. note:: See https://a.test/x.\n", &["https://a.test/x"]),
         ("See https://a.test/x_ now\n", &["https://a.test/x_"]),
