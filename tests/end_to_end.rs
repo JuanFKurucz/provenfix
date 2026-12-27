@@ -1232,6 +1232,26 @@ async fn long_lines_of_signs_are_read_in_linear_time() {
     }
 }
 
+#[tokio::test]
+async fn a_host_of_a_local_network_is_not_requested() {
+    for (url, listed) in [
+        ("http://jenkins/", true),
+        ("http://NAS:8080/x", true),
+        ("https://wiki./x", true),
+        // Written twice, the scheme is taken for a host.
+        ("https://https://a.b/c", false),
+        ("http://www/x", false),
+        // Neither of these is a name.
+        ("http://[::1]/x", false),
+        ("http://2130706433/x", false),
+        ("http://jenkins:PORT/x", false),
+    ] {
+        let verdict = check_one(Options::default(), url).await;
+        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
+        assert_eq!(local, listed, "{url}: {verdict:?}");
+    }
+}
+
 /// Text that only starts like a link is not one.
 #[tokio::test]
 async fn only_a_link_that_ends_is_changed() {
