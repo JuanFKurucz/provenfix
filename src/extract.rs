@@ -898,6 +898,13 @@ pub fn rst(source: &str) -> Vec<Link> {
             } else if marked && !kind.trim().is_empty() && kind.trim_end().ends_with("::") {
                 literal = Some(around);
                 expected = true;
+            } else if next.trim().is_empty()
+                && kind.trim_end().ends_with("::")
+                && RST_NOTES.iter().any(|note| note.eq_ignore_ascii_case(name))
+            {
+                // Without text to its left, what follows is not a sample.
+                let text = field_text(&body[offset..], around);
+                literal = (text > around).then_some(text);
             }
         } else if trimmed.ends_with("::") {
             literal = Some(indent);
@@ -1053,6 +1060,19 @@ fn directive(markup: &str) -> (&str, &str) {
     let (name, rest) = text.split_once("::").unwrap_or_default();
     (name.trim_end(), rest)
 }
+
+/// The directives whose text can start on their own line.
+const RST_NOTES: &[&str] = &[
+    "attention",
+    "caution",
+    "danger",
+    "error",
+    "hint",
+    "important",
+    "note",
+    "tip",
+    "warning",
+];
 
 /// The options of an image and of a figure.
 const RST_OPTIONS: &[&str] = &[
