@@ -41,8 +41,9 @@ It runs the code of that pull request, so read it first. The label does nothing
 on a pull request from a fork. To run it again, remove the label and add it back.
 
 Show what a change does before and after it, in the text of the issue or the pull
-request: real output, a screenshot or a short animation. Do not add these files to
-the repository. The templates have a section for them.
+request: real output, measurements, a screenshot or a short animation. Do not add
+these files to the repository. The templates have a section for them. Report a
+security weakness in private, as [SECURITY.md](SECURITY.md) says.
 
 For a quick pre-commit check, run `bash scripts/check.sh staged` directly
 or call it from an existing hook. It checks staged whitespace and parses
