@@ -895,11 +895,11 @@ pub fn rst(source: &str) -> Vec<Link> {
                         ..link
                     }));
                 }
-            } else if marked && !kind.trim().is_empty() && kind.trim_end().ends_with("::") {
+            } else if marked && !kind.trim().is_empty() && opens_a_sample(kind) {
                 literal = Some(around);
                 expected = true;
             }
-        } else if trimmed.ends_with("::") {
+        } else if opens_a_sample(trimmed) {
             literal = Some(indent);
             expected = true;
         }
@@ -1052,6 +1052,13 @@ fn directive(markup: &str) -> (&str, &str) {
         .map_or(markup, |(_, rest)| rest.trim_start());
     let (name, rest) = text.split_once("::").unwrap_or_default();
     (name.trim_end(), rest)
+}
+
+/// Whether a line ends with `::`, and no backslash before it takes its meaning away.
+fn opens_a_sample(line: &str) -> bool {
+    line.trim_end()
+        .strip_suffix("::")
+        .is_some_and(|text| (text.len() - text.trim_end_matches('\\').len()) % 2 == 0)
 }
 
 /// The options of an image and of a figure.
