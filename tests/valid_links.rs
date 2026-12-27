@@ -15,7 +15,9 @@ const LINK: &str = "[go](#Getting_Started)\n";
 async fn scan(files: &[(&str, &str)]) -> Report {
     let dir = TempDir::new().unwrap();
     for (name, content) in files {
-        fs::write(dir.path().join(name), content).unwrap();
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
     }
     run(dir.path(), provenfix::Options::default())
         .await
@@ -732,10 +734,10 @@ async fn an_address_with_a_comment_is_not_called_broken() {
             ..provenfix::Options::default()
         };
         let report = run(dir.path(), options).await.unwrap();
-        // Read as a template it is not a link, and otherwise it is not requested.
-        let verdict = report.findings.first().map(|f| &f.verdict);
+        assert_eq!(report.findings.len(), 1, "{source}");
+        let verdict = &report.findings[0].verdict;
         assert!(
-            matches!(verdict, None | Some(Verdict::Unverified(_))),
+            matches!(verdict, Verdict::Unverified(_)),
             "{source}: {verdict:?}"
         );
     }
@@ -765,5 +767,195 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
         assert!(go(&["fix", "--dry-run"]).stdout.is_empty());
         assert_eq!(go(&["fix", "--write"]).status.code(), Some(0));
         assert_eq!(fs::read_to_string(&file).unwrap(), source);
+    }
+}
+
+/// <https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions>
+#[tokio::test]
+async fn a_link_in_a_formula_is_not_called_broken() {
+    for (source, expected) in [
+        ("The mean $E[X](t)$ grows.\n", "UNVERIFIED 1 t"),
+        ("$$\nf[n](t) = 1\n$$\n", "UNVERIFIED 2 t"),
+        ("|a|\n|-|\n|$E[X](t)$|\n", "UNVERIFIED 3 t"),
+        (">$f[n](t)$ grows.\n", "UNVERIFIED 1 t"),
+        ("**$f[n](t)$**\n", "UNVERIFIED 1 t"),
+        // A repair is not suggested either.
+        ("$f[n](#Set_up)$\n\n## Set up\n", "UNVERIFIED 1 #Set_up"),
+        // A price is no formula, and neither is a name.
+        ("From $5 [x](t) to $6.\n", "BROKEN 1 t"),
+        ("[$emit](t) and [$on](https://a.example)\n", "BROKEN 1 t"),
+        ("It costs $5 ([x](t)) or ($6).\n", "BROKEN 1 t"),
+        ("Set $HOME, see [x](t) ($PATH).\n", "BROKEN 1 t"),
+        ("Set $HOME, see [x](t) (${PATH}).\n", "BROKEN 1 t"),
+        ("Set $x, see [x](t) ($_GET).\n", "BROKEN 1 t"),
+        ("Use $$HOME, see [x](t), and $$PATH.\n", "BROKEN 1 t"),
+        ("From $5, see [x](t), was US$8.\n", "BROKEN 1 t"),
+        // Known limits: a price can hide a formula, and a later `$` makes one.
+        ("It costs $5 ($f[n](t)$ in the paper).\n", "BROKEN 1 t"),
+        ("It costs $5 ([x](t)), paid in US$.\n", "UNVERIFIED 1 t"),
+        // What comes after a formula is text again.
+        ("The mean $E$ is in [x](t).\n", "BROKEN 1 t"),
+    ] {
+        assert_unedited("a.md", source, &[expected]).await;
+    }
+}
+
+/// `BROKEN` findings of a tree.
+async fn broken(files: &[(&str, &str)]) -> Vec<String> {
+    let report = scan(files).await;
+    let broken = report.findings.into_iter();
+    broken
+        .filter(|f| matches!(f.verdict, Verdict::Broken(_) | Verdict::Fix { .. }))
+        .map(|f| f.url)
+        .collect()
+}
+
+/// `@site` is the folder of a Docusaurus site:
+/// <https://docusaurus.io/docs/markdown-features/links>.
+#[tokio::test]
+async fn paths_with_an_alias_may_start_at_the_site() {
+    let page = "![l](@site/static/l.png) [a](@/b.md) [b](~@/b.md) [c](~/b.md) [d](@gone/b.md)\n";
+    let (found, _) = outcome("a.md", page).await;
+    let lines = ["@site/static/l.png", "@/b.md", "~@/b.md", "~/b.md"];
+    let mut expected: Vec<_> = lines
+        .iter()
+        .map(|url| format!("UNVERIFIED 1 {url}"))
+        .collect();
+    expected.push("BROKEN 1 @gone/b.md".into());
+    assert_eq!(found, expected);
+}
+
+/// GitHub shows a template at the address of an issue or a pull request.
+#[tokio::test]
+async fn links_of_templates_do_not_start_at_their_file() {
+    let page = "[a](../blob/main/CONTRIBUTING.md) [b](gone.md) [c](#Gone)\n";
+    for name in [
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/ISSUE_TEMPLATE/bug.md",
+        "docs/pull_request_template.md",
+        "PULL_REQUEST_TEMPLATE/one.md",
+        "issue_template.md",
+    ] {
+        let report = scan(&[(name, page)]).await;
+        assert_eq!(report.findings.len(), 3, "{name}: {}", report.render());
+        assert_eq!(broken(&[(name, page)]).await, ["#Gone"], "{name}");
+    }
+    // GitHub takes no template from these.
+    for name in [
+        ".github/README.md",
+        "packages/issue_template/README.md",
+        "ISSUE_TEMPLATE/docs/a.md",
+        "issue_template.github.io/a.md",
+        "docs/issue_template.notes.md",
+    ] {
+        assert!(
+            broken(&[(name, page)]).await.contains(&"gone.md".into()),
+            "{name}"
+        );
+    }
+    // No repair is suggested, not even one that is not sure.
+    for top in ["", "<br>\n\n"] {
+        let target = format!("{top}## Set up\n");
+        let files = [
+            (".github/issue_template.md", "[a](../a.md#Set_up)\n"),
+            ("a.md", target.as_str()),
+        ];
+        let text = scan(&files).await.render();
+        assert!(text.contains("UNVERIFIED"), "{text}");
+        assert!(!text.contains("#set-up"), "{text}");
+    }
+    // The name of the scanned folder says nothing.
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("issue_template");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("a.md"), "[a](gone.md)\n").unwrap();
+    let report = run(&root, provenfix::Options::default()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+}
+
+#[tokio::test]
+async fn a_path_may_leave_out_every_markdown_extension() {
+    let files = [("a.md", "[g](guide)\n"), ("guide.markdown", "Text.\n")];
+    assert_eq!(broken(&files).await, [""; 0]);
+}
+
+/// <https://html.spec.whatwg.org/multipage/browsing-the-web.html#scrolling-to-a-fragment>
+#[tokio::test]
+async fn the_top_of_a_page_has_no_case() {
+    assert_eq!(
+        broken(&[("a.md", "[a](#Top) [b](#TOP) [c](#top)\n")]).await,
+        [""; 0]
+    );
+}
+
+/// Only the scanned folder says whether something in it is a submodule.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_empty_folder_outside_the_root_is_no_submodule() {
+    let dir = TempDir::new().unwrap();
+    let (root, outside) = (dir.path().join("root"), dir.path().join("outside"));
+    fs::create_dir_all(root.join("empty")).unwrap();
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+    // A page name that is only guessed is not looked for outside either.
+    let page = dir.path().join("c.markdown");
+    fs::write(&page, "").unwrap();
+    std::os::unix::fs::symlink(&page, root.join("c.markdown")).unwrap();
+    fs::write(
+        root.join("a.md"),
+        "[a](out/gone.md) [b](empty/gone.md) [c](c)\n",
+    )
+    .unwrap();
+    let (above, modules) = (dir.path().join(".gitmodules"), root.join(".gitmodules"));
+    fs::write(&above, "").unwrap();
+    for (own, expected) in [
+        ("none", ["BROKEN", "BROKEN", "BROKEN"]),
+        ("symlink", ["BROKEN", "BROKEN", "BROKEN"]),
+        ("file", ["BROKEN", "UNVERIFIED", "BROKEN"]),
+    ] {
+        match own {
+            "symlink" => std::os::unix::fs::symlink(&above, &modules).unwrap(),
+            "file" => {
+                fs::remove_file(&modules).unwrap();
+                fs::write(&modules, "").unwrap();
+            }
+            _ => {}
+        }
+        let report = run(&root, provenfix::Options::default()).await.unwrap();
+        let labels = report.findings.iter().map(|f| match f.verdict {
+            Verdict::Broken(_) => "BROKEN",
+            Verdict::Unverified(_) => "UNVERIFIED",
+            _ => "OTHER",
+        });
+        assert_eq!(labels.collect::<Vec<_>>(), expected, "{own}");
+    }
+}
+
+/// The files of a submodule are often not there.
+#[tokio::test]
+async fn a_submodule_that_is_not_checked_out_is_not_broken() {
+    let page = "[a](libs/one/docs/README.md) [b](libs/two.md)\n";
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join("libs/one")).unwrap();
+    fs::write(dir.path().join("a.md"), page).unwrap();
+    fs::write(dir.path().join("libs/three.md"), "Text.\n").unwrap();
+    let both = ["libs/one/docs/README.md", "libs/two.md"];
+    // An empty folder says nothing in a repository without submodules.
+    for (file, expected) in [
+        ("b.md", &both[..]),
+        (".gitmodules", &both[1..]),
+        ("libs/one/LICENSE", &both[..]),
+    ] {
+        fs::write(dir.path().join(file), "").unwrap();
+        let report = run(dir.path(), provenfix::Options::default())
+            .await
+            .unwrap();
+        let broken = report
+            .findings
+            .iter()
+            .filter(|f| matches!(f.verdict, Verdict::Broken(_)));
+        let broken: Vec<_> = broken.map(|f| f.url.as_str()).collect();
+        assert_eq!(broken, expected, "{file}");
+        assert_eq!(report.findings.len(), 2);
     }
 }

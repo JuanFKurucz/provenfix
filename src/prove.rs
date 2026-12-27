@@ -142,6 +142,16 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     let Ok(url) = Url::parse(raw) else {
         return Verdict::Broken("not a valid URL".into());
     };
+    // `http://jenkins/` may work where the reader is. In `https://https://a.b/`
+    // the host is a mistake. `localhost` is blocked below.
+    if let Some(host) = url.domain().map(|host| host.trim_end_matches('.'))
+        && !host.contains('.')
+        && !["http", "https", "www", "localhost"].contains(&host)
+    {
+        return Verdict::Unverified(
+            "not requested: a host without a dot is a name of a local network".into(),
+        );
+    }
     let chain = match net.probe(&url).await {
         Ok(chain) => chain,
         Err(f @ Failure::Blocked(_)) => return Verdict::Blocked(f.to_string()),
@@ -229,14 +239,32 @@ async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
     }
     let new = format!("https://{}", &raw[7..]);
     let secure = Url::parse(&new).ok()?;
-    let plain = net.follow(Method::GET, url).await.ok()?;
-    let tls = net.follow(Method::GET, &secure).await.ok()?;
     if !is_safe_url(&new) {
         return None;
     }
-    same_page(plain, tls)
-        .await
-        .map(|evidence| Verdict::Fix { new, evidence })
+    match compare(net, url, &secure).await {
+        Ok(evidence) => evidence.map(|evidence| Verdict::Fix { new, evidence }),
+        Err(why) => Some(Verdict::Unverified(format!(
+            "answers 200, but https was not compared: {why}"
+        ))),
+    }
+}
+
+/// Asks for both addresses. An error means that provenfix did not ask, which
+/// says nothing. No answer from `https` only means that there is no repair.
+async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
+    let asked = |answer| match answer {
+        Ok(chain) => Ok(Some(chain)),
+        Err(why @ (Failure::RateLimited | Failure::OutOfTime)) => Err(why),
+        Err(_) => Ok(None),
+    };
+    let Some(plain) = asked(net.follow(Method::GET, plain).await)? else {
+        return Ok(None);
+    };
+    let Some(tls) = asked(net.follow(Method::GET, secure).await)? else {
+        return Ok(None);
+    };
+    Ok(same_page(plain, tls).await)
 }
 
 /// Evidence that two followed requests show one page: both end at the same
@@ -403,6 +431,43 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
                 evidence: evidence.join("; "),
             }))
         }
-        _ => Ok(None),
+        Ok(_) => Ok(None),
+        // `open-pr.sh` looks for these words: an earlier repair may be valid.
+        Err(why) => Err(format!("the new address: {why}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+    use std::time::Duration;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+    #[tokio::test]
+    async fn a_comparison_without_a_request_is_not_an_answer() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_string("page"))
+            .mount(&server)
+            .await;
+        let plain = Url::parse(&server.uri()).unwrap();
+        let secure = Url::parse(&server.uri().replace("http:", "https:")).unwrap();
+        let options = Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            ..Options::default()
+        };
+        // The server has no https, so there is nothing to repair.
+        let net = Net::new(options.clone()).unwrap();
+        assert_eq!(compare(&net, &plain, &secure).await, Ok(None));
+
+        let net = Net::new(Options {
+            time_limit: Duration::ZERO,
+            ..options
+        })
+        .unwrap();
+        let late = compare(&net, &plain, &secure).await;
+        assert_eq!(late, Err(Failure::OutOfTime));
     }
 }

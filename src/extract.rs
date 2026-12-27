@@ -19,8 +19,9 @@ pub struct Link {
     /// Whether `range` may be replaced to change the destination.
     pub editable: bool,
     /// Whether it is where readers may see no link: in a block that a site may
-    /// show as code, in a statement of MDX, or in the description of an image. Such a link is never
-    /// edited or called broken, and never left out of the report.
+    /// show as code, in a statement of MDX, in a formula, or in the description of
+    /// an image. Such a link is never edited or called broken, and never left out
+    /// of the report.
     pub unseen: bool,
 }
 
@@ -250,6 +251,30 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
         let shown = skipped.get(next).is_none_or(|range| at < range.start);
         shown.then_some(link)
     }));
+    if body.contains('$') {
+        // Only for this, because a price may look like the start of a formula.
+        let options = body_options() | Options::ENABLE_MATH;
+        // GitHub is stricter than the parser: `$5 or ($6)` and `[$on]` are text.
+        let formulas: Vec<_> = Parser::new_ext(body, options)
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::DisplayMath(_) | Event::InlineMath(_)))
+            .map(|(_, range)| range)
+            .filter(|range| {
+                let before = body[..range.start].chars().next_back();
+                let after = body[range.end..].chars().next();
+                before.is_none_or(|c| c.is_whitespace() || "(|>*_".contains(c))
+                    && !after.is_some_and(|c| c.is_alphanumeric() || "_{(".contains(c))
+            })
+            .collect();
+        for link in &mut links {
+            let at = link.range.start;
+            let next = formulas.partition_point(|range| range.end <= at);
+            if formulas.get(next).is_some_and(|range| range.start <= at) {
+                link.unseen = true;
+                link.editable = false;
+            }
+        }
+    }
     if let Some(from) = raw.doubt {
         for link in links.iter_mut().filter(|l| l.range.start >= from) {
             link.editable = false;
@@ -797,8 +822,9 @@ pub fn rst(source: &str) -> Vec<Link> {
     let mut expected = false;
     // End of the last plain address that was skipped.
     let mut unread = 0;
-    // Indentation of a target whose address starts on the next line.
-    let mut target: Option<usize> = None;
+    // Indentation of a target whose address starts on the next line, and whether
+    // options may follow the address.
+    let mut target: Option<(usize, bool)> = None;
     let mut table = RstTable::default();
     let mut offset = 0;
     let mut lines = body.split_inclusive('\n').peekable();
@@ -809,7 +835,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         let indent = indentation(line);
         let in_table = table.holds(trimmed);
         if trimmed.is_empty() {
-            (doctest, code) = (false, false);
+            (doctest, code, target) = (false, false, None);
             continue;
         }
         if let Some(outer) = literal {
@@ -831,20 +857,31 @@ pub fn rst(source: &str) -> Vec<Link> {
         while let Some(rest) = after_bullet(item) {
             item = rest;
         }
-        let indent = indent + trimmed.len() - item.len();
-        if let Some(directive) = item.strip_prefix(".. ") {
-            // `.. |name| image:: url` defines a substitution.
-            let directive = directive
-                .strip_prefix('|')
-                .and_then(|rest| rest.split_once("| "))
-                .map_or(directive, |(_, rest)| rest);
-            let (name, kind) = directive.split_once("::").unwrap_or_default();
+        // Other marks count only before a directive, because prose has them too.
+        let start_of = |rest: &str| column(&line[..line.trim_end().len() - rest.len()]);
+        let mut indent = start_of(item);
+        // Where the text around a sample starts. The sample is right of it.
+        let mut around = indent;
+        let mut marked = false;
+        if let Some((mark, rest)) = before_directive(item) {
+            // What belongs to a field is only right of its mark.
+            let field = mark.find(':').map(|from| &item[from..]);
+            indent = start_of(field.unwrap_or(rest));
+            around = match field {
+                Some(_) => field_text(&body[offset..], indent),
+                None => indent,
+            };
+            marked = true;
+            item = rest;
+        }
+        if let Some(markup) = explicit_markup(item) {
+            let (name, kind) = directive(markup);
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {
-                literal = Some(indent);
+                literal = Some(around);
                 if name.eq_ignore_ascii_case("raw") && kind.trim().eq_ignore_ascii_case("html") {
                     let content: usize = body[offset..]
                         .split_inclusive('\n')
-                        .take_while(|l| l.trim().is_empty() || indentation(l) > indent)
+                        .take_while(|l| l.trim().is_empty() || indentation(l) > around)
                         .map(str::len)
                         .sum();
                     let content = offset..offset + content;
@@ -858,22 +895,33 @@ pub fn rst(source: &str) -> Vec<Link> {
                         ..link
                     }));
                 }
+            } else if marked && !kind.trim().is_empty() && opens_a_sample(kind) {
+                literal = Some(around);
+                expected = true;
             }
-        } else if trimmed.ends_with("::") {
+        } else if opens_a_sample(trimmed) {
             literal = Some(indent);
             expected = true;
         }
         let opened = target.take();
+        let markup = explicit_markup(item).unwrap_or_default();
+        // Only an image has options. All lines of a `.. _name:` are its address,
+        // and so are those of a `__` or a `:target:`.
+        let anonymous = item.split_whitespace().next() == Some("__");
+        let options = !(anonymous || markup.starts_with('_') || target_option(line).is_some());
+        let (outer, options) = opened.unwrap_or((indent, options));
         // The rest of a wrapped address is on the next line.
-        let outer = opened.unwrap_or(indent);
         let wrapped = !next.trim().is_empty()
             && indentation(next) > outer
-            && !next.trim_start().starts_with(':');
-        let label = item.starts_with(".. _") && item.ends_with(':');
-        let image =
-            item.starts_with(".. ") && ["image::", "figure::"].iter().any(|s| item.ends_with(s));
-        if wrapped && (label || image) {
-            target = Some(indent);
+            && !(options && is_option(next.trim()));
+        let label = item == "__" || (markup.starts_with('_') && item.ends_with(':'));
+        let image = image_argument(markup).is_some_and(str::is_empty);
+        if wrapped && (label || image || target_option(line).is_some_and(str::is_empty)) {
+            target = Some((indent, options));
+            continue;
+        }
+        if wrapped && (anonymous || opened.is_some()) {
+            literal = Some(outer);
             continue;
         }
         if let Some(at) = rst_destination(line, item, opened.is_some()) {
@@ -933,6 +981,12 @@ pub fn rst(source: &str) -> Vec<Link> {
                 &mut links,
             );
         }
+        // A backslash says that the address is no link, unless it is itself escaped.
+        let found = links.split_off(first);
+        links.extend(found.into_iter().filter(|link| {
+            let before = &body[..link.range.start];
+            (before.len() - before.trim_end_matches('\\').len()) % 2 == 0
+        }));
         // The address may go on, up to the `>` on the next line.
         let tail = next.split_whitespace().next().unwrap_or_default();
         let end = start + line.trim_end().len();
@@ -955,11 +1009,114 @@ fn after_bullet(line: &str) -> Option<&str> {
     } else {
         line.strip_prefix(['-', '*', '+'])
     }?;
-    rest.starts_with(' ').then(|| rest.trim_start())
+    rest.starts_with([' ', '\t']).then(|| rest.trim_start())
 }
 
+/// The mark before a directive on the same line, such as `a.`, `(1)` or
+/// `:Example:`, and the directive.
+fn before_directive(line: &str) -> Option<(&str, &str)> {
+    let (at, _) = line.match_indices("..").find(|&(at, _)| {
+        line[..at].ends_with([' ', '\t']) && explicit_markup(&line[at..]).is_some()
+    })?;
+    let mark = line[..at].trim_end();
+    // The name of a field may have spaces.
+    let (before, after) = match (mark.find(':'), mark.rfind(':')) {
+        (Some(from), Some(to)) if from < to => (&mark[..from], &mark[to + 1..]),
+        _ => (mark, ""),
+    };
+    let number = |word: &str| {
+        let word = word.strip_prefix('(').unwrap_or(word);
+        word.strip_suffix(['.', ')']).is_some_and(|n| {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
+        })
+    };
+    before
+        .split_whitespace()
+        .chain(after.split_whitespace())
+        .all(|word| ["-", "*", "+"].contains(&word) || number(word))
+        .then(|| (mark, &line[at..]))
+}
+
+/// What follows the two dots of a directive, a target or a comment.
+fn explicit_markup(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("..")?;
+    rest.starts_with([' ', '\t']).then(|| rest.trim_start())
+}
+
+/// The name of a directive and what follows its colons. There may be a space
+/// before the colons, and `.. |name| image:: url` defines a substitution.
+fn directive(markup: &str) -> (&str, &str) {
+    let text = markup
+        .strip_prefix('|')
+        .and_then(|rest| rest.split_once("| ").or_else(|| rest.split_once("|\t")))
+        .map_or(markup, |(_, rest)| rest.trim_start());
+    let (name, rest) = text.split_once("::").unwrap_or_default();
+    (name.trim_end(), rest)
+}
+
+/// Whether a line ends with `::`, and no backslash before it takes its meaning away.
+fn opens_a_sample(line: &str) -> bool {
+    line.trim_end()
+        .strip_suffix("::")
+        .is_some_and(|text| (text.len() - text.trim_end_matches('\\').len()) % 2 == 0)
+}
+
+/// The options of an image and of a figure.
+const RST_OPTIONS: &[&str] = &[
+    "align", "alt", "class", "figclass", "figname", "figwidth", "height", "loading", "name",
+    "scale", "target", "width",
+];
+
+/// Whether a line sets an option of an image, such as `:alt: text`. Any other
+/// line may be the rest of an address, as `:8080/path` is.
+fn is_option(line: &str) -> bool {
+    line.strip_prefix(':')
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(name, value)| {
+            RST_OPTIONS.iter().any(|o| o.eq_ignore_ascii_case(name))
+                && (value.is_empty() || value.starts_with([' ', '\t']))
+        })
+}
+
+/// What follows the `:target:` of an image. At the margin or after the mark of
+/// a list it is a field, whose text may be a sentence.
+fn target_option(line: &str) -> Option<&str> {
+    let (name, rest) = line.trim().split_at_checked(":target:".len())?;
+    (line.starts_with([' ', '\t']) && name.eq_ignore_ascii_case(":target:")).then_some(rest)
+}
+
+/// What follows the colons of an image or a figure. The case of the name does
+/// not matter.
+fn image_argument(markup: &str) -> Option<&str> {
+    let (name, rest) = directive(markup);
+    ["image", "figure"]
+        .iter()
+        .any(|image| image.eq_ignore_ascii_case(name))
+        .then_some(rest)
+}
+
+/// The column where the text of a line starts.
 fn indentation(line: &str) -> usize {
-    line.len() - line.trim_start().len()
+    column(&line[..line.len() - line.trim_start().len()])
+}
+
+/// The column after a text at the start of a line. A tab goes to the next
+/// multiple of 8.
+fn column(text: &str) -> usize {
+    text.chars()
+        .fold(0, |at, c| if c == '\t' { at / 8 * 8 + 8 } else { at + 1 })
+}
+
+/// The column of the text of a field that starts with a sample, if there is text
+/// after the sample, and otherwise the column of the field.
+fn field_text(after: &str, field: usize) -> usize {
+    let mut columns = after
+        .split_inclusive('\n')
+        .filter(|line| !line.trim().is_empty())
+        .map(indentation)
+        .take_while(|&at| at > field);
+    let sample = columns.next().unwrap_or(field);
+    columns.min().filter(|&text| text < sample).unwrap_or(field)
 }
 
 /// Follows the tables of a reST document. An edit in one could move a column,
@@ -992,10 +1149,13 @@ impl RstTable {
 /// Where the address starts on a line that holds nothing but one: a target, an
 /// image or a `:target:` option. All its characters belong to it.
 fn rst_destination(line: &str, text: &str, target: bool) -> Option<usize> {
-    let starts = [".. _", "__ ", ".. image:: ", ".. figure:: ", ":target: "];
+    let markup = explicit_markup(text).unwrap_or_default();
+    let spaced = |rest: &str| rest.starts_with([' ', '\t']);
     let explicit = target
-        || starts.iter().any(|start| text.starts_with(start))
-        || (text.starts_with(".. |") && text.contains("| image:: "));
+        || markup.starts_with('_')
+        || image_argument(markup).is_some_and(spaced)
+        || target_option(line).is_some_and(spaced)
+        || text.strip_prefix("__").is_some_and(spaced);
     let at = line
         .match_indices("http")
         .map(|(at, _)| at)

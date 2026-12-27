@@ -234,8 +234,9 @@ struct HostGate {
     next: Mutex<Instant>,
     /// Without and with the token, which have separate quotas.
     paused_until: [Mutex<Option<Instant>>; 2],
-    /// Requests without an answer since the last answer.
-    unanswered: AtomicU32,
+    /// Requests without an answer since the last answer, over `http` and over
+    /// `https`: many hosts only have one of them.
+    unanswered: [AtomicU32; 2],
     /// Answers with status 429 since the last other answer, without and with
     /// the token.
     limited: [AtomicU32; 2],
@@ -319,7 +320,7 @@ impl Net {
                     slots: Semaphore::new(HOST_CONCURRENCY),
                     next: Mutex::new(Instant::now()),
                     paused_until: Default::default(),
-                    unanswered: AtomicU32::new(0),
+                    unanswered: Default::default(),
                     limited: Default::default(),
                 })
             })
@@ -336,6 +337,7 @@ impl Net {
         } else {
             None
         };
+        let unanswered = &gate.unanswered[usize::from(url.scheme() == "https")];
         let limited = &gate.limited[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
         let mut attempt = 0;
@@ -354,7 +356,7 @@ impl Net {
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
-                if gate.unanswered.load(Ordering::Relaxed) >= MAX_REFUSALS {
+                if unanswered.load(Ordering::Relaxed) >= MAX_REFUSALS {
                     return Err(Failure::Silent);
                 }
                 let _global = self.global.acquire().await;
@@ -380,7 +382,7 @@ impl Net {
             }
             match &outcome {
                 Ok(response) => {
-                    gate.unanswered.store(0, Ordering::Relaxed);
+                    unanswered.store(0, Ordering::Relaxed);
                     if response.status() != StatusCode::TOO_MANY_REQUESTS {
                         limited.store(0, Ordering::Relaxed);
                     } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
@@ -390,7 +392,7 @@ impl Net {
                 // Retries count: they wait behind the first request of every
                 // other link, so giving up on one link comes late.
                 Err(Failure::Timeout) => {
-                    gate.unanswered.fetch_add(1, Ordering::Relaxed);
+                    unanswered.fetch_add(1, Ordering::Relaxed);
                 }
                 Err(_) => {}
             }
@@ -402,7 +404,10 @@ impl Net {
             }
             let wait = match &outcome {
                 Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
-                    Some(retry_after(r).unwrap_or_default())
+                    // shortcut: a date is not read, and the link is not asked
+                    // again. Read it if sites send near ones.
+                    let unread = r.headers().contains_key(RETRY_AFTER);
+                    retry_after(r).or((!unread).then_some(Duration::ZERO))
                 }
                 Err(Failure::Timeout | Failure::Unreachable) => Some(Duration::ZERO),
                 _ => None,
@@ -412,13 +417,7 @@ impl Net {
                     tokio::time::sleep(retry_delay(asked, self.options.backoff, attempt)).await;
                     attempt += 1;
                 }
-                _ => {
-                    // It still refuses after the retries, so stop asking.
-                    if matches!(&outcome, Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS) {
-                        *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
-                    }
-                    return outcome;
-                }
+                _ => return outcome,
             }
         }
     }
@@ -531,13 +530,7 @@ fn pause_for(status: u16, quota_spent: bool, asked: Option<Duration>) -> Option<
 
 fn retry_after(response: &Response) -> Option<Duration> {
     let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
-    // shortcut: a date counts as a long wait. Read it if sites send near ones.
-    Some(
-        value
-            .trim()
-            .parse()
-            .map_or(QUOTA_PAUSE, Duration::from_secs),
-    )
+    value.trim().parse().ok().map(Duration::from_secs)
 }
 
 fn classify(error: &reqwest::Error) -> Failure {
@@ -578,6 +571,59 @@ mod tests {
         // The quota of the lookups pauses them in the same way.
         assert_eq!(net.look_up(&spent).await.unwrap().status(), 403);
         assert!(net.look_up(&other).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn answers_429_to_links_do_not_pause_lookups() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let base = Url::parse(&server.uri()).unwrap();
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            host_interval: Duration::ZERO,
+            github_api: base.clone(),
+            github_token: Some("test-token".into()),
+            ..Options::default()
+        })
+        .unwrap();
+        for _ in 0..3 {
+            assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
+        }
+        // The tenth answer pauses the host for links only.
+        for _ in 0..2 {
+            let failure = net.follow(Method::GET, &base).await.unwrap_err();
+            assert_eq!(failure, Failure::RateLimited);
+        }
+        assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
+    }
+
+    #[tokio::test]
+    async fn only_a_name_of_a_local_network_gets_no_request() {
+        for (url, requested) in [
+            ("http://jenkins/", false),
+            ("http://NAS:8080/x", false),
+            ("https://wiki./x", false),
+            ("https://https://a.b/c", true),
+            ("http://www/x", true),
+            ("http://www./x", true),
+            ("http://localhost/x", true),
+            ("http://localhost./x", true),
+        ] {
+            let net = Net::new(Options {
+                backoff: Duration::ZERO,
+                host_interval: Duration::ZERO,
+                timeout: Duration::from_secs(1),
+                ..Options::default()
+            })
+            .unwrap();
+            crate::prove::external(&net, url).await;
+            // A host is listed right before its first request.
+            assert_eq!(!lock(&net.hosts).is_empty(), requested, "{url}");
+        }
     }
 
     #[test]

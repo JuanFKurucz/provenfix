@@ -317,15 +317,17 @@ async fn a_long_rate_limit_pauses_the_host() {
 async fn a_host_that_keeps_limiting_is_paused() {
     let s = MockServer::start().await;
     reply(&s, "/a", ResponseTemplate::new(429)).await;
-    reply(&s, "/b", ok()).await;
+    let date = "Wed, 21 Oct 2026 07:28:00 GMT";
+    let dated = ResponseTemplate::new(429).insert_header("retry-after", date);
+    reply(&s, "/dated", dated).await;
     let net = Net::new(options()).unwrap();
     let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    // One address that refuses says nothing about the others.
     assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
-    assert_eq!(
-        net.probe(&url("/b")).await.unwrap_err(),
-        Failure::RateLimited
-    );
     assert_eq!(s.received_requests().await.unwrap().len(), 3);
+    assert_eq!(net.probe(&url("/dated")).await.unwrap().status(), 429);
+    assert_eq!(s.received_requests().await.unwrap().len(), 4, "once");
+    assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
 
     // Many links wait at the same time, and the retries come after them.
     let s = MockServer::start().await;
@@ -380,6 +382,16 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         }
         assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
     }
+
+    // Many hosts have no https, and their http links must still be checked.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let secure = format!("https://{}/", silent.local_addr().unwrap());
+    let secure = Url::parse(&secure).unwrap();
+    for _ in 0..3 {
+        assert_eq!(net.probe(&secure).await.unwrap_err(), Failure::Timeout);
+    }
+    assert_eq!(net.probe(&secure).await.unwrap_err(), Failure::Silent);
+    assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
 }
 
 #[tokio::test]
@@ -416,10 +428,14 @@ async fn a_run_out_of_time_still_reports() {
         assert_eq!(asked + report.cut_short, 200, "{limit} {interval}");
         assert_eq!(asked > 0, limit > 0);
         assert!(report.cut_short > 0);
-        let line = format!("{} of 200 external URLs were not checked", report.cut_short);
+        let line = format!(
+            "{} of 200 external URLs were not fully checked",
+            report.cut_short
+        );
         let text = report.render();
         assert!(text.contains(&line), "{line}");
-        assert!(text.trim_end().ends_with("0 files skipped"));
+        // The Action reads the totals from the last line.
+        assert!(text.lines().last().unwrap().contains("0 files skipped;"));
         assert!(report.incomplete().is_some(), "--strict uses this");
 
         // A repair that was proven is still written.
@@ -430,6 +446,33 @@ async fn a_run_out_of_time_still_reports() {
     let dir = tree(&[("a.md", "[x](b.md)\n")]);
     let report = run(dir.path(), options()).await.unwrap();
     assert!(!report.render().contains("CUT SHORT"));
+}
+
+#[tokio::test]
+async fn a_repair_that_the_time_limit_stops_is_named() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let renamed = ResponseTemplate::new(200)
+        .set_body_string(r#"{"full_name":"new/kit","default_branch":"main"}"#)
+        .set_delay(Duration::from_secs(3));
+    reply(&api, "/repos/old/tool", renamed).await;
+    reply(&web, "/new/kit", ok()).await;
+    let options = Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        time_limit: Duration::from_secs(2),
+        ..options()
+    };
+    // The time ends before the request to the new address.
+    let dir = tree(&[("a.md", &format!("[x]({}/old/tool)\n", web.uri()))]);
+    let report = run(dir.path(), options).await.unwrap();
+    let verdict = &report.findings[0].verdict;
+    assert!(
+        matches!(verdict, Verdict::Broken(why) if why.contains("the new address: not checked: ")),
+        "{verdict:?}"
+    );
+    assert_eq!(report.cut_short, 1);
+    assert!(report.render().contains("CUT SHORT"));
+    assert!(report.incomplete().unwrap().contains("time limit"));
 }
 
 #[tokio::test]
@@ -1346,10 +1389,178 @@ async fn settings_are_found_up_to_the_top_of_the_repository() {
 async fn long_lines_of_signs_are_read_in_linear_time() {
     let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
     let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
-    for text in [signs, tags] {
+    let folders = format!("[x]({}b)\n", "a/".repeat(500_000));
+    for text in [signs, tags, folders] {
         let dir = tree(&[("a.md", &text)]);
         let start = std::time::Instant::now();
         run(dir.path(), options()).await.unwrap();
         assert!(start.elapsed() < Duration::from_secs(30));
+    }
+}
+
+#[tokio::test]
+async fn an_address_of_the_site_is_not_a_missing_file() {
+    let page = "[a](../b/) [b](../release-1.2/#x) [c](../../top) [d](../gone/) [e](LICENCE)\n";
+    let files = [
+        ("docs/x/a.md", page),
+        ("docs/x/b.md", ""),
+        ("docs/x/release-1.2.md", ""),
+        ("docs/top/index.md", ""),
+        // This one leaves the scanned folder.
+        ("up.md", "[f](../gone/)\n"),
+    ];
+    const SITE: &str = "UUUBBU";
+    for (settings, expected) in [
+        ("mkdocs.yml", SITE),
+        ("astro.config.mjs", SITE),
+        ("docusaurus.config.js", SITE),
+        // GitHub shows these as files.
+        ("other.yml", "BBBBBU"),
+    ] {
+        let dir = tree(&[&files[..], &[(settings, "")]].concat());
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdicts = report.findings.iter().map(|f| match f.verdict {
+            Verdict::Unverified(_) => 'U',
+            Verdict::Broken(_) => 'B',
+            _ => '?',
+        });
+        assert_eq!(verdicts.collect::<String>(), expected, "{settings}");
+    }
+}
+
+#[tokio::test]
+async fn anchors_of_more_generators_are_not_changed() {
+    let page = "[x](#Set_up)\n\n## Set up\n";
+    for (name, settings, page, fixed) in [
+        ("other.js", "slugify", page, true),
+        ("eleventy.config.js", "", page, true),
+        ("eleventy.config.js", "slugify", page, false),
+        ("vuepress.config.js", "slugify", page, false),
+        ("astro.config.mjs", "slugify", page, false),
+        ("zola.toml", "slugify", page, false),
+        // Pandoc starts at the first letter and keeps periods.
+        (
+            "_quarto.yml",
+            "",
+            "[x](#a-b)\n\n## 1. A & b\n\n## AB\n",
+            false,
+        ),
+        (
+            "_quarto.yml",
+            "",
+            "[x](#node.js-1.0)\n\n## Node.js 1.0\n",
+            false,
+        ),
+    ] {
+        let dir = tree(&[(name, settings), ("a.md", page)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let expected = match fixed {
+            true => matches!(verdict, Verdict::Fix { .. }),
+            false => matches!(verdict, Verdict::Unverified(_)),
+        };
+        assert!(expected, "{name}: {verdict:?}");
+    }
+    // Settings behind a symbolic link are not read, so they may say anything.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = tree(&[("mkdocs.yml", ""), ("config.js", ""), ("y.md", "")]);
+        // The file itself, or the folder that it is in.
+        for (link, target) in [("mkdocs.yml", "mkdocs.yml"), (".vitepress", "")] {
+            let dir = tree(&[("a.md", page)]);
+            symlink(outside.path().join(target), dir.path().join(link)).unwrap();
+            let report = run(dir.path(), options()).await.unwrap();
+            let verdict = &report.findings[0].verdict;
+            assert!(matches!(verdict, Verdict::Unverified(_)), "{link}");
+        }
+        // A page outside is no page of the site.
+        let dir = tree(&[("mkdocs.yml", ""), ("c/d.md", "[x](../out/y/)\n")]);
+        symlink(outside.path(), dir.path().join("c/out")).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+    }
+    // Settings that are not UTF-8 may change the anchors.
+    let dir = tree(&[("a.md", page)]);
+    fs::write(dir.path().join("mkdocs.yml"), b"site_name: caf\xe9\n").unwrap();
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+}
+
+#[tokio::test]
+async fn a_host_of_a_local_network_is_not_requested() {
+    let local = r#"Unverified("not requested: a host without a dot is a name of a local network")"#;
+    let blocked = r#"Blocked("address is not public")"#;
+    for (url, expected) in [
+        ("http://jenkins/", local),
+        ("http://NAS:8080/x", local),
+        ("https://wiki./x", local),
+        // Neither of these is a name.
+        ("http://[::1]/x", blocked),
+        ("http://2130706433/x", blocked),
+        ("http://jenkins:PORT/x", r#"Broken("not a valid URL")"#),
+    ] {
+        let verdict = check_one(Options::default(), url).await;
+        assert_eq!(format!("{verdict:?}"), expected, "{url}");
+    }
+    // Written twice, the scheme is taken for a host. The answer for such a name
+    // depends on the network.
+    for url in ["https://https://a.b/c", "http://www/x", "http://www./x"] {
+        let verdict = check_one(options(), url).await;
+        assert_ne!(format!("{verdict:?}"), local, "{url}");
+    }
+}
+
+/// Text that only starts like a link is not one.
+#[tokio::test]
+async fn only_a_link_that_ends_is_changed() {
+    let s = MockServer::start().await;
+    reply(&s, "/a", moved(301, "/a/")).await;
+    reply(&s, "/a/", ok()).await;
+    let url = format!("{}/a", s.uri());
+    for (after, fixed) in [
+        (")", true),
+        (" )", true),
+        (" \"The title\")", true),
+        (" \"The (new) title\")", true),
+        (" 'see ](x)')", true),
+        ("\n'The title' ).", true),
+        (" (The title)) and (b)", true),
+        ("", false),
+        (" and more text.", false),
+        (" (b)", false),
+        (" \"The title\"", false),
+        (" extra)", false),
+        (" \"The title\" extra)", false),
+        (" \"The | title\")", false),
+        (" (The (new title))", false),
+    ] {
+        for (open, close) in [("", ""), ("<", ">")] {
+            let page = format!("See [x]({open}{url}{close}{after}\n");
+            let report = run(tree(&[("a.md", &page)]).path(), options())
+                .await
+                .unwrap();
+            let verdict = &report.findings[0].verdict;
+            let expected = match fixed {
+                true => matches!(verdict, Verdict::Fix { .. }),
+                false => matches!(verdict, Verdict::Uncertain(_)),
+            };
+            assert!(expected, "{page}: {verdict:?}");
+        }
+    }
+    for page in [
+        // A link in the text of another one leaves the outer one as text.
+        format!("See [a [b](a.md) c]({url}) here.\n"),
+        // So does the end of a cell.
+        format!("| a | b |\n|---|---|\n| [x | y]({url}) |\n"),
+    ] {
+        let report = run(tree(&[("a.md", &page)]).path(), options())
+            .await
+            .unwrap();
+        let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
+        assert!(
+            matches!(verdicts[..], [Verdict::Uncertain(_)]),
+            "{page}: {verdicts:?}"
+        );
     }
 }

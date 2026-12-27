@@ -22,9 +22,82 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
                 }
             }
         }
-    } else if file.extension().eq_ignore_ascii_case("json") && !allows_comments(file) {
-        check_record(file, &file.text, 0, out);
+    } else if file.extension().eq_ignore_ascii_case("json") {
+        if allows_comments(file) {
+            let text = without_comments(file.text.trim_start_matches('\u{feff}'));
+            // The tools of these files accept one without a value.
+            if !text.trim().is_empty() {
+                check_record(file, &text, 0, out);
+            }
+        } else {
+            check_record(file, &file.text, 0, out);
+        }
     }
+}
+
+/// The text with spaces in place of comments and of a comma before `}` or `]`, so
+/// that every other sign keeps its line and column.
+fn without_comments(text: &str) -> String {
+    let mut out = text.as_bytes().to_vec();
+    let mut comma = None;
+    // Whether a value ends right before.
+    let mut value = false;
+    let mut at = 0;
+    while at < out.len() {
+        let rest = &text.as_bytes()[at..];
+        let comment = if rest.starts_with(b"//") {
+            let end = rest.iter().position(|&byte| byte == b'\n');
+            Some(end.unwrap_or(rest.len()))
+        } else if rest.starts_with(b"/*") {
+            let end = rest[2..].windows(2).position(|part| part == b"*/");
+            // Without an end it stays, and it is an error.
+            let Some(end) = end else { break };
+            Some(end + 4)
+        } else {
+            None
+        };
+        if let Some(length) = comment {
+            for byte in &mut out[at..at + length] {
+                if !matches!(byte, b'\n' | b'\r') {
+                    *byte = b' ';
+                }
+            }
+            at += length;
+            continue;
+        }
+        match rest[0] {
+            b'"' => {
+                let mut escaped = false;
+                let end = rest[1..].iter().position(|&byte| {
+                    let end = byte == b'"' && !escaped;
+                    escaped = byte == b'\\' && !escaped;
+                    end
+                });
+                at += end.map_or(rest.len(), |end| end + 2);
+                comma = None;
+                value = true;
+                continue;
+            }
+            b',' => {
+                comma = value.then_some(at);
+                value = false;
+            }
+            b'}' | b']' => {
+                if let Some(comma) = comma.take() {
+                    out[comma] = b' ';
+                }
+                value = true;
+            }
+            byte if byte.is_ascii_whitespace() => {}
+            byte => {
+                comma = None;
+                value = !matches!(byte, b'{' | b'[' | b':');
+            }
+        }
+        at += 1;
+    }
+    // Only whole characters were replaced.
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
 fn allows_comments(file: &File) -> bool {
@@ -32,17 +105,19 @@ fn allows_comments(file: &File) -> bool {
         return false;
     };
     let name = name.to_ascii_lowercase();
-    name.starts_with("tsconfig.")
-        || name.starts_with("jsconfig.")
+    ["tsconfig", "jsconfig", "appsettings"]
+        .iter()
+        .any(|start| name.starts_with(start))
         || matches!(
             name.as_str(),
-            ".devcontainer.json" | "devcontainer.json" | ".eslintrc.json" | "angular.json"
+            ".devcontainer.json"
+                | "devcontainer.json"
+                | ".eslintrc.json"
+                | "angular.json"
+                | "turbo.json"
+                | "api-extractor.json"
         )
-        || (file.path.parent().is_some_and(|p| p.ends_with(".vscode"))
-            && matches!(
-                name.as_str(),
-                "settings.json" | "launch.json" | "tasks.json" | "extensions.json"
-            ))
+        || file.path.parent().is_some_and(|p| p.ends_with(".vscode"))
 }
 
 fn check_record(file: &File, text: &str, offset: usize, out: &mut Vec<Issue>) {
@@ -183,8 +258,36 @@ mod tests {
             assert_eq!(issues("package.json", text)[0].code, "JSON001");
         }
         assert_eq!(issues("a.json", "{\n\"a\": false,\n}")[0].line, 3);
-        for path in ["tsconfig.app.json", ".vscode/settings.json", "a.jsonc"] {
+        for path in [
+            "tsconfig.app.json",
+            "tsconfig-base.json",
+            ".vscode/settings.json",
+            ".vscode/mcp.json",
+            "turbo.json",
+            "api-extractor.json",
+            "src/appsettings.Development.json",
+            "a.jsonc",
+        ] {
             assert!(issues(path, "// comment\n{}").is_empty());
+        }
+    }
+
+    #[test]
+    fn only_comments_and_a_last_comma_are_allowed_in_settings() {
+        let text = "\u{feff}{ // \"a\n/* \u{e9}\n*/ \"a\": \"//\\\"\", \"b\": [1, /* x */ ],\n}";
+        assert!(issues("turbo.json", text).is_empty());
+        assert!(issues("tsconfig.json", "// nothing yet\n").is_empty());
+        for (text, code, line) in [
+            ("{\n// x\n\"a\": {}\n\"b\": 1 }", "JSON001", 4),
+            ("{ \"a\": 1, /* x\n*/ \"a\": 2 }", "JSON002", 2),
+            ("[1,\n,]", "JSON001", 2),
+            ("[,]", "JSON001", 1),
+            ("{ \"a\": {\n,} }", "JSON001", 2),
+            ("{}\n/* open", "JSON001", 2),
+        ] {
+            let found = issues("turbo.json", text);
+            assert_eq!(found.len(), 1, "{text}");
+            assert_eq!((found[0].code, found[0].line), (code, line), "{text}");
         }
     }
 

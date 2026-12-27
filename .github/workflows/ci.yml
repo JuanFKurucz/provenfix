@@ -1,29 +1,54 @@
 name: CI
-# The checks of each change run on our own machine: see CONTRIBUTING.md.
-on: workflow_dispatch
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+# A new commit in a pull request stops the run of the old one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 env:
   CARGO_DENY_VERSION: "0.22.3"
   CARGO_AUDIT_VERSION: "0.23.0"
+  TYPOS_VERSION: "1.53.0"
+  TYPOS_SHA256: "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681"
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo doc --locked --no-deps
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: shellcheck scripts/*.sh
-      - run: bash scripts/test-open-pr.sh target/debug/provenfix
+      - name: Install typos
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/typos.tar.gz" "https://github.com/crate-ci/typos/releases/download/v$TYPOS_VERSION/typos-v$TYPOS_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$TYPOS_SHA256  $RUNNER_TEMP/typos.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/typos"
+          tar -xzf "$RUNNER_TEMP/typos.tar.gz" -C "$RUNNER_TEMP/typos" ./typos
+          echo "$RUNNER_TEMP/typos" >> "$GITHUB_PATH"
+      - run: bash scripts/check.sh test
+      - run: cargo build --locked --release
+      # The program of `main`, for trials. It is no release and is not signed.
+      - if: github.event_name != 'pull_request'
+        run: sha256sum provenfix | tee provenfix.sha256
+        working-directory: target/release
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: provenfix-linux
+          path: |
+            target/release/provenfix
+            target/release/provenfix.sha256
+          if-no-files-found: error
+          retention-days: 7
   supply-chain:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,5 +56,4 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION"
       - run: cargo install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
-      - run: cargo deny --locked check
-      - run: cargo audit --deny warnings
+      - run: bash scripts/check.sh supply-chain
