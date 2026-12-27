@@ -167,7 +167,7 @@ impl std::fmt::Display for Failure {
             Self::Timeout => "timed out or connection broke off",
             Self::BadRedirect => "redirect loop or invalid redirect",
             Self::RateLimited => "not requested: the host is rate limiting",
-            Self::Silent => "not requested: the host did not answer earlier requests",
+            Self::Silent => "not checked: the host did not answer earlier requests",
             Self::OutOfTime => "not checked: the run reached its time limit",
         })
     }
@@ -234,9 +234,9 @@ struct HostGate {
     next: Mutex<Instant>,
     /// Without and with the token, which have separate quotas.
     paused_until: [Mutex<Option<Instant>>; 2],
-    /// Requests without an answer since the last answer, over `http` and over
-    /// `https`: many hosts only have one of them.
-    unanswered: [AtomicU32; 2],
+    /// Requests without an answer since the last answer, for each port: many
+    /// hosts have `http` or `https` only, or another port that is closed off.
+    unanswered: Mutex<HashMap<Option<u16>, u32>>,
     /// Answers with status 429 since the last other answer, without and with
     /// the token.
     limited: [AtomicU32; 2],
@@ -337,7 +337,7 @@ impl Net {
         } else {
             None
         };
-        let unanswered = &gate.unanswered[usize::from(url.scheme() == "https")];
+        let port = url.port_or_known_default();
         let limited = &gate.limited[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
         let mut attempt = 0;
@@ -358,7 +358,7 @@ impl Net {
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
-                if unanswered.load(Ordering::Relaxed) >= MAX_REFUSALS {
+                if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
                     return Err(Failure::Silent);
                 }
                 if Instant::now() >= self.deadline {
@@ -376,7 +376,7 @@ impl Net {
                 // Counted before the next request gets its turn.
                 match &outcome {
                     Ok(response) => {
-                        unanswered.store(0, Ordering::Relaxed);
+                        lock(&gate.unanswered).remove(&port);
                         if response.status() != StatusCode::TOO_MANY_REQUESTS {
                             limited.store(0, Ordering::Relaxed);
                         } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
@@ -390,7 +390,7 @@ impl Net {
                     // Retries count: they wait behind the first request of every
                     // other link, so giving up on one link comes late.
                     Err(Failure::Timeout) => {
-                        unanswered.fetch_add(1, Ordering::Relaxed);
+                        *lock(&gate.unanswered).entry(port).or_default() += 1;
                     }
                     Err(_) => {}
                 }
@@ -623,7 +623,7 @@ mod tests {
             // Nine in a row, and one place left for a request.
             let gate = net.gate(url);
             gate.limited[0].store(MAX_REFUSALS - 1, Ordering::Relaxed);
-            gate.unanswered[0].store(MAX_REFUSALS - 1, Ordering::Relaxed);
+            lock(&gate.unanswered).insert(url.port(), MAX_REFUSALS - 1);
             let others = net.global.acquire_many(GLOBAL_CONCURRENCY as u32 - 1);
             let _others = others.await.unwrap();
             let get = || net.follow(Method::GET, url);

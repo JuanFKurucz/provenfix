@@ -490,7 +490,7 @@ mod tests {
         for _ in 0..4 {
             net.probe(&silent).await.unwrap_err();
         }
-        let quiet = compare(&net, &plain, &secure).await;
+        let quiet = compare(&net, &plain, &silent).await;
         assert_eq!(quiet, Err(Failure::Silent));
     }
 

@@ -380,15 +380,18 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
     }
 
-    // Many hosts have no https, and their http links must still be checked.
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let secure = format!("https://{}/", silent.local_addr().unwrap());
-    let secure = Url::parse(&secure).unwrap();
-    for _ in 0..3 {
-        assert_eq!(net.probe(&secure).await.unwrap_err(), Failure::Timeout);
+    // Many hosts have no https, or a port that does not answer. The links to
+    // their other ports must still be checked.
+    for scheme in ["https", "http"] {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let quiet = format!("{scheme}://{}/", silent.local_addr().unwrap());
+        let quiet = Url::parse(&quiet).unwrap();
+        for _ in 0..3 {
+            assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Timeout);
+        }
+        assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
+        assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
     }
-    assert_eq!(net.probe(&secure).await.unwrap_err(), Failure::Silent);
-    assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
 }
 
 #[tokio::test]
