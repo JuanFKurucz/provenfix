@@ -1009,7 +1009,7 @@ fn after_bullet(line: &str) -> Option<&str> {
     } else {
         line.strip_prefix(['-', '*', '+'])
     }?;
-    rest.starts_with(' ').then(|| rest.trim_start())
+    rest.starts_with([' ', '\t']).then(|| rest.trim_start())
 }
 
 /// The mark before a directive on the same line, such as `a.`, `(1)` or
