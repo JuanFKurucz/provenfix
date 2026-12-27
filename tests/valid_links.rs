@@ -790,11 +790,13 @@ async fn a_link_in_a_formula_is_not_called_broken() {
         ("Set $x, see [x](t) ($_GET).\n", "BROKEN 1 t"),
         ("Use $$HOME, see [x](t), and $$PATH.\n", "BROKEN 1 t"),
         ("From $5, see [x](t), was US$8.\n", "BROKEN 1 t"),
+        // Known limits: a price can hide a formula, and a later `$` makes one.
+        ("It costs $5 ($f[n](t)$ in the paper).\n", "BROKEN 1 t"),
+        ("It costs $5 ([x](t)), paid in US$.\n", "UNVERIFIED 1 t"),
         // What comes after a formula is text again.
         ("The mean $E$ is in [x](t).\n", "BROKEN 1 t"),
     ] {
-        let (found, _) = outcome("a.md", source).await;
-        assert_eq!(found, [expected], "{source}");
+        assert_unedited("a.md", source, &[expected]).await;
     }
 }
 
