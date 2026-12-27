@@ -1,4 +1,4 @@
-"""Dates of the pages for the sitemap, and the texts for programs that read no HTML."""
+"""Dates for the sitemap, texts for programs that read no HTML, and two corrections of the theme."""
 
 import re
 import shutil
@@ -19,8 +19,22 @@ def on_page_markdown(markdown, page, **_):
     page.update_date = changed(source, *home) or page.update_date
 
 
+def replace(file, old, new):
+    text = file.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise SystemExit(f"the theme changed, look at this again: {old} in {file}")
+    file.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+
 def on_post_build(config):
     site = Path(config.site_dir)
+    # Two faults of the theme for screen readers: a dialog without a name, and a
+    # navigation landmark without a name for the copy button of each code block.
+    for file in site.rglob("*.html"):
+        if file != site / "index.html":
+            replace(file, 'data-md-component="search" role="dialog"', 'data-md-component="search" role="dialog" aria-label="Search"')
+    for file in site.glob("assets/javascripts/bundle.*.min.js"):
+        replace(file, '("nav",{class:"md-code__nav"})', '("div",{class:"md-code__nav"})')
     text = (HERE / "home.md").read_text(encoding="utf-8")
     page = (site / "index.html").read_text(encoding="utf-8")
     # home.md says the same as the homepage, so its headings must be there.
