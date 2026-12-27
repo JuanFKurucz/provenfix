@@ -1,0 +1,57 @@
+site_name: provenfix
+site_url: https://juanfkurucz.com/provenfix/
+site_description: Checks the links in Markdown, MDX and reStructuredText, and shows a repair when the new address passes its checks.
+docs_dir: pages
+strict: true
+# No repo_url: Material would ask api.github.com for the stars and keep them in sessionStorage.
+theme:
+  name: material
+  custom_dir: theme
+  favicon: assets/favicon.svg
+  font: false
+  palette:
+    scheme: provenfix
+  icon:
+    logo: material/link-variant
+  features:
+    - content.code.copy
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - toc.follow
+extra_css:
+  - assets/fonts.css
+  - assets/docs.css
+extra:
+  generator: false
+copyright: Made by <a href="https://juanfkurucz.com/">Francisco Kurucz</a>. MIT license.
+validation:
+  links:
+    anchors: warn
+markdown_extensions:
+  - admonition
+  - attr_list
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+nav:
+  - Home: index.md
+  - Guides:
+      - Install: guide/install.md
+      - Check a folder: guide/first-check.md
+      - Read a report: guide/report.md
+      - Check before each commit: guide/pre-commit.md
+      - GitHub Action: guide/github-action.md
+      - Code and documentation rules: guide/quality.md
+      - What a repair has to pass: guide/checks.md
+      - What it can miss: guide/limits.md
+  - Examples: examples.md
+  - Reference:
+      - Commands: reference/cli.md
+      - Exit codes: reference/exit-codes.md
+      - Quality rules: reference/rules.md
+      - Action inputs: reference/action.md
+      - All limits: reference/limits.md
+      - Security model: reference/security.md
+  - GitHub: https://github.com/JuanFKurucz/provenfix

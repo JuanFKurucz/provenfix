@@ -46,6 +46,8 @@ while IFS= read -r prefix; do
   prefix="${prefix%"${prefix##*[![:space:]]}"}"
   [ -z "$prefix" ] || args+=("--allow=$prefix")
 done <<<"$INPUT_ALLOW"
+# Not in `args`: it does not change which repairs belong to the pull request.
+time_limit="--time-limit=${INPUT_TIME_LIMIT:-15}"
 
 # Everything printed from the repository goes into indented Markdown blocks, not
 # into the log, where a crafted line could act as a workflow command. Markdown
@@ -117,7 +119,7 @@ report="$RUNNER_TEMP/provenfix-report.txt"
 if [ "$dry_run" = "true" ]; then
   diff="$RUNNER_TEMP/provenfix.diff"
   status=0
-  GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "${args[@]}" >"$diff" 2>"$report" || status=$?
+  GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --dry-run "$time_limit" "${args[@]}" >"$diff" 2>"$report" || status=$?
   {
     printf '### provenfix dry run\n\n'
     quote "$report" 400000
@@ -191,12 +193,16 @@ if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
 fi
 
 status=0
-GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --write "${args[@]}" >"$report" 2>&1 || status=$?
+GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --write "$time_limit" "${args[@]}" >"$report" 2>&1 || status=$?
 {
   printf '### provenfix\n\n'
   quote "$report" 800000
 } >>"$GITHUB_STEP_SUMMARY"
 [ "$status" -eq 0 ] || die "repair failed with exit code $status; see the job summary"
+# The branch is rebuilt, so a repair that was not checked again would be lost.
+if [ -n "$number" ] && grep -q '^CUT SHORT: ' "$report"; then
+  die "the run reached its time limit, so the pull request stays as it is. Raise time-limit, and the limit of the job with it."
+fi
 
 diff_status=0
 safe_git diff --quiet || diff_status=$?
@@ -210,7 +216,7 @@ if [ "$diff_status" -eq 0 ]; then
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     # A site that is down counts as broken, but its earlier repair may be valid.
     # So may one that needs an answer of the GitHub API.
-    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|GitHub API: (timed out|redirect loop|not requested)'
+    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|(GitHub API|the new address): (timed out|redirect loop|not requested|not checked)'
     ! grep -Eq "$no_answer" "$report" ||
       die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||

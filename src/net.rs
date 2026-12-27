@@ -7,8 +7,10 @@
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode, redirect};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
@@ -21,6 +23,9 @@ const RETRIES: u32 = 2;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Pause for a host whose quota is spent: longer than any run should take.
 const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
+/// Requests in a row, retries included, that a host may leave without an answer
+/// or answer with 429 before it is left alone.
+const MAX_REFUSALS: u32 = 10;
 const GLOBAL_CONCURRENCY: usize = 32;
 const HOST_CONCURRENCY: usize = 8;
 
@@ -37,6 +42,8 @@ pub struct Options {
     pub github_api: Url,
     /// Total time allowed for one request.
     pub timeout: Duration,
+    /// Time after which a run starts no new request.
+    pub time_limit: Duration,
     /// First retry delay; doubles on each further retry.
     pub backoff: Duration,
     /// Minimum spacing between two requests to the same host.
@@ -55,6 +62,7 @@ impl Default for Options {
             github_web: constant("https://github.com"),
             github_api: constant("https://api.github.com"),
             timeout: Duration::from_secs(20),
+            time_limit: Duration::from_secs(15 * 60),
             backoff: Duration::from_millis(500),
             host_interval: Duration::from_millis(50),
             allow_loopback_for_tests: false,
@@ -146,6 +154,10 @@ pub enum Failure {
     BadRedirect,
     /// The host asked to be left alone for longer than a run waits.
     RateLimited,
+    /// Earlier requests to the host got no answer.
+    Silent,
+    /// The run reached its time limit.
+    OutOfTime,
 }
 
 impl std::fmt::Display for Failure {
@@ -156,6 +168,8 @@ impl std::fmt::Display for Failure {
             Self::Timeout => "timed out or connection broke off",
             Self::BadRedirect => "redirect loop or invalid redirect",
             Self::RateLimited => "not requested: the host is rate limiting",
+            Self::Silent => "not checked: the host did not answer earlier requests",
+            Self::OutOfTime => "not checked: the run reached its time limit",
         })
     }
 }
@@ -216,17 +230,39 @@ impl Chain {
     }
 }
 
+tokio::task_local! {
+    /// Whether the time limit stopped a request of the current link.
+    static CUT: Cell<bool>;
+}
+
+/// Runs the check of one link, and tells whether the time limit stopped any of
+/// its requests. This does not depend on what the check makes of the failure.
+pub(crate) async fn noting_cuts<T>(check: impl Future<Output = T>) -> (T, bool) {
+    let watched = async {
+        let result = check.await;
+        (result, CUT.with(Cell::get))
+    };
+    CUT.scope(Cell::new(false), watched).await
+}
+
 struct HostGate {
     slots: Semaphore,
     next: Mutex<Instant>,
     /// Without and with the token, which have separate quotas.
     paused_until: [Mutex<Option<Instant>>; 2],
+    /// Requests without an answer since the last answer, for each port: many
+    /// hosts have `http` or `https` only, or another port that is closed off.
+    unanswered: Mutex<HashMap<Option<u16>, u32>>,
+    /// Answers with status 429 since the last other answer, without and with
+    /// the token.
+    limited: [AtomicU32; 2],
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
 pub struct Net {
     client: reqwest::Client,
     options: Options,
+    deadline: Instant,
     global: Semaphore,
     hosts: Mutex<HashMap<String, Arc<HostGate>>>,
     refused: Refused,
@@ -257,6 +293,7 @@ impl Net {
             .build()?;
         Ok(Self {
             client,
+            deadline: Instant::now() + options.time_limit,
             options,
             global: Semaphore::new(GLOBAL_CONCURRENCY),
             hosts: Mutex::new(HashMap::new()),
@@ -268,6 +305,11 @@ impl Net {
     /// The settings this client was built with.
     pub fn options(&self) -> &Options {
         &self.options
+    }
+
+    /// Whether the time limit was reached, so that no request starts any more.
+    pub(crate) fn is_over(&self) -> bool {
+        Instant::now() >= self.deadline
     }
 
     /// Checks that need no network: scheme, credentials, literal addresses.
@@ -299,6 +341,8 @@ impl Net {
                     slots: Semaphore::new(HOST_CONCURRENCY),
                     next: Mutex::new(Instant::now()),
                     paused_until: Default::default(),
+                    unanswered: Default::default(),
+                    limited: Default::default(),
                 })
             })
             .clone()
@@ -314,6 +358,8 @@ impl Net {
         } else {
             None
         };
+        let port = url.port_or_known_default();
+        let limited = &gate.limited[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
         let mut attempt = 0;
         loop {
@@ -326,11 +372,21 @@ impl Net {
                     *next = start + self.options.host_interval;
                     start
                 };
-                tokio::time::sleep_until(start).await;
+                // Many links to one host can queue beyond the end of the run.
+                tokio::time::sleep_until(start.min(self.deadline)).await;
+                let _global = self.global.acquire().await;
+                // After the last wait, in which other answers can arrive.
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
-                let _global = self.global.acquire().await;
+                if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
+                    return Err(Failure::Silent);
+                }
+                if self.is_over() {
+                    // The only place that refuses a request for its time.
+                    let _ = CUT.try_with(|cut| cut.set(true));
+                    return Err(Failure::OutOfTime);
+                }
                 // crates.io, among others, answers 404 unless HTML is accepted.
                 let mut request = self
                     .client
@@ -339,7 +395,29 @@ impl Net {
                 if let Some(value) = &token {
                     request = request.header(AUTHORIZATION, value);
                 }
-                request.send().await.map_err(|e| classify(&e))
+                let outcome = request.send().await.map_err(|e| classify(&e));
+                // Counted before the next request gets its turn.
+                match &outcome {
+                    Ok(response) => {
+                        lock(&gate.unanswered).remove(&port);
+                        if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                            limited.store(0, Ordering::Relaxed);
+                        } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
+                            *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                        }
+                        if let Some(pause) = pause_asked(response) {
+                            *lock(paused_until) = Some(Instant::now() + pause);
+                            return outcome;
+                        }
+                    }
+                    // Retries count: they wait behind the first request of every
+                    // other link, so giving up on one link comes late.
+                    Err(Failure::Timeout) => {
+                        *lock(&gate.unanswered).entry(port).or_default() += 1;
+                    }
+                    Err(_) => {}
+                }
+                outcome
             };
             if outcome.is_err()
                 && url
@@ -347,12 +425,6 @@ impl Net {
                     .is_some_and(|h| lock(&self.refused).contains(h))
             {
                 return Err(Failure::Blocked("host resolves to a non-public address"));
-            }
-            if let Ok(response) = &outcome
-                && let Some(pause) = pause_asked(response)
-            {
-                *lock(paused_until) = Some(Instant::now() + pause);
-                return outcome;
             }
             let wait = match &outcome {
                 Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
@@ -520,6 +592,72 @@ mod tests {
         // The quota of the lookups pauses them in the same way.
         assert_eq!(net.look_up(&spent).await.unwrap().status(), 403);
         assert!(net.look_up(&other).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn answers_429_to_links_do_not_pause_lookups() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let base = Url::parse(&server.uri()).unwrap();
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            host_interval: Duration::ZERO,
+            github_api: base.clone(),
+            github_token: Some("test-token".into()),
+            ..Options::default()
+        })
+        .unwrap();
+        for _ in 0..3 {
+            assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
+        }
+        // The tenth answer pauses the host for links only.
+        for _ in 0..2 {
+            let failure = net.follow(Method::GET, &base).await.unwrap_err();
+            assert_eq!(failure, Failure::RateLimited);
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 10);
+        assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
+    }
+
+    /// The second request waits for its turn while the first one is refused.
+    #[tokio::test]
+    async fn a_request_that_waited_sees_that_the_host_is_left_alone() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let options = Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            host_interval: Duration::ZERO,
+            timeout: Duration::from_millis(500),
+            ..Options::default()
+        };
+        let limited = Url::parse(&server.uri()).unwrap();
+        let quiet = Url::parse(&format!("http://{}/", silent.local_addr().unwrap())).unwrap();
+        for (url, expected) in [(&limited, Failure::RateLimited), (&quiet, Failure::Silent)] {
+            let net = Net::new(options.clone()).unwrap();
+            // Nine in a row, and one place left for a request.
+            let gate = net.gate(url);
+            gate.limited[0].store(MAX_REFUSALS - 1, Ordering::Relaxed);
+            lock(&gate.unanswered).insert(url.port(), MAX_REFUSALS - 1);
+            let others = net.global.acquire_many(GLOBAL_CONCURRENCY as u32 - 1);
+            let _others = others.await.unwrap();
+            let get = || net.follow(Method::GET, url);
+            let (first, second) = tokio::join!(get(), get());
+            assert_eq!(first.unwrap_err(), expected);
+            assert_eq!(second.unwrap_err(), expected);
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        silent.set_nonblocking(true).unwrap();
+        let connections = std::iter::from_fn(|| silent.accept().ok()).count();
+        assert_eq!(connections, 1);
     }
 
     #[tokio::test]
