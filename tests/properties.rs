@@ -333,6 +333,10 @@ fn rst_addresses_are_whole() {
         ),
         (".. |i| image:: https://a.test/x_\n", &["https://a.test/x_"]),
         ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
+        // An address that may go on in the next line is not edited.
+        ("a. __ https://a.test/x\n      /d\n", &["!https://a.test/x"]),
+        ("See https://a.test/x.\n   :d: e\n", &["!https://a.test/x"]),
+        ("See https://a.test/x\nand more\n", &["https://a.test/x"]),
         // An address does not go on after an empty line.
         (
             "..  _x:\n   >>> f()\n\nSee: https://a.test/x.\n",
@@ -801,6 +805,8 @@ fn rst_directives_are_found_in_every_form() {
         (0, ".. image:: x\n   :target: http://a.b/c\n      :d: e\n"),
         (1, ".. image:: x\n   :target: http://a.b/c\n   :alt: Text\n"),
         (0, ".. image:: http://a.b\n   :8080/d:\n"),
+        (0, ".. image:: http://a.b\n   :d: e\n"),
+        (0, ".. _x:\n   /go?to=\n   http://a.b/c\n"),
         (1, ".. image::\n   http://a.b/c.png\n   :alt: Text\n"),
         (1, ".. image:: http://a.b/c.png\n   :alt: Text\n"),
         (1, ".. image :: http://a.b/c.png\n"),

@@ -895,7 +895,7 @@ pub fn rst(source: &str) -> Vec<Link> {
             target = Some((indent, options));
             continue;
         }
-        if wrapped && anonymous {
+        if wrapped && (anonymous || opened.is_some()) {
             literal = Some(outer);
             continue;
         }
@@ -965,6 +965,15 @@ pub fn rst(source: &str) -> Vec<Link> {
         // The address may go on, up to the `>` on the next line.
         let tail = next.split_whitespace().next().unwrap_or_default();
         let end = start + line.trim_end().len();
+        let goes_on = !next.trim().is_empty()
+            && indentation(next) > indentation(line)
+            && !is_option(next.trim());
+        if goes_on
+            && let Some(last) = links[first..].last_mut()
+            && !body[last.range.end..end].contains(char::is_whitespace)
+        {
+            last.editable = false;
+        }
         if tail.contains('>')
             && !tail.contains('<')
             && links.len() > first
@@ -1029,13 +1038,19 @@ fn directive(markup: &str) -> (&str, &str) {
     (name.trim_end(), rest)
 }
 
-/// Whether a line sets an option, such as `:alt: text`. An address may go on
-/// with a port, as in `:8080/path`.
+/// The options of an image and of a figure.
+const RST_OPTIONS: &[&str] = &[
+    "align", "alt", "class", "figclass", "figname", "figwidth", "height", "loading", "name",
+    "scale", "target", "width",
+];
+
+/// Whether a line sets an option of an image, such as `:alt: text`. Any other
+/// line may be the rest of an address, as `:8080/path` is.
 fn is_option(line: &str) -> bool {
     line.strip_prefix(':')
         .and_then(|rest| rest.split_once(':'))
         .is_some_and(|(name, value)| {
-            name.starts_with(|c: char| c.is_ascii_alphabetic())
+            RST_OPTIONS.iter().any(|o| o.eq_ignore_ascii_case(name))
                 && (value.is_empty() || value.starts_with([' ', '\t']))
         })
 }
