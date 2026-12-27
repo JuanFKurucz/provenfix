@@ -885,7 +885,7 @@ pub fn rst(source: &str) -> Vec<Link> {
         let markup = explicit_markup(item).unwrap_or_default();
         let label = markup.starts_with('_') && item.ends_with(':');
         let image = image_argument(markup).is_some_and(str::is_empty);
-        if wrapped && (label || image || item.eq_ignore_ascii_case(":target:")) {
+        if wrapped && (label || image || target_option(line).is_some_and(str::is_empty)) {
             target = Some(indent);
             continue;
         }
@@ -1026,6 +1026,13 @@ fn is_option(line: &str) -> bool {
         .is_some_and(|rest| rest.ends_with(':') || rest.contains(": ") || rest.contains(":\t"))
 }
 
+/// What follows the `:target:` of an image. At the margin or after the mark of
+/// a list it is a field, whose text may be a sentence.
+fn target_option(line: &str) -> Option<&str> {
+    let (name, rest) = line.trim().split_at_checked(":target:".len())?;
+    (line.starts_with([' ', '\t']) && name.eq_ignore_ascii_case(":target:")).then_some(rest)
+}
+
 /// What follows the colons of an image or a figure. The case of the name does
 /// not matter.
 fn image_argument(markup: &str) -> Option<&str> {
@@ -1095,16 +1102,14 @@ fn rst_destination(line: &str, text: &str, target: bool) -> Option<usize> {
     let explicit = target
         || markup.starts_with('_')
         || image_argument(markup).is_some_and(spaced)
-        || ["__", ":target:"].iter().any(|start| {
-            text.split_at_checked(start.len())
-                .is_some_and(|(mark, rest)| mark.eq_ignore_ascii_case(start) && spaced(rest))
-        });
+        || target_option(line).is_some_and(spaced)
+        || text.strip_prefix("__").is_some_and(spaced);
     let at = line
         .match_indices("http")
         .map(|(at, _)| at)
         .find(|&at| line[at..].starts_with("http://") || line[at..].starts_with("https://"))?;
     let before = line[..at].trim();
-    (explicit && (before.ends_with(':') || before.ends_with("__") || (target && before.is_empty())))
+    (explicit && (before.ends_with(':') || before == "__" || (target && before.is_empty())))
         .then_some(at)
 }
 

@@ -780,8 +780,10 @@ fn rst_directives_are_found_in_every_form() {
             ".. image:: x\n   :target:\n      http://a.b/c\n      /d\n",
         ),
         (1, ".. image:: x\n   :target:\n      http://a.b/c\n"),
-        (0, "- __ http://a.b/c\n     /d\n"),
-        (1, "- __ http://a.b/c\n"),
+        // A field is no option of an image, and its text may be a sentence.
+        (1, ":Target: http://a.b/c for more.\n"),
+        (1, "1. :target: http://a.b/c for more.\n"),
+        (1, "1. :target:\n   http://a.b/c for more.\n"),
         (0, ".. _x: http://a.b\n   :8080/d\n"),
         (1, ".. image:: http://a.b/c.png\n   :alt: Text\n"),
         (1, ".. image :: http://a.b/c.png\n"),
