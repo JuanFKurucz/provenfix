@@ -857,6 +857,31 @@ async fn the_top_of_a_page_has_no_case() {
     );
 }
 
+/// Only the scanned folder says whether something in it is a submodule.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_empty_folder_outside_the_root_is_no_submodule() {
+    let dir = TempDir::new().unwrap();
+    let (root, outside) = (dir.path().join("root"), dir.path().join("outside"));
+    fs::create_dir_all(root.join("empty")).unwrap();
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+    fs::write(root.join("a.md"), "[a](out/gone.md) [b](empty/gone.md)\n").unwrap();
+    for (modules, expected) in [
+        (dir.path().join(".gitmodules"), ["BROKEN", "BROKEN"]),
+        (root.join(".gitmodules"), ["BROKEN", "UNVERIFIED"]),
+    ] {
+        fs::write(modules, "").unwrap();
+        let report = run(&root, provenfix::Options::default()).await.unwrap();
+        let labels = report.findings.iter().map(|f| match f.verdict {
+            Verdict::Broken(_) => "BROKEN",
+            Verdict::Unverified(_) => "UNVERIFIED",
+            _ => "OTHER",
+        });
+        assert_eq!(labels.collect::<Vec<_>>(), expected);
+    }
+}
+
 /// The files of a submodule are often not there.
 #[tokio::test]
 async fn a_submodule_that_is_not_checked_out_is_not_broken() {
