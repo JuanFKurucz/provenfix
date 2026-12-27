@@ -1,0 +1,1071 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Checks the links in Markdown, MDX and reStructuredText, and shows a repair when the new address passes its checks.">
+      
+      
+      
+        <link rel="canonical" href="https://juanfkurucz.com/provenfix/reference/limits/">
+      
+      
+        <link rel="prev" href="../action/">
+      
+      
+        <link rel="next" href="../security/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>All limits - provenfix</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/fonts.css">
+    
+      <link rel="stylesheet" href="../../assets/docs.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="provenfix" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#all-limits" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="provenfix" class="md-header__button md-logo" aria-label="provenfix" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10.59 13.41c.41.39.41 1.03 0 1.42-.39.39-1.03.39-1.42 0a5.003 5.003 0 0 1 0-7.07l3.54-3.54a5.003 5.003 0 0 1 7.07 0 5.003 5.003 0 0 1 0 7.07l-1.49 1.49c.01-.82-.12-1.64-.4-2.42l.47-.48a2.98 2.98 0 0 0 0-4.24 2.98 2.98 0 0 0-4.24 0l-3.53 3.53a2.98 2.98 0 0 0 0 4.24m2.82-4.24c.39-.39 1.03-.39 1.42 0a5.003 5.003 0 0 1 0 7.07l-3.54 3.54a5.003 5.003 0 0 1-7.07 0 5.003 5.003 0 0 1 0-7.07l1.49-1.49c-.01.82.12 1.64.4 2.43l-.47.47a2.98 2.98 0 0 0 0 4.24 2.98 2.98 0 0 0 4.24 0l3.53-3.53a2.98 2.98 0 0 0 0-4.24.973.973 0 0 1 0-1.42"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            provenfix
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              All limits
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="provenfix" class="md-nav__button md-logo" aria-label="provenfix" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10.59 13.41c.41.39.41 1.03 0 1.42-.39.39-1.03.39-1.42 0a5.003 5.003 0 0 1 0-7.07l3.54-3.54a5.003 5.003 0 0 1 7.07 0 5.003 5.003 0 0 1 0 7.07l-1.49 1.49c.01-.82-.12-1.64-.4-2.42l.47-.48a2.98 2.98 0 0 0 0-4.24 2.98 2.98 0 0 0-4.24 0l-3.53 3.53a2.98 2.98 0 0 0 0 4.24m2.82-4.24c.39-.39 1.03-.39 1.42 0a5.003 5.003 0 0 1 0 7.07l-3.54 3.54a5.003 5.003 0 0 1-7.07 0 5.003 5.003 0 0 1 0-7.07l1.49-1.49c-.01.82.12 1.64.4 2.43l-.47.47a2.98 2.98 0 0 0 0 4.24 2.98 2.98 0 0 0 4.24 0l3.53-3.53a2.98 2.98 0 0 0 0-4.24.973.973 0 0 1 0-1.42"/></svg>
+
+    </a>
+    provenfix
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/first-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Check a folder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read a report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/pre-commit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Check before each commit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/github-action/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GitHub Action
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/quality/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code and documentation rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What a repair has to pass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What it can miss
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exit-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Exit codes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quality rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../action/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Action inputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    All limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/JuanFKurucz/provenfix" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GitHub
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="all-limits">All limits<a class="headerlink" href="#all-limits" title="Permanent link">&para;</a></h1>
+<p><em>Made from the README by <code>website/reference.py</code>.</em></p>
+<ul>
+<li>A repair is made only in plain text. Before the link and in its paragraph
+  there may be nothing that provenfix does not know as plain Markdown, such as
+  HTML tags, comments, braces, <code>:::</code>, <code>$$</code>, tabs, a line that starts with
+  another sign, or a paragraph that is one word with a sign in it, such as
+  <code>[code]</code>, or has only upper case, such as <code>BEGIN SAMPLE</code>. A link in a
+  footnote, a link without a text and a page with <code>draft: true</code> or the like are
+  left alone too. The link has to be written as
+  <code>[text](address)</code> or <code>[text](address "title")</code>, up to its <code>)</code>, or as a
+  definition <code>[name]: address</code> that a link in plain text uses. In reST the link
+  has to be in text at the margin or in a <code>.. _name: address</code> target. Any other repair is
+  listed as <code>UNVERIFIED</code>, with the replacement and the reason. A link that is
+  never edited, such as <code>&lt;a href=#name&gt;</code>, stays <code>BROKEN</code>, unless the link itself
+  may work, for example on a site that may use Hexo.</li>
+<li>A broken link can pass a check without <code>--strict</code>. If a replacement is found
+  but the page has something that is not known, such as an HTML tag or a
+  comment, only the repair is in doubt, and the link is <code>UNVERIFIED</code>. A link
+  without a replacement, such as <code>#gone</code>, has no repair to refuse, and is
+  normally <code>BROKEN</code> on the same page.</li>
+<li>An anchor is repaired only if all of its page is plain in that sense, one
+  heading has those words and no other sign, and the wanted name has only ASCII
+  letters, digits, <code>-</code> and <code>_</code>, differs in more than upper and lower case and is
+  not in the text of the page. It is never repaired when the path starts with
+  <code>/</code>, when the page may be a part of others (<code>_name.md</code>, or in a folder such as
+  <code>includes</code>, <code>partials</code>, <code>snippets</code> or <code>reusables</code>), in a link to its own page
+  on a Sphinx site, or on a site that may use Hexo.</li>
+<li>Some things leave no sign, and a repair there can be wrong: a page that is
+  included by another one in a way that provenfix does not know, a sample that
+  only words around it mark as one, and a site with its own rules for anchors
+  whose settings are not in a known file.</li>
+<li>Anchors are verified only in Markdown files inside the tree. Anchors on web
+  pages are not checked. Anchor rules follow GitHub's, plus explicit <code>{#id}</code> and
+  HTML <code>id</code>/<code>name</code>; other generators may differ, and anchors produced by
+  includes or components are invisible.</li>
+<li>HTML <code>id</code>, <code>name</code>, <code>href</code> and <code>src</code> values are read with or without quotes,
+  with character references decoded. JSX is not parsed: when anything outside
+  code looks like an <code>id</code> or <code>name</code> attribute and cannot be read, such as
+  <code>id={anchor}</code>, no anchor repair is proposed for that page, and its missing
+  anchors are listed as <code>UNVERIFIED</code>. After an HTML tag or a brace, plain text
+  such as <code>name = value</code> counts as one too. Such an id can
+  be missed, and a working link then changed, for example after a code block that
+  ends with its list item, between two backticks in different blocks, after three
+  backticks in prose, or right after the <code>&gt;</code> of a quote. Ids set in other ways,
+  such as <code>{...props}</code> or inside a component, are not seen.</li>
+<li>A link between two <code>highlight</code> tags of Jekyll or Hugo is probably in a code
+  sample, and a Markdown link in the description of an image is shown as text.
+  One in an <code>import</code> or <code>export</code> of MDX may be only a string, if the statement
+  starts the page or comes after an empty line. It counts up to the next empty
+  line. What looks like a link between <code>$</code> or <code>$$</code> signs may be part of a formula.
+  None of these is changed, and it is listed as <code>UNVERIFIED</code> if it does not
+  work. A definition that only an image description uses is treated in the same
+  way if it is a local address with an anchor. Any other definition is checked
+  like other links.
+  A missing anchor of a page that seems to include another document is
+  <code>UNVERIFIED</code> too, also when the include is only shown in a code sample.</li>
+<li>The content of <code>&lt;script&gt;</code>, <code>&lt;style&gt;</code>, <code>&lt;textarea&gt;</code> and <code>&lt;title&gt;</code> is not read
+  for links when the end of the element is certain. When it is not, for example
+  when prose only names the tag, the links that follow are reported and never
+  rewritten. In MDX only the lower-case names are these elements.</li>
+<li>In MDX, comments that start an expression, <code>{/* ... */}</code> and <code>{// ...}</code>, are
+  ignored, except a heading id written as <code>{/* #id */}</code>. Links between other
+  <code>/*</code> and <code>*/</code> pairs, and in such comments after an open quote or an apostrophe, are
+  reported and never rewritten. An unclosed comment is read as text. An anchor
+  found only in what is taken for a comment is listed as <code>UNVERIFIED</code>, and so is
+  a link whose web address has <code>{/* ... */}</code> in it, which is not requested.</li>
+<li>In reST only <code>http</code> and <code>https</code> links are checked, and not an address with a
+  backslash before it, as in <code>\http://example.net/ns</code>.</li>
+<li>Some links are <code>UNVERIFIED</code> when their file is not found: paths that start with
+  <code>@site/</code>, <code>@/</code>, <code>~/</code> or <code>~@/</code>, because they may start at the folder of a site,
+  and paths into a submodule that is not checked out, if <code>.gitmodules</code> is in the
+  scanned folder. So is a link of an issue or pull request template to another
+  file, when the file or its anchor is not found from its own folder, because
+  GitHub shows the template at another address. Its repair is not suggested either.</li>
+<li>In a check of a folder, every link that leaves it through a symlink is <code>UNVERIFIED</code>. A
+  symlink with an absolute target stays inside only if it names the folder by its
+  real path. On Windows such a symlink may always count as leaving. A
+  <code>.gitignore</code> or <code>.ignore</code> file behind a symlink that leaves is not used and is
+  listed as <code>SKIPPED</code>, and above the scanned folder no symlink is followed.</li>
+<li>MyST, the Markdown of Sphinx, finds a label such as <code>(size-rule)=</code> in any page of
+  the site, and upper and lower case do not count. A link such as <code>[x](size-rule)</code> to a
+  label of a scanned page is <code>UNVERIFIED</code>, because GitHub does not know these labels. A
+  file with that name is still the target. A link such as <code>[x](#size-rule)</code> to a label of
+  another page is <code>BROKEN</code>, although it works between the pages of a MyST site:
+  provenfix does not know which pages belong to the site, and a README seldom does. No
+  such link is repaired; a heading that may be right is named in the reason. A label in
+  a page that is not scanned is not seen, and with <code>--staged</code> not every page is read. A
+  label in reST, in a code fence, or behind the mark of a list or a quote is not seen
+  either, also when MyST shows the fence as a note. The link is then checked as if there
+  were no label.</li>
+<li>On a site whose settings are found, <code>../b/</code> in <code>a.md</code> may be the address of
+  <code>b.md</code>. Such a link is <code>UNVERIFIED</code> if that file is there, and <code>BROKEN</code> if not.
+  From a page at the top of the scanned folder it leaves that folder, so it is
+  <code>UNVERIFIED</code> even without <code>b.md</code>.</li>
+<li>A missing target of a link starting with <code>/</code> is not reported, because it is
+  usually a route of the published site. A missing relative <code>.html</code> target with
+  no Markdown source is listed as <code>UNVERIFIED</code> for the same reason.</li>
+<li>Relative links that only work in the published site, such as into a sibling
+  book outside the scanned root, are listed as <code>UNVERIFIED</code> and left alone.</li>
+<li>A plain-text URL is checked only when nothing but closing signs, such as <code>)</code>,
+  follows it up to the next space. Otherwise only a part of it would be read, so
+  it is skipped. This leaves out templates, and URLs with a quote, emphasis,
+  code, a footnote, a character reference such as <code>&amp;amp;</code> or non-ASCII text in
+  or right after them, as in <code>https://a.example/pkg/__init__.py</code>. Written as
+  <code>&lt;https://...&gt;</code>, they are checked. Another URL joined to a skipped one, as in
+  <code>URL&lt;br&gt;URL</code>, is skipped with it. reST addresses that continue on the next
+  line are skipped too.</li>
+<li>URLs in reST tables, and those shown as text in a heading, are reported and
+  never rewritten: a longer URL could break the table, and a changed one moves
+  the anchor of the heading.</li>
+<li>Web addresses with <code>{</code>, <code>}</code>, <code>&lt;</code> or <code>&gt;</code>, or with <code>%7B</code> or <code>%7D</code> before the
+  query, are templates, and <code>localhost</code>,
+  <code>example.com</code>, <code>example.net</code>, <code>example.org</code> and names under them or ending in
+  <code>.test</code>, <code>.example</code> or <code>.invalid</code> are examples. They are neither requested,
+  reported nor changed. Other forms, such as <code>/users/:id</code> or <code>/users/$ID</code>, are
+  checked like any address.</li>
+<li>A host without a dot, as in <code>http://jenkins/</code>, is a name of a local network. A
+  link to one is not requested, and it is listed as <code>UNVERIFIED</code>. <code>www</code>, and the <code>https</code> of
+  <code>https://https://</code>, are taken for mistakes and are checked.</li>
+<li>A server that answers 200 for missing pages is believed.</li>
+<li>Links into private repositories answer 404 on github.com and are reported as
+  broken.</li>
+<li>Name resolution failures count as broken, so a run on a machine with broken
+  DNS reports many.</li>
+<li>Documents over 2 MiB or not in UTF-8 are skipped and listed.</li>
+<li>No proxy support, no GitHub Enterprise Server, no configuration file.</li>
+<li>The full test suite runs on Linux. The Windows x86_64 CLI and native Git
+  hook have passed a local smoke test. macOS builds are untested.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../action/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Action inputs">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Action inputs
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../security/" class="md-footer__link md-footer__link--next" aria-label="Next: Security model">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Security model
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Made by <a href="https://juanfkurucz.com/">Francisco Kurucz</a>. MIT license.
+    </div>
+  
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "navigation.sections", "navigation.footer", "navigation.top", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
