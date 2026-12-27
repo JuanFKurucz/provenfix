@@ -34,6 +34,9 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
     let mut links = 0;
     while let Some(part) = todo.pop() {
         if part == ".." {
+            if !at.is_dir() {
+                return Place::Missing;
+            }
             at.pop();
             continue;
         }
@@ -58,6 +61,9 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
             return Place::Missing;
         };
         if target.has_root() {
+            // shortcut: a target that names the root in another way, as through a
+            // link above it or without the `\\?\` of Windows, counts as outside.
+            // Compare it with the names people use for the root if that is common.
             at = target.ancestors().last().unwrap_or(&target).to_owned();
             let rest = target.strip_prefix(&at).unwrap_or(&target);
             todo.extend(parts(rest));
@@ -88,6 +94,11 @@ pub(crate) fn is_repository(folder: &Path) -> bool {
     folder.join(".git").symlink_metadata().is_ok()
 }
 
+/// Whether the rules of Git start here. Jujutsu follows them too.
+fn starts_rules(folder: &Path) -> bool {
+    is_repository(folder) || folder.join(".jj").symlink_metadata().is_ok()
+}
+
 /// How many folders above `root` the top of its repository is, if it is in one.
 pub(crate) fn top(root: &Path) -> Option<usize> {
     root.ancestors().position(is_repository)
@@ -115,11 +126,8 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
             skipped: Vec::new(),
         },
     };
-    let above: Vec<_> = root
-        .ancestors()
-        .skip(1)
-        .take(top(root).unwrap_or(0))
-        .collect();
+    let count = root.ancestors().position(starts_rules).unwrap_or(0);
+    let above: Vec<_> = root.ancestors().skip(1).take(count).collect();
     for folder in above.into_iter().rev() {
         walk.enter(folder);
     }
@@ -146,7 +154,7 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn enter(&mut self, folder: &Path) {
-        let repository = is_repository(folder) || folder.join(".jj").symlink_metadata().is_ok();
+        let repository = starts_rules(folder);
         let ignore = self.load(folder, ".ignore");
         // As in Git, these rules count only in a repository.
         let git = if repository || self.rules.iter().any(|rules| rules.repository) {
@@ -317,9 +325,17 @@ mod tests {
         write(&root, &[("a.md", ""), ("b.md", "")]);
         let all = files(&root, |_| false).unwrap();
         assert_eq!(names(&root, &all), ["a.md"]);
-        fs::create_dir(root.join(".git")).unwrap();
-        let all = files(&root, |_| false).unwrap();
-        assert_eq!(names(&root, &all), [""; 0]);
+        // From a folder below it too, and in a repository of Jujutsu.
+        write(&root, &[("docs/a.md", ""), ("docs/c.md", "")]);
+        for name in [".jj", ".git"] {
+            fs::create_dir(root.join(name)).unwrap();
+            let all = files(&root, |_| false).unwrap();
+            assert_eq!(names(&root, &all), ["docs/c.md"], "{name}");
+            let docs = root.join("docs");
+            let all = files(&docs, |_| false).unwrap();
+            assert_eq!(names(&docs, &all), ["c.md"], "{name}");
+            fs::remove_dir(root.join(name)).unwrap();
+        }
     }
 
     #[cfg(unix)]
@@ -339,6 +355,7 @@ mod tests {
         link(&root.join("docs/a.md"), "full.md");
         link(Path::new("../root/docs/a.md"), "around.md");
         link(Path::new("same/../docs/a.md"), "back.md");
+        link(Path::new("docs/a.md/../a.md"), "file.md");
         link(Path::new("none.md"), "none-link.md");
         link(Path::new("loop.md"), "loop.md");
         link(Path::new(".."), "above");
@@ -367,7 +384,13 @@ mod tests {
         ] {
             assert_eq!(at(name), Place::At(page.clone()), "{name}");
         }
-        for name in ["none.md", "none-link.md", "loop.md", "docs/a.md/b"] {
+        for name in [
+            "none.md",
+            "none-link.md",
+            "loop.md",
+            "file.md",
+            "docs/a.md/b",
+        ] {
             assert_eq!(at(name), Place::Missing, "{name}");
         }
         assert_eq!(place(&root, &top.join("outside")), Place::Outside);

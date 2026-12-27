@@ -383,7 +383,8 @@ Documentation is untrusted input, and so is every server it links to.
   answers and on every redirect hop. Environment proxies are ignored.
 - The binary sends the GitHub token to `https://api.github.com` only, and only
   for its own lookups. Links in documents are checked without it.
-- Symlinks cannot lead a read or a write outside the root.
+- Symlinks that lead outside the root are not followed. [SECURITY.md](SECURITY.md#residual-risks)
+  names the limit: a program that changes the folder during the run.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
 - The crate forbids `unsafe` code.
 
@@ -465,6 +466,11 @@ redirect. **Read the pull request before merging it.**
   scanned folder. So is a link of an issue or pull request template to another
   file, when the file or its anchor is not found from its own folder, because
   GitHub shows the template at another address. Its repair is not suggested either.
+- Every link that leaves the scanned folder through a symlink is `UNVERIFIED`. A
+  symlink with an absolute target stays inside only if it names the folder by its
+  real path. On Windows such a symlink may always count as leaving. A
+  `.gitignore` or `.ignore` file behind a symlink that leaves is not used and is
+  listed as `SKIPPED`, and above the scanned folder no symlink is followed.
 - MyST, the Markdown of Sphinx, finds a label such as `(size-rule)=` in any page of
   the site, and upper and lower case do not count. A link such as `[x](size-rule)` to a
   label of a scanned page is `UNVERIFIED`, because GitHub does not know these labels. A
