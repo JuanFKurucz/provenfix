@@ -440,7 +440,8 @@ redirect. **Read the pull request before merging it.**
   sample, and a Markdown link in the description of an image is shown as text.
   One in an `import` or `export` of MDX may be only a string, if the statement
   starts the page or comes after an empty line. It counts up to the next empty
-  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  line. What looks like a link between `$` or `$$` signs may be part of a formula.
+  None of these is changed, and it is listed as `UNVERIFIED` if it does not
   work. A definition that only an image description uses is treated in the same
   way if it is a local address with an anchor. Any other definition is checked
   like other links.

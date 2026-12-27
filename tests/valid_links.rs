@@ -770,6 +770,34 @@ fn a_proven_repair_left_to_the_author_fails_the_check() {
     }
 }
 
+/// <https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions>
+#[tokio::test]
+async fn a_link_in_a_formula_is_not_called_broken() {
+    for (source, expected) in [
+        ("The mean $E[X](t)$ grows.\n", "UNVERIFIED 1 t"),
+        ("$$\nf[n](t) = 1\n$$\n", "UNVERIFIED 2 t"),
+        ("|a|\n|-|\n|$E[X](t)$|\n", "UNVERIFIED 3 t"),
+        (">$f[n](t)$ grows.\n", "UNVERIFIED 1 t"),
+        ("**$f[n](t)$**\n", "UNVERIFIED 1 t"),
+        // A repair is not suggested either.
+        ("$f[n](#Set_up)$\n\n## Set up\n", "UNVERIFIED 1 #Set_up"),
+        // A price is no formula, and neither is a name.
+        ("From $5 [x](t) to $6.\n", "BROKEN 1 t"),
+        ("[$emit](t) and [$on](https://a.example)\n", "BROKEN 1 t"),
+        ("It costs $5 ([x](t)) or ($6).\n", "BROKEN 1 t"),
+        ("Set $HOME, see [x](t) ($PATH).\n", "BROKEN 1 t"),
+        ("Set $HOME, see [x](t) (${PATH}).\n", "BROKEN 1 t"),
+        ("Set $x, see [x](t) ($_GET).\n", "BROKEN 1 t"),
+        ("Use $$HOME, see [x](t), and $$PATH.\n", "BROKEN 1 t"),
+        ("From $5, see [x](t), was US$8.\n", "BROKEN 1 t"),
+        // What comes after a formula is text again.
+        ("The mean $E$ is in [x](t).\n", "BROKEN 1 t"),
+    ] {
+        let (found, _) = outcome("a.md", source).await;
+        assert_eq!(found, [expected], "{source}");
+    }
+}
+
 /// `BROKEN` findings of a tree.
 async fn broken(files: &[(&str, &str)]) -> Vec<String> {
     let report = scan(files).await;

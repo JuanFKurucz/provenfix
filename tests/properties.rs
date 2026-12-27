@@ -718,6 +718,8 @@ fn long_documents_are_read_in_linear_time() {
     let start = std::time::Instant::now();
     markdown(&format!("https://a.test/{}\n", ")".repeat(300_000)));
     markdown(&"\"https://a.test/".repeat(20_000));
+    markdown(&"$a ".repeat(100_000));
+    markdown(&"$a$ [x](b) ".repeat(50_000));
     let half = "https://a.test/x\n".repeat(20_000);
     rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
