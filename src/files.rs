@@ -84,9 +84,21 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
 
 /// Whether no part of a name below `folder` is a symbolic link.
 pub(crate) fn follows_no_link(folder: &Path, path: &Path) -> bool {
-    let parts: Vec<_> = path.ancestors().take_while(|p| *p != folder).collect();
+    let Ok(rest) = path.strip_prefix(folder) else {
+        return false;
+    };
     // From the top, so that nothing is looked at behind a link.
-    parts.into_iter().rev().all(|part| !part.is_symlink())
+    let mut at = folder.to_owned();
+    for part in rest.components() {
+        at.push(part);
+        match at.symlink_metadata() {
+            Ok(data) if data.is_symlink() => return false,
+            Ok(_) => {}
+            // Nothing is below it, and a link can have any number of folders.
+            Err(_) => break,
+        }
+    }
+    true
 }
 
 /// Whether the folder is the top of a repository. A link counts, wherever it leads.
