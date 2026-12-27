@@ -79,7 +79,7 @@ pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
     if paths.is_empty() {
         return Ok(Report::default());
     }
-    let tree = Tree::Index(index::Index::load()?);
+    let tree = Tree::Index(Box::new(index::Index::load()?));
     let paths = paths.into_iter().filter(|p| tree.is_file(p));
     Ok(finish(scan(&tree, paths, allow, None, None)?))
 }
@@ -91,10 +91,10 @@ pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let current = index::Index::load()?;
     let previous = index::Index::head()?;
     let (changed, unchanged) = current.documents(&previous);
-    let tree = Tree::Index(current);
+    let tree = Tree::Index(Box::new(current));
     let mut report = scan(&tree, changed, allow, None, None)?;
     if !unchanged.is_empty() {
-        let before = Tree::Index(previous);
+        let before = Tree::Index(Box::new(previous));
         let extra = scan(&tree, unchanged, allow, None, Some(&before))?;
         report.files += extra.files;
         report.links += extra.links;
@@ -188,7 +188,7 @@ pub(crate) fn staged_texts(
 
 enum Tree<'a> {
     Disk(&'a Path),
-    Index(index::Index),
+    Index(Box<index::Index>),
 }
 
 impl Tree<'_> {
@@ -203,6 +203,28 @@ impl Tree<'_> {
         match self {
             Self::Disk(_) => path.canonicalize().ok(),
             Self::Index(index) => index.contains(path).then(|| path.to_owned()),
+        }
+    }
+
+    /// Whether a path that was not found is a symbolic link or in a submodule.
+    fn holds_no_text(&self, path: &Path) -> bool {
+        match self {
+            // Git leaves an empty folder for a submodule that is not checked out,
+            // and never one of its own.
+            Self::Disk(_) => {
+                // From the top, because a link can have any number of folders.
+                let folders: Vec<_> = path.ancestors().skip(1).collect();
+                let real = folders.into_iter().rev().take_while(|p| p.exists()).last();
+                real.is_some_and(|folder| {
+                    folder
+                        .read_dir()
+                        .is_ok_and(|mut files| files.next().is_none())
+                        && folder
+                            .ancestors()
+                            .any(|top| top.join(".gitmodules").is_file())
+                })
+            }
+            Self::Index(index) => index.excludes(path),
         }
     }
 
@@ -229,8 +251,8 @@ fn scan(
     baseline: Option<&Tree<'_>>,
 ) -> Result<Report, Error> {
     let mut report = Report::default();
-    let mut anchors = HashMap::new();
-    let mut old_anchors = HashMap::new();
+    let mut cache = Cache::default();
+    let mut old_cache = Cache::default();
     let root = tree.root();
 
     for path in paths {
@@ -278,10 +300,11 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = local(tree, &path, &link.url, link.editable, &mut anchors);
+                let verdict = local(tree, &path, &link.url, link.editable, &mut cache);
+                let verdict = in_place(path.strip_prefix(root)?, verdict, &link);
                 if let Some(old) = baseline
                     && (verdict == Verdict::Ok
-                        || local(old, &path, &link.url, false, &mut old_anchors) != Verdict::Ok)
+                        || local(old, &path, &link.url, false, &mut old_cache) != Verdict::Ok)
                 {
                     continue;
                 }
@@ -303,6 +326,42 @@ fn scan(
     }
 
     Ok(report)
+}
+
+/// GitHub shows the text of a template in an issue or a pull request, so its
+/// relative links do not start at its folder.
+fn in_place(file: &Path, verdict: Verdict, link: &Link) -> Verdict {
+    let why: &str = match &verdict {
+        Verdict::Broken(why) => why,
+        // The page may be another one, so its anchors say nothing.
+        Verdict::Fix { .. } | Verdict::Uncertain(_) => "anchor not found",
+        _ => return verdict,
+    };
+    if link.url.starts_with('#') || !is_template(file) {
+        return verdict;
+    }
+    Verdict::Unverified(format!(
+        "{why}, but GitHub shows this template at another address"
+    ))
+}
+
+/// Whether GitHub takes the file for a template: `issue_template.md`, or any file
+/// in a folder `ISSUE_TEMPLATE`, at the top, in `.github` or in `docs`.
+fn is_template(file: &Path) -> bool {
+    let names = ["issue_template", "pull_request_template"];
+    let file = file
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let folders = [".github/", "docs/"].iter();
+    let file = folders
+        .filter_map(|f| file.strip_prefix(f))
+        .next()
+        .unwrap_or(&file);
+    match file.split_once('/') {
+        Some((folder, name)) => names.contains(&folder) && !name.contains('/'),
+        None => names.contains(&file.split('.').next().unwrap_or_default()),
+    }
 }
 
 fn finish(mut report: Report) -> Report {
@@ -333,7 +392,7 @@ fn push(
         Verdict::Broken(why) | Verdict::Fix { evidence: why, .. } if link.unseen => {
             Verdict::Unverified(format!(
                 "{why}, but readers may see no link here: it is in a `highlight` block, a \
-                 statement of MDX or the description of an image"
+                 statement of MDX, a formula or the description of an image"
             ))
         }
         Verdict::Fix { new, evidence } if !link.editable => {
@@ -367,7 +426,7 @@ fn has_extension(path: &Path, wanted: &[&str]) -> bool {
         .is_some_and(|e| wanted.iter().any(|w| e.eq_ignore_ascii_case(w)))
 }
 
-const MARKDOWN: [&str; 3] = ["md", "markdown", "mdx"];
+const MARKDOWN: [&str; 3] = ["md", "mdx", "markdown"];
 
 fn is_document(path: &Path) -> bool {
     has_extension(path, &MARKDOWN) || has_extension(path, &["rst"])
@@ -448,6 +507,14 @@ fn is_placeholder(url: &str) -> bool {
     })
 }
 
+/// What was read for earlier links.
+#[derive(Default)]
+pub(crate) struct Cache {
+    anchors: HashMap<PathBuf, Option<Anchors>>,
+    /// Whether a site generator builds the pages of a folder.
+    sites: HashMap<PathBuf, bool>,
+}
+
 /// Whether the documents, as they are now, still give this repair to a local
 /// link of `file`. Web addresses are not requested again.
 pub(crate) fn still_proven(
@@ -455,7 +522,7 @@ pub(crate) fn still_proven(
     file: &Path,
     url: &str,
     new: &str,
-    cache: &mut HashMap<PathBuf, Option<Anchors>>,
+    cache: &mut Cache,
 ) -> bool {
     is_web(url)
         || matches!(local(&Tree::Disk(root), file, url, true, cache), Verdict::Fix { new: now, .. } if now == new)
@@ -491,19 +558,48 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Whether a generator with its own anchor rules builds the page, whether the
-/// settings of the site change its anchors, whether it is Sphinx, and whether it
-/// may be Hexo. The settings are looked for from the page up to the top of the
-/// repository, at least one folder above the root, and only searched for a word.
-fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
+/// What the settings of the site that holds a page say.
+#[derive(Default)]
+struct Site {
+    /// A site generator builds it.
+    found: bool,
+    /// The generator has its own rules for anchors.
+    other: bool,
+    /// The settings change the anchors.
+    custom: bool,
+    sphinx: bool,
+    /// It may be Hexo.
+    hexo: bool,
+}
+
+/// The settings are looked for from the page up to the top of the repository, at
+/// least one folder above the root, and only searched for a word.
+fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     // This one has the anchors of GitHub, unless its settings change them.
-    const DOCUSAURUS: [&str; 4] = [
+    const DOCUSAURUS: [&str; 10] = [
+        "astro.config.js",
+        "astro.config.mjs",
+        "astro.config.cjs",
+        "astro.config.ts",
+        "astro.config.mts",
+        "astro.config.cts",
         "docusaurus.config.js",
         "docusaurus.config.ts",
         "docusaurus.config.mjs",
         "docusaurus.config.cjs",
     ];
-    const CONFIG: [&str; 28] = [
+    const CONFIG: [&str; 39] = [
+        ".eleventy.js",
+        "eleventy.config.js",
+        "eleventy.config.mjs",
+        "eleventy.config.cjs",
+        "zola.toml",
+        "vuepress.config.js",
+        "vuepress.config.mjs",
+        "vuepress.config.ts",
+        ".vuepress/config.yml",
+        ".vuepress/config.yaml",
+        ".vuepress/config.toml",
         ".vitepress/config/index.js",
         ".vitepress/config/index.mjs",
         ".vitepress/config/index.ts",
@@ -533,17 +629,17 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
         ".vitepress/config.ts",
         ".vitepress/config.mts",
     ];
-    let (mut custom, mut sphinx, mut hexo) = (false, false, false);
+    let mut site = Site::default();
     let mut has = |folder: &Path| {
-        let mut other = false;
         for name in DOCUSAURUS.iter().chain(&CONFIG) {
             let path = folder.join(name);
             // A symbolic link could lead outside the root.
             if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
-                other |= CONFIG.contains(name);
-                sphinx |= *name == "conf.py";
+                site.found = true;
+                site.other |= CONFIG.contains(name);
+                site.sphinx |= *name == "conf.py";
                 // Jekyll has a file with the same name. These are its keys only.
-                hexo |= name.starts_with("_config.")
+                site.hexo |= name.starts_with("_config.")
                     && !tree.read(&path).is_ok_and(|text| {
                         const JEKYLL: [&str; 7] = [
                             "remote_theme:",
@@ -557,7 +653,8 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
                         text.lines()
                             .any(|line| JEKYLL.iter().any(|key| line.starts_with(key)))
                     });
-                custom |= tree.read(&path).is_ok_and(|text| {
+                // Settings that cannot be read may say anything.
+                site.custom |= tree.read(&path).map_or(true, |text| {
                     text.lines().any(|line| {
                         // The search of a theme has a pattern in brackets.
                         let pattern = |(_, value): (&str, &str)| {
@@ -581,15 +678,13 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
                 });
             }
         }
-        other
     };
     // The configuration is often next to the scanned folder, as in `docs`.
-    let mut other = false;
     for folder in file.ancestors().skip(1) {
         if !folder.starts_with(tree.root()) {
             break;
         }
-        other |= has(folder);
+        has(folder);
     }
     if matches!(tree, Tree::Disk(_)) {
         // Up to the top of the repository, if there is one.
@@ -600,10 +695,34 @@ fn generator(tree: &Tree<'_>, file: &Path) -> (bool, bool, bool, bool) {
             above().position(|folder| folder.join(".git").exists())
         };
         for folder in above().take(top.unwrap_or(0) + 1) {
-            other |= has(folder);
+            has(folder);
         }
     }
-    (other, custom, sphinx, hexo)
+    site
+}
+
+/// The page that `path` leads to from the address of `file` on a site. Many
+/// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
+fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<PathBuf> {
+    let address = |file: &Path| match file.file_stem()?.to_str()? {
+        "index" | "_index" | "README" => file.parent().map(Path::to_owned),
+        _ => Some(file.with_extension("")),
+    };
+    let target = join_inside(tree.root(), &address(file)?, path)?;
+    let mut pages = Vec::new();
+    for extension in MARKDOWN {
+        let mut page = target.clone().into_os_string();
+        page.push(format!(".{extension}"));
+        pages.push(page.into());
+        for index in ["index", "_index", "README"] {
+            pages.push(target.join(format!("{index}.{extension}")));
+        }
+    }
+    let page = pages.into_iter().find(|page| tree.is_file(page))?;
+    let folder = file.parent()?.to_owned();
+    let site = cache.sites.entry(folder);
+    site.or_insert_with(|| generator(tree, file).found)
+        .then_some(page)
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
@@ -619,13 +738,7 @@ fn is_part(file: &Path) -> bool {
 }
 
 /// Checks a link to a file in the tree, including its heading anchor.
-fn local(
-    tree: &Tree<'_>,
-    file: &Path,
-    url: &str,
-    editable: bool,
-    cache: &mut HashMap<PathBuf, Option<Anchors>>,
-) -> Verdict {
+fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Cache) -> Verdict {
     let root = tree.root();
     let (before, fragment) = match url.split_once('#') {
         Some((before, fragment)) => (before, Some(fragment)),
@@ -656,7 +769,7 @@ fn local(
 
     // Documentation generators let links omit the extension or name the output.
     let mut candidates = vec![target.clone()];
-    for extension in ["md", "mdx"] {
+    for extension in MARKDOWN {
         let mut appended = target.clone().into_os_string();
         appended.push(format!(".{extension}"));
         candidates.push(appended.into());
@@ -680,10 +793,25 @@ fn local(
         return if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
+        } else if ["@site/", "@/", "~/", "~@/"]
+            .iter()
+            .any(|alias| path.starts_with(alias))
+        {
+            // Docusaurus, and others, start such a path at the folder of the site.
+            Verdict::Unverified(
+                "file not found, but the path may start at the folder of the site".into(),
+            )
+        } else if candidates.iter().any(|path| tree.holds_no_text(path)) {
+            Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
         } else if has_extension(&target, &["html"]) {
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
+        } else if let Some(page) = page_of_address(tree, file, &path, cache) {
+            Verdict::Unverified(format!(
+                "file not found, but it may be the address of {} on the site",
+                page.strip_prefix(root).unwrap_or(&page).display()
+            ))
         } else {
             Verdict::Broken("file not found".into())
         };
@@ -700,19 +828,18 @@ fn local(
             "#{wanted} may be a route of a page that runs as an application"
         ));
     }
-    let anchors = cache.entry(real.clone()).or_insert_with(|| {
+    let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
         let mut anchors = if has_extension(&real, &["mdx"]) {
             Anchors::of_mdx(&source)
         } else {
             Anchors::of(&source)
         };
-        (
-            anchors.other_generator,
-            anchors.custom,
-            anchors.sphinx,
-            anchors.hexo,
-        ) = generator(tree, &real);
+        let site = generator(tree, &real);
+        anchors.other_generator = site.other;
+        anchors.custom = site.custom;
+        anchors.sphinx = site.sphinx;
+        anchors.hexo = site.hexo;
         Some(anchors)
     });
     let Some(anchors) = anchors else {
