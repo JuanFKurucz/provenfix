@@ -35,6 +35,10 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
     let mut links = 0;
     while let Some(part) = todo.pop() {
         if part == ".." || part == "." {
+            // On Windows a target can start at another drive.
+            if !at.starts_with(root) && !root.starts_with(&at) {
+                return Place::Outside;
+            }
             if !at.is_dir() {
                 return Place::Missing;
             }
