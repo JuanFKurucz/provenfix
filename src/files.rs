@@ -5,7 +5,8 @@ use crate::Error;
 use crate::report::clean;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf, is_separator};
 
 /// Where a name leads.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,11 +34,13 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
     let mut at = root.to_owned();
     let mut links = 0;
     while let Some(part) = todo.pop() {
-        if part == ".." {
+        if part == ".." || part == "." {
             if !at.is_dir() {
                 return Place::Missing;
             }
-            at.pop();
+            if part == ".." {
+                at.pop();
+            }
             continue;
         }
         let next = at.join(&part);
@@ -60,6 +63,12 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
         let Some(target) = next.read_link().ok().filter(|_| links <= 40) else {
             return Place::Missing;
         };
+        // `a/` and `a/.` name a folder only. The parts of a path do not say so.
+        let name = target.as_os_str().as_encoded_bytes();
+        let name = name.strip_suffix(b".").unwrap_or(name);
+        if name.last().is_some_and(|c| is_separator(char::from(*c))) {
+            todo.push(".".into());
+        }
         if target.has_root() {
             // shortcut: a target that names the root in another way, as through a
             // link above it or without the `\\?\` of Windows, counts as outside.
@@ -82,7 +91,8 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
     }
 }
 
-/// Whether no part of a name below `folder` is a symbolic link.
+/// Whether no part of a name below `folder` is a symbolic link. A part that
+/// cannot be looked at may be one.
 pub(crate) fn follows_no_link(folder: &Path, path: &Path) -> bool {
     let Ok(rest) = path.strip_prefix(folder) else {
         return false;
@@ -95,7 +105,8 @@ pub(crate) fn follows_no_link(folder: &Path, path: &Path) -> bool {
             Ok(data) if data.is_symlink() => return false,
             Ok(_) => {}
             // Nothing is below it, and a link can have any number of folders.
-            Err(_) => break,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => break,
+            Err(_) => return false,
         }
     }
     true
@@ -126,7 +137,7 @@ pub(crate) struct Files {
 
 /// Regular files below `root` that no `.gitignore` or `.ignore` excludes, with
 /// the rules of the folders above it up to the top of the repository. Symbolic
-/// links are never followed, and nested repositories and the names in `skip`
+/// links are never followed, and nested Git repositories and the names in `skip`
 /// are not entered.
 pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error> {
     let mut walk = Walk {
@@ -398,6 +409,18 @@ mod tests {
         link(Path::new("none.md"), "none-link.md");
         link(Path::new("loop.md"), "loop.md");
         link(Path::new(".."), "above");
+        // A name that ends like this is a folder.
+        link(Path::new("docs/"), "folder");
+        link(Path::new("docs/."), "folder-dot");
+        link(Path::new("docs/a.md/"), "slash.md");
+        link(Path::new("docs/a.md/."), "dot.md");
+        link(&root.join("docs/a.md/"), "full-slash.md");
+        link(Path::new("full.md/"), "link-slash.md");
+        // Links that lead to each other, as many as Linux follows and one more.
+        link(Path::new("docs/a.md"), "1.md");
+        for n in 2..=41 {
+            link(Path::new(&format!("{}.md", n - 1)), &format!("{n}.md"));
+        }
         let at = |name: &str| place(&root, &root.join(name));
         for name in [
             "out",
@@ -420,6 +443,9 @@ mod tests {
             "around.md",
             "back.md",
             "above/root/docs/a.md",
+            "folder/a.md",
+            "folder-dot/a.md",
+            "40.md",
         ] {
             assert_eq!(at(name), Place::At(page.clone()), "{name}");
         }
@@ -429,6 +455,11 @@ mod tests {
             "loop.md",
             "file.md",
             "docs/a.md/b",
+            "slash.md",
+            "dot.md",
+            "full-slash.md",
+            "link-slash.md",
+            "41.md",
         ] {
             assert_eq!(at(name), Place::Missing, "{name}");
         }
