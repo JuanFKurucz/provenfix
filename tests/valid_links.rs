@@ -867,18 +867,28 @@ async fn an_empty_folder_outside_the_root_is_no_submodule() {
     fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
     fs::write(root.join("a.md"), "[a](out/gone.md) [b](empty/gone.md)\n").unwrap();
-    for (modules, expected) in [
-        (dir.path().join(".gitmodules"), ["BROKEN", "BROKEN"]),
-        (root.join(".gitmodules"), ["BROKEN", "UNVERIFIED"]),
+    let (above, modules) = (dir.path().join(".gitmodules"), root.join(".gitmodules"));
+    fs::write(&above, "").unwrap();
+    for (own, expected) in [
+        ("none", ["BROKEN", "BROKEN"]),
+        ("symlink", ["BROKEN", "BROKEN"]),
+        ("file", ["BROKEN", "UNVERIFIED"]),
     ] {
-        fs::write(modules, "").unwrap();
+        match own {
+            "symlink" => std::os::unix::fs::symlink(&above, &modules).unwrap(),
+            "file" => {
+                fs::remove_file(&modules).unwrap();
+                fs::write(&modules, "").unwrap();
+            }
+            _ => {}
+        }
         let report = run(&root, provenfix::Options::default()).await.unwrap();
         let labels = report.findings.iter().map(|f| match f.verdict {
             Verdict::Broken(_) => "BROKEN",
             Verdict::Unverified(_) => "UNVERIFIED",
             _ => "OTHER",
         });
-        assert_eq!(labels.collect::<Vec<_>>(), expected);
+        assert_eq!(labels.collect::<Vec<_>>(), expected, "{own}");
     }
 }
 

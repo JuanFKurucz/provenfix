@@ -212,21 +212,25 @@ impl Tree<'_> {
             // Git leaves an empty folder for a submodule that is not checked out,
             // and never one of its own.
             Self::Disk(root) => {
-                // From the top, because a link can have any number of folders.
+                // From the root, because a link can have any number of folders,
+                // and no symbolic link is followed: it could lead outside.
                 let folders: Vec<_> = path.ancestors().skip(1).collect();
-                let last = folders.into_iter().rev().take_while(|p| p.exists()).last();
-                // A symbolic link could lead outside the root.
-                let real = last.and_then(|folder| self.resolve(folder));
-                real.filter(|folder| folder.starts_with(root))
-                    .is_some_and(|folder| {
-                        folder
-                            .read_dir()
-                            .is_ok_and(|mut files| files.next().is_none())
-                            && folder
-                                .ancestors()
-                                .take_while(|top| top.starts_with(root))
-                                .any(|top| top.join(".gitmodules").is_file())
-                    })
+                let last = folders
+                    .into_iter()
+                    .rev()
+                    .skip_while(|folder| !folder.starts_with(root))
+                    .take_while(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+                    .last();
+                last.is_some_and(|folder| {
+                    folder
+                        .read_dir()
+                        .is_ok_and(|mut files| files.next().is_none())
+                        && folder
+                            .ancestors()
+                            .take_while(|top| top.starts_with(root))
+                            .map(|top| top.join(".gitmodules").symlink_metadata())
+                            .any(|modules| modules.is_ok_and(|m| m.is_file()))
+                })
             }
             Self::Index(index) => index.excludes(path),
         }
