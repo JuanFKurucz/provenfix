@@ -776,62 +776,13 @@ fn rst_directives_are_found_in_every_form() {
         ),
         // A paragraph that starts on the line of the directive ends with `::`.
         (0, "a. .. note:: Run::\n\n         get http://a.b/c\n"),
-        // A sample below a note is right of the text after it.
-        (
-            0,
-            "- .. note:: Example::\n\n        curl http://a.b/c\n\n     Text.\n",
-        ),
-        (
-            0,
-            "-\t.. note:: Example::\n\n\t      curl http://a.b/c\n\n\t   Text.\n",
-        ),
-        (
-            0,
-            ".. Note:: Example::\n\n       curl http://a.b/c\n\n   Text.\n",
-        ),
-        (
-            1,
-            "- .. note:: Example::\n\n        curl x\n\n     See http://a.b/c here.\n",
-        ),
-        (
-            1,
-            "-\t.. note:: Example::\n\n\t      curl x\n\n\t   See http://a.b/c here.\n",
-        ),
-        (
-            1,
-            "- .. note:: Example::\n\n        curl x\n\n  See http://a.b/c here.\n",
-        ),
-        // Without that text it is no sample.
-        (1, "- .. note:: Example::\n\n     See http://a.b/c here.\n"),
-        // The line starts something else, whose text is not a sample.
-        (
-            1,
-            ".. note:: .. tip::\n\n      See http://a.b/c here.\n\n   Text.\n",
-        ),
-        (
-            1,
-            ".. note:: - Example::\n\n     See http://a.b/c here.\n\n   Text.\n",
-        ),
-        (
-            1,
-            ".. note:: a. Example::\n\n      See http://a.b/c here.\n\n   Text.\n",
-        ),
-        (
-            1,
-            ".. note:: :Name: Example::\n\n      See http://a.b/c here.\n\n   Text.\n",
-        ),
         // After a backslash the two colons are text.
-        (
-            1,
-            ".. note:: Example\\::\n\n       See http://a.b/c here.\n\n   Text.\n",
-        ),
         (1, "Example\\::\n\n   See http://a.b/c here.\n"),
-        (0, "Example\\\\::\n\n   curl http://a.b/c\n"),
-        // This is a title, so what follows is a quotation.
         (
             1,
-            ".. admonition:: Example::\n\n       See http://a.b/c here.\n\n   Text.\n",
+            "a. .. note:: Run\\::\n\n         See http://a.b/c here.\n",
         ),
+        (0, "Example\\\\::\n\n   curl http://a.b/c\n"),
         // An address in two lines is not read as half of one.
         (0, "..  _x: http://a.b/c\n    /d\n"),
         (0, "..  image:: http://a.b/c\n    /d.png\n"),

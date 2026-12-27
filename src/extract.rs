@@ -898,14 +898,6 @@ pub fn rst(source: &str) -> Vec<Link> {
             } else if marked && !kind.trim().is_empty() && opens_a_sample(kind) {
                 literal = Some(around);
                 expected = true;
-            } else if next.trim().is_empty()
-                && opens_a_sample(kind)
-                && RST_NOTES.iter().any(|note| note.eq_ignore_ascii_case(name))
-                && starts_with_a_word(kind)
-            {
-                // Without text to its left, what follows is not a sample.
-                let text = field_text(&body[offset..], around);
-                literal = (text > around).then_some(text);
             }
         } else if opens_a_sample(trimmed) {
             literal = Some(indent);
@@ -1068,26 +1060,6 @@ fn opens_a_sample(line: &str) -> bool {
         .strip_suffix("::")
         .is_some_and(|text| (text.len() - text.trim_end_matches('\\').len()) % 2 == 0)
 }
-
-/// Whether a text is plain from its start, and not a list, a field or a directive.
-fn starts_with_a_word(text: &str) -> bool {
-    let word = text.split_whitespace().next().unwrap_or_default();
-    word.starts_with(char::is_alphanumeric) && !word.ends_with(['.', ')'])
-}
-
-/// The notes of docutils. They have no title, so their text can start on the line
-/// of the directive.
-const RST_NOTES: &[&str] = &[
-    "attention",
-    "caution",
-    "danger",
-    "error",
-    "hint",
-    "important",
-    "note",
-    "tip",
-    "warning",
-];
 
 /// The options of an image and of a figure.
 const RST_OPTIONS: &[&str] = &[
