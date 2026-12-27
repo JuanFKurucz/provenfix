@@ -467,7 +467,7 @@ redirect. **Read the pull request before merging it.**
   scanned folder. So is a link of an issue or pull request template to another
   file, when the file or its anchor is not found from its own folder, because
   GitHub shows the template at another address. Its repair is not suggested either.
-- Every link that leaves the scanned folder through a symlink is `UNVERIFIED`. A
+- In a check of a folder, every link that leaves it through a symlink is `UNVERIFIED`. A
   symlink with an absolute target stays inside only if it names the folder by its
   real path. On Windows such a symlink may always count as leaving. A
   `.gitignore` or `.ignore` file behind a symlink that leaves is not used and is

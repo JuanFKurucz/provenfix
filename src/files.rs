@@ -305,9 +305,23 @@ mod tests {
                 ("repo/docs/nested/.git/HEAD", ""),
                 ("repo/docs/nested/a.md", ""),
                 ("repo/docs/skip/a.md", ""),
+                // The rules of a folder say nothing about the one beside it.
+                ("repo/docs/x/.gitignore", "one.md\n"),
+                ("repo/docs/x/one.md", ""),
+                ("repo/docs/x/two.md", ""),
+                ("repo/docs/y/.gitignore", "two.md\n"),
+                ("repo/docs/y/one.md", ""),
+                ("repo/docs/y/two.md", ""),
             ],
         );
-        let expected = ["far.md", "keep.log", "sub/out", "sub/top.md"];
+        let expected = [
+            "far.md",
+            "keep.log",
+            "sub/out",
+            "sub/top.md",
+            "x/two.md",
+            "y/one.md",
+        ];
         let root = top.join("repo/docs");
         let files = files(&root, |name| name == "skip").unwrap();
         assert_eq!(names(&root, &files), expected);
