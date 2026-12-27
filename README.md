@@ -466,13 +466,16 @@ redirect. **Read the pull request before merging it.**
   file, when the file or its anchor is not found from its own folder, because
   GitHub shows the template at another address. Its repair is not suggested either.
 - MyST, the Markdown of Sphinx, finds a label such as `(size-rule)=` in any page of
-  the site, and upper and lower case do not count. A link to a label of a scanned page,
-  as in `[x](size-rule)` or `[x](#size-rule)`, is `UNVERIFIED` and gets no repair,
-  because GitHub does not know these labels. A file with that name, or an anchor of the
-  page itself, is still the target. A label in a page that is not scanned is not seen,
-  and with `--staged` not every page is read. A label in reST, in a code fence, or behind
-  the mark of a list or a quote is not seen either, also when MyST shows the fence as a
-  note. The link is then checked as if there were no label.
+  the site, and upper and lower case do not count. A link such as `[x](size-rule)` to a
+  label of a scanned page is `UNVERIFIED`, because GitHub does not know these labels. A
+  file with that name is still the target. A link such as `[x](#size-rule)` to a label of
+  another page is `BROKEN`, although it works between the pages of a MyST site:
+  provenfix does not know which pages belong to the site, and a README seldom does. No
+  such link is repaired; a heading that may be right is named in the reason. A label in
+  a page that is not scanned is not seen, and with `--staged` not every page is read. A
+  label in reST, in a code fence, or behind the mark of a list or a quote is not seen
+  either, also when MyST shows the fence as a note. The link is then checked as if there
+  were no label.
 - On a site whose settings are found, `../b/` in `a.md` may be the address of
   `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
   From a page at the top of the scanned folder it leaves that folder, so it is

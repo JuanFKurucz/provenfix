@@ -350,12 +350,14 @@ fn scan(
         }
         let why = format!("but MyST finds the label `({label})=` of a page");
         match &finding.verdict {
+            // The page may not belong to the site, like most READMEs.
+            Verdict::Broken(_) if finding.url.starts_with('#') => {}
             Verdict::Broken(evidence) => {
                 finding.verdict = Verdict::Unverified(format!("{evidence}, {why}"));
             }
             Verdict::Fix { new, evidence } => {
                 finding.verdict =
-                    Verdict::Uncertain(format!("{new} may be right ({evidence}), {why}"));
+                    Verdict::Broken(format!("{new} may be right ({evidence}), {why}"));
             }
             _ => {}
         }
