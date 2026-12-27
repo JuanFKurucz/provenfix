@@ -1,0 +1,22 @@
+# Security model
+
+*Made from the README by `website/reference.py`.*
+
+Documentation is untrusted input, and so is every server it links to.
+
+- Nothing from the scanned tree is executed, and it has no
+  settings for provenfix. The settings of a site generator, also those in the
+  folders above up to the top of the repository, and at least one, are only searched for words
+  that change its anchors.
+- Only public addresses are contacted. Private, loopback, link-local, cloud
+  metadata and reserved ranges are refused, for literal addresses, for DNS
+  answers and on every redirect hop. Environment proxies are ignored.
+- The binary sends the GitHub token to `https://api.github.com` only, and only
+  for its own lookups. Links in documents are checked without it.
+- Symlinks cannot lead a read or a write outside the root.
+- Timeouts, size limits, redirect limits and per-host concurrency limits apply.
+- The crate forbids `unsafe` code.
+
+The threat model and the residual risks are in [SECURITY.md](https://github.com/JuanFKurucz/provenfix/blob/main/SECURITY.md). The
+most important one: whoever controls a linked domain can issue a permanent
+redirect. **Read the pull request before merging it.**
