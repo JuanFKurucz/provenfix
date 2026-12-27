@@ -397,9 +397,10 @@ Documentation is untrusted input, and so is every server it links to.
   for its own lookups. Links in documents are checked without it.
 - Symlinks cannot lead a read or a write outside the root.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
-  A host that leaves ten requests in a row without an answer, or answers 429 ten
-  times in a row, gets no more requests in that run. Its other links are listed as
-  `UNVERIFIED`. When only `https` does not answer, `http` links are still checked.
+  A host that leaves ten requests in a row without an answer gets no more requests in
+  that run. One that answers 429 ten times in a row gets none for an hour. Its links not
+  checked yet are `UNVERIFIED`. When only `https` does not answer, `http` links are still
+  checked, and a `NOTE` names those that were not compared with `https`.
 - The crate forbids `unsafe` code.
 
 The threat model and the residual risks are in [SECURITY.md](SECURITY.md). The

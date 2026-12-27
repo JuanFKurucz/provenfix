@@ -244,9 +244,16 @@ async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
     }
     match compare(net, url, &secure).await {
         Ok(evidence) => evidence.map(|evidence| Verdict::Fix { new, evidence }),
-        Err(why) => Some(Verdict::Unverified(format!(
-            "answers 200, but https was not compared: {why}"
-        ))),
+        Err(why) => Some(not_compared(&why)),
+    }
+}
+
+fn not_compared(why: &Failure) -> Verdict {
+    let text = format!("answers 200, but https was not compared: {why}");
+    match why {
+        // Often the host has no https, and then no run could end complete.
+        Failure::Silent => Verdict::Notice(text),
+        _ => Verdict::Unverified(text),
     }
 }
 
@@ -255,7 +262,7 @@ async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
 async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
     let asked = |answer| match answer {
         Ok(chain) => Ok(Some(chain)),
-        Err(why @ (Failure::RateLimited | Failure::OutOfTime)) => Err(why),
+        Err(why @ (Failure::RateLimited | Failure::Silent | Failure::OutOfTime)) => Err(why),
         Err(_) => Ok(None),
     };
     let Some(plain) = asked(net.follow(Method::GET, plain).await)? else {
@@ -464,10 +471,37 @@ mod tests {
 
         let net = Net::new(Options {
             time_limit: Duration::ZERO,
-            ..options
+            ..options.clone()
         })
         .unwrap();
         let late = compare(&net, &plain, &secure).await;
         assert_eq!(late, Err(Failure::OutOfTime));
+
+        // Ten requests to https without an answer, and it is not asked again.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent = format!("https://{}/", silent.local_addr().unwrap());
+        let silent = Url::parse(&silent).unwrap();
+        let net = Net::new(Options {
+            timeout: Duration::from_millis(300),
+            ..options
+        })
+        .unwrap();
+        for _ in 0..4 {
+            net.probe(&silent).await.unwrap_err();
+        }
+        let quiet = compare(&net, &plain, &secure).await;
+        assert_eq!(quiet, Err(Failure::Silent));
+    }
+
+    #[test]
+    fn a_comparison_that_was_not_made_is_named() {
+        for why in [Failure::RateLimited, Failure::OutOfTime] {
+            let verdict = not_compared(&why);
+            assert!(
+                matches!(&verdict, Verdict::Unverified(text) if text.ends_with(&why.to_string()))
+            );
+        }
+        let verdict = not_compared(&Failure::Silent);
+        assert!(matches!(verdict, Verdict::Notice(_)));
     }
 }

@@ -317,17 +317,14 @@ async fn a_long_rate_limit_pauses_the_host() {
 async fn a_host_that_keeps_limiting_is_paused() {
     let s = MockServer::start().await;
     reply(&s, "/a", ResponseTemplate::new(429)).await;
-    let date = "Wed, 21 Oct 2026 07:28:00 GMT";
-    let dated = ResponseTemplate::new(429).insert_header("retry-after", date);
-    reply(&s, "/dated", dated).await;
     let net = Net::new(options()).unwrap();
     let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
-    // One address that refuses says nothing about the others.
-    assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
-    assert_eq!(s.received_requests().await.unwrap().len(), 3);
-    assert_eq!(net.probe(&url("/dated")).await.unwrap().status(), 429);
-    assert_eq!(s.received_requests().await.unwrap().len(), 4, "once");
-    assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+    // One address that refuses says nothing about the others, and another
+    // answer starts the count again: 12 refusals here, never ten in a row.
+    for _ in 0..4 {
+        assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
+        assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+    }
 
     // Many links wait at the same time, and the retries come after them.
     let s = MockServer::start().await;

@@ -404,10 +404,7 @@ impl Net {
             }
             let wait = match &outcome {
                 Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
-                    // shortcut: a date is not read, and the link is not asked
-                    // again. Read it if sites send near ones.
-                    let unread = r.headers().contains_key(RETRY_AFTER);
-                    retry_after(r).or((!unread).then_some(Duration::ZERO))
+                    Some(retry_after(r).unwrap_or_default())
                 }
                 Err(Failure::Timeout | Failure::Unreachable) => Some(Duration::ZERO),
                 _ => None,
