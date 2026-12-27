@@ -144,8 +144,8 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     };
     // `http://jenkins/` may work where the reader is. In `https://https://a.b/`
     // the host is a mistake. `localhost` is blocked below.
-    if let Some(host) = url.domain()
-        && !host.trim_end_matches('.').contains('.')
+    if let Some(host) = url.domain().map(|host| host.trim_end_matches('.'))
+        && !host.contains('.')
         && !["http", "https", "www", "localhost"].contains(&host)
     {
         return Verdict::Unverified(

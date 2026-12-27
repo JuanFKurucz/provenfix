@@ -375,7 +375,9 @@ fn is_template(file: &Path) -> bool {
         .unwrap_or(&file);
     match file.split_once('/') {
         Some((folder, name)) => names.contains(&folder) && !name.contains('/'),
-        None => names.contains(&file.split('.').next().unwrap_or_default()),
+        None => file
+            .split_once('.')
+            .is_some_and(|(name, extension)| names.contains(&name) && !extension.contains('.')),
     }
 }
 

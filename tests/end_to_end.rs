@@ -1240,19 +1240,25 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
         ("docs/x/b.md", ""),
         ("docs/x/release-1.2.md", ""),
         ("docs/top/index.md", ""),
+        // This one leaves the scanned folder.
+        ("up.md", "[f](../gone/)\n"),
     ];
-    for (settings, broken) in [
-        ("mkdocs.yml", 2),
-        ("astro.config.mjs", 2),
-        ("docusaurus.config.js", 2),
+    const SITE: &str = "UUUBBU";
+    for (settings, expected) in [
+        ("mkdocs.yml", SITE),
+        ("astro.config.mjs", SITE),
+        ("docusaurus.config.js", SITE),
         // GitHub shows these as files.
-        ("other.yml", 5),
+        ("other.yml", "BBBBBU"),
     ] {
         let dir = tree(&[&files[..], &[(settings, "")]].concat());
         let report = run(dir.path(), options()).await.unwrap();
-        let verdicts = report.findings.iter().map(|f| &f.verdict);
-        let found = verdicts.filter(|v| matches!(v, Verdict::Broken(_))).count();
-        assert_eq!((report.findings.len(), found), (5, broken), "{settings}");
+        let verdicts = report.findings.iter().map(|f| match f.verdict {
+            Verdict::Unverified(_) => 'U',
+            Verdict::Broken(_) => 'B',
+            _ => '?',
+        });
+        assert_eq!(verdicts.collect::<String>(), expected, "{settings}");
     }
 }
 
@@ -1317,21 +1323,25 @@ async fn anchors_of_more_generators_are_not_changed() {
 
 #[tokio::test]
 async fn a_host_of_a_local_network_is_not_requested() {
-    for (url, listed) in [
-        ("http://jenkins/", true),
-        ("http://NAS:8080/x", true),
-        ("https://wiki./x", true),
-        // Written twice, the scheme is taken for a host.
-        ("https://https://a.b/c", false),
-        ("http://www/x", false),
+    let local = r#"Unverified("not requested: a host without a dot is a name of a local network")"#;
+    let blocked = r#"Blocked("address is not public")"#;
+    for (url, expected) in [
+        ("http://jenkins/", local),
+        ("http://NAS:8080/x", local),
+        ("https://wiki./x", local),
         // Neither of these is a name.
-        ("http://[::1]/x", false),
-        ("http://2130706433/x", false),
-        ("http://jenkins:PORT/x", false),
+        ("http://[::1]/x", blocked),
+        ("http://2130706433/x", blocked),
+        ("http://jenkins:PORT/x", r#"Broken("not a valid URL")"#),
     ] {
         let verdict = check_one(Options::default(), url).await;
-        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
-        assert_eq!(local, listed, "{url}: {verdict:?}");
+        assert_eq!(format!("{verdict:?}"), expected, "{url}");
+    }
+    // Written twice, the scheme is taken for a host. The answer for such a name
+    // depends on the network.
+    for url in ["https://https://a.b/c", "http://www/x", "http://www./x"] {
+        let verdict = check_one(options(), url).await;
+        assert_ne!(format!("{verdict:?}"), local, "{url}");
     }
 }
 

@@ -467,6 +467,8 @@ redirect. **Read the pull request before merging it.**
   GitHub shows the template at another address. Its repair is not suggested either.
 - On a site whose settings are found, `../b/` in `a.md` may be the address of
   `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
+  From a page at the top of the scanned folder it leaves that folder, so it is
+  `UNVERIFIED` even without `b.md`.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
