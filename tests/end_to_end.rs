@@ -1096,15 +1096,100 @@ async fn allowed_prefixes_are_left_alone() {
 async fn symlinks_do_not_escape_the_root() {
     use std::os::unix::fs::symlink;
     let outside = tree(&[("secret.md", "# Secret Heading\n[x](#Secret_Heading)\n")]);
-    let dir = tree(&[(
-        "a.md",
-        "[a](out/secret.md#Secret_Heading) [b](s.md#secret)\n",
-    )]);
-    symlink(outside.path(), dir.path().join("out")).unwrap();
-    symlink(outside.path().join("secret.md"), dir.path().join("s.md")).unwrap();
+    // Each kind of link, to a page that is there and to one that is not.
+    let links = [
+        "[](out/secret.md#Secret_Heading)",
+        "[](out/gone.md#Secret_Heading)",
+        "[](out/secret.md)",
+        "[](out/gone.md)",
+        "[](out/secret)",
+        "[](out/gone)",
+        "[](out/secret.html)",
+        "[](out/gone.html)",
+        "[](/out/secret.md)",
+        "[](/out/gone.md)",
+        "[](s.md#secret)",
+        "[](g.md#secret)",
+        // Two pages can be the target, and one leads outside.
+        "[](two#x)",
+        "[](three#x)",
+    ];
+    let source = links.join("\n");
+    let dir = tree(&[("a.md", &source), ("two.md", ""), ("three.md", "")]);
+    for (target, name) in [
+        ("", "out"),
+        ("secret.md", "s.md"),
+        ("gone.md", "g.md"),
+        ("secret.md", "two.mdx"),
+        ("gone.md", "three.mdx"),
+    ] {
+        symlink(outside.path().join(target), dir.path().join(name)).unwrap();
+    }
     let report = run(dir.path(), options()).await.unwrap();
-    assert_eq!(report.files, 1);
-    assert!(report.findings.is_empty(), "{}", report.render());
+    assert_eq!(report.files, 3);
+    let why = "a symbolic link leads out of the scanned folder, so it was not checked";
+    let expected = Verdict::Unverified(why.into());
+    let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
+    assert_eq!(
+        verdicts,
+        vec![&expected; links.len()],
+        "{}",
+        report.render()
+    );
+    let text = report.render();
+    assert!(!text.contains(outside.path().to_str().unwrap()), "{text}");
+}
+
+/// Files above the scanned folder change what is checked at most, never the rest.
+#[cfg(unix)]
+#[tokio::test]
+async fn strange_files_above_the_root_change_nothing_else() {
+    let page = "# A\n\n[x](gone.md) [y](#none) [z](own.md)\n";
+    let files = [("repo/docs/a.md", page), ("repo/docs/own.md", "")];
+    let expected = {
+        let dir = tree(&files);
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        let report = run(&dir.path().join("repo/docs"), options()).await;
+        report.unwrap().render()
+    };
+    let secret = "[z-a]do-not-show\n";
+    for strange in ["bytes", "folder", "link", "pattern"] {
+        let dir = tree(&files);
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        fs::write(dir.path().join("rules"), secret).unwrap();
+        for name in [".gitignore", ".ignore"] {
+            let path = dir.path().join("repo").join(name);
+            match strange {
+                "bytes" => fs::write(path, b"\xff\xfe[z-a]\n").unwrap(),
+                "folder" => fs::create_dir(path).unwrap(),
+                "link" => std::os::unix::fs::symlink("../rules", path).unwrap(),
+                _ => fs::write(path, secret).unwrap(),
+            }
+        }
+        let report = run(&dir.path().join("repo/docs"), options()).await;
+        let mut report = report.unwrap();
+        let text = report.render();
+        assert!(!text.contains("do-not-show"), "{text}");
+        let skipped = std::mem::take(&mut report.skipped);
+        assert_eq!(skipped.len(), if strange == "link" { 2 } else { 0 });
+        assert_eq!(report.render(), expected, "{strange}");
+    }
+    // The settings of a site too: only the anchors are in doubt.
+    for strange in ["bytes", "folder"] {
+        let dir = tree(&files);
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        let path = dir.path().join("repo/mkdocs.yml");
+        match strange {
+            "bytes" => fs::write(path, b"\xff\xfe").unwrap(),
+            _ => fs::create_dir(path).unwrap(),
+        }
+        let report = run(&dir.path().join("repo/docs"), options()).await;
+        let report = report.unwrap();
+        let broken = |f: &&provenfix::Finding| matches!(f.verdict, Verdict::Broken(_));
+        let broken: Vec<_> = report.findings.iter().filter(broken).collect();
+        assert_eq!(broken[0].url, "gone.md", "{strange}");
+        assert_eq!(report.findings.len(), 2, "{strange}");
+    }
 }
 
 #[test]
@@ -1240,19 +1325,25 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
         ("docs/x/b.md", ""),
         ("docs/x/release-1.2.md", ""),
         ("docs/top/index.md", ""),
+        // This one leaves the scanned folder.
+        ("up.md", "[f](../gone/)\n"),
     ];
-    for (settings, broken) in [
-        ("mkdocs.yml", 2),
-        ("astro.config.mjs", 2),
-        ("docusaurus.config.js", 2),
+    const SITE: &str = "UUUBBU";
+    for (settings, expected) in [
+        ("mkdocs.yml", SITE),
+        ("astro.config.mjs", SITE),
+        ("docusaurus.config.js", SITE),
         // GitHub shows these as files.
-        ("other.yml", 5),
+        ("other.yml", "BBBBBU"),
     ] {
         let dir = tree(&[&files[..], &[(settings, "")]].concat());
         let report = run(dir.path(), options()).await.unwrap();
-        let verdicts = report.findings.iter().map(|f| &f.verdict);
-        let found = verdicts.filter(|v| matches!(v, Verdict::Broken(_))).count();
-        assert_eq!((report.findings.len(), found), (5, broken), "{settings}");
+        let verdicts = report.findings.iter().map(|f| match f.verdict {
+            Verdict::Unverified(_) => 'U',
+            Verdict::Broken(_) => 'B',
+            _ => '?',
+        });
+        assert_eq!(verdicts.collect::<String>(), expected, "{settings}");
     }
 }
 
@@ -1317,21 +1408,25 @@ async fn anchors_of_more_generators_are_not_changed() {
 
 #[tokio::test]
 async fn a_host_of_a_local_network_is_not_requested() {
-    for (url, listed) in [
-        ("http://jenkins/", true),
-        ("http://NAS:8080/x", true),
-        ("https://wiki./x", true),
-        // Written twice, the scheme is taken for a host.
-        ("https://https://a.b/c", false),
-        ("http://www/x", false),
+    let local = r#"Unverified("not requested: a host without a dot is a name of a local network")"#;
+    let blocked = r#"Blocked("address is not public")"#;
+    for (url, expected) in [
+        ("http://jenkins/", local),
+        ("http://NAS:8080/x", local),
+        ("https://wiki./x", local),
         // Neither of these is a name.
-        ("http://[::1]/x", false),
-        ("http://2130706433/x", false),
-        ("http://jenkins:PORT/x", false),
+        ("http://[::1]/x", blocked),
+        ("http://2130706433/x", blocked),
+        ("http://jenkins:PORT/x", r#"Broken("not a valid URL")"#),
     ] {
         let verdict = check_one(Options::default(), url).await;
-        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
-        assert_eq!(local, listed, "{url}: {verdict:?}");
+        assert_eq!(format!("{verdict:?}"), expected, "{url}");
+    }
+    // Written twice, the scheme is taken for a host. The answer for such a name
+    // depends on the network.
+    for url in ["https://https://a.b/c", "http://www/x", "http://www./x"] {
+        let verdict = check_one(options(), url).await;
+        assert_ne!(format!("{verdict:?}"), local, "{url}");
     }
 }
 
@@ -1387,4 +1482,75 @@ async fn only_a_link_that_ends_is_changed() {
             "{page}: {verdicts:?}"
         );
     }
+}
+
+/// MyST, the Markdown of Sphinx, finds `(name)=` in any page of the site.
+#[tokio::test]
+async fn a_label_of_myst_is_not_a_missing_file() {
+    const RULES: &str = "# Rules\n\n(labels/size)=\n## Size\n\nText.\n(two words)=\n";
+    let heading = "[x](#Size_Rule)\n\n## Size rule\n";
+    for (page, other, expected) in [
+        ("[x](labels/size)\n", RULES, "U"),
+        ("[x](<two words>)\n", RULES, "U"),
+        ("[x](two%20words)\n", RULES, "U"),
+        // Upper and lower case do not count.
+        ("[x](Labels/Size)\n", RULES, "U"),
+        ("[x](size)\n\n(size)=\n## Size\n", "", "U"),
+        // With `#` it is broken on GitHub, and this page may not be of the site.
+        ("[x](#labels/size)\n", RULES, "B"),
+        // The label may be the target, so the heading here is no repair.
+        (heading, "(Size_Rule)=\n# Other\n", "B"),
+        (heading, "(size_rule)=\n# Other\n", "B"),
+        (heading, "(Size)=\n# Other\n", "F"),
+        // Nobody defines these.
+        ("[x](labels/gone)\n", RULES, "B"),
+        ("[x](size)\n", "Text (size)= here.\n", "B"),
+        ("[x](size)\n", "```md\n(size)=\n```\n", "B"),
+        ("[x](size)\n", "Text.\n\n    (size)=\n", "B"),
+        ("[x](size)\n", "<!--\n(size)=\n-->\n", "B"),
+        ("[x](size)\n", "```\n(no)=\n```\n\n(size)=\n", "U"),
+        // A file is still the target.
+        ("[x](b)\n", "(b)=\n", ""),
+        ("[x](b#gone)\n", "(b)=\n", "B"),
+    ] {
+        let dir = tree(&[("a.md", page), ("b.md", other)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdicts: String = report
+            .findings
+            .iter()
+            .map(|finding| match finding.verdict {
+                Verdict::Unverified(_) | Verdict::Uncertain(_) => 'U',
+                Verdict::Broken(_) => 'B',
+                Verdict::Fix { .. } => 'F',
+                _ => '?',
+            })
+            .collect();
+        assert_eq!(verdicts, expected, "{page} {other}: {:?}", report.findings);
+    }
+}
+
+/// A README is seldom a page of the site, and GitHub knows no labels.
+#[tokio::test]
+async fn a_label_of_the_site_does_not_excuse_a_readme() {
+    let dir = tree(&[
+        (
+            "README.md",
+            "[x](#installation)\n\n[y](#Getting_Started)\n\n## Getting Started\n",
+        ),
+        ("docs/conf.py", ""),
+        (
+            "docs/setup.md",
+            "(installation)=\n(getting_started)=\n# Setup\n",
+        ),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let [first, second] = &report.findings[..] else {
+        panic!("{:?}", report.findings);
+    };
+    assert!(matches!(first.verdict, Verdict::Broken(_)), "{first:?}");
+    // The heading is named, and the person decides.
+    assert!(
+        matches!(&second.verdict, Verdict::Broken(why) if why.starts_with("#getting-started may be right")),
+        "{second:?}"
+    );
 }

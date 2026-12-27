@@ -790,11 +790,13 @@ async fn a_link_in_a_formula_is_not_called_broken() {
         ("Set $x, see [x](t) ($_GET).\n", "BROKEN 1 t"),
         ("Use $$HOME, see [x](t), and $$PATH.\n", "BROKEN 1 t"),
         ("From $5, see [x](t), was US$8.\n", "BROKEN 1 t"),
+        // Known limits: a price can hide a formula, and a later `$` makes one.
+        ("It costs $5 ($f[n](t)$ in the paper).\n", "BROKEN 1 t"),
+        ("It costs $5 ([x](t)), paid in US$.\n", "UNVERIFIED 1 t"),
         // What comes after a formula is text again.
         ("The mean $E$ is in [x](t).\n", "BROKEN 1 t"),
     ] {
-        let (found, _) = outcome("a.md", source).await;
-        assert_eq!(found, [expected], "{source}");
+        assert_unedited("a.md", source, &[expected]).await;
     }
 }
 
@@ -844,6 +846,7 @@ async fn links_of_templates_do_not_start_at_their_file() {
         "packages/issue_template/README.md",
         "ISSUE_TEMPLATE/docs/a.md",
         "issue_template.github.io/a.md",
+        "docs/issue_template.notes.md",
     ] {
         assert!(
             broken(&[(name, page)]).await.contains(&"gone.md".into()),
@@ -894,7 +897,7 @@ async fn an_empty_folder_outside_the_root_is_no_submodule() {
     fs::create_dir_all(root.join("empty")).unwrap();
     fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
-    // A page name that is only guessed is not looked for outside either.
+    // A page name that is only guessed gets the same answer.
     let page = dir.path().join("c.markdown");
     fs::write(&page, "").unwrap();
     std::os::unix::fs::symlink(&page, root.join("c.markdown")).unwrap();
@@ -906,9 +909,9 @@ async fn an_empty_folder_outside_the_root_is_no_submodule() {
     let (above, modules) = (dir.path().join(".gitmodules"), root.join(".gitmodules"));
     fs::write(&above, "").unwrap();
     for (own, expected) in [
-        ("none", ["BROKEN", "BROKEN", "BROKEN"]),
-        ("symlink", ["BROKEN", "BROKEN", "BROKEN"]),
-        ("file", ["BROKEN", "UNVERIFIED", "BROKEN"]),
+        ("none", ["UNVERIFIED", "BROKEN", "UNVERIFIED"]),
+        ("symlink", ["UNVERIFIED", "BROKEN", "UNVERIFIED"]),
+        ("file", ["UNVERIFIED", "UNVERIFIED", "UNVERIFIED"]),
     ] {
         match own {
             "symlink" => std::os::unix::fs::symlink(&above, &modules).unwrap(),

@@ -20,6 +20,7 @@ pub mod anchors;
 mod certain;
 mod check;
 pub mod extract;
+mod files;
 pub mod fix;
 pub mod net;
 pub mod prove;

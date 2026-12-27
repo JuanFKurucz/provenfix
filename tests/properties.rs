@@ -776,6 +776,13 @@ fn rst_directives_are_found_in_every_form() {
         ),
         // A paragraph that starts on the line of the directive ends with `::`.
         (0, "a. .. note:: Run::\n\n         get http://a.b/c\n"),
+        // After a backslash the two colons are text.
+        (1, "Example\\::\n\n   See http://a.b/c here.\n"),
+        (
+            1,
+            "a. .. note:: Run\\::\n\n         See http://a.b/c here.\n",
+        ),
+        (0, "Example\\\\::\n\n   curl http://a.b/c\n"),
         // An address in two lines is not read as half of one.
         (0, "..  _x: http://a.b/c\n    /d\n"),
         (0, "..  image:: http://a.b/c\n    /d.png\n"),
@@ -803,6 +810,10 @@ fn rst_directives_are_found_in_every_form() {
         (0, "__ http://a.b\n   :d: e\n"),
         (0, "- __ http://a.b/c\n     /d\n"),
         (1, "- __ http://a.b/c\n"),
+        (0, "-\t__ http://a.b/c\n\t   /d\n"),
+        (0, "1.\t__ http://a.b/c\n\t   /d\n"),
+        (0, "-\t__\n\t   http://a.b/c\n\t   /d\n"),
+        (1, "-\t__ http://a.b/c\n"),
         (0, "__\n   http://a.b/c\n   /d\n"),
         (1, "__\n   http://a.b/c\n"),
         (0, ".. image:: x\n   :target: http://a.b/c\n      :d: e\n"),
