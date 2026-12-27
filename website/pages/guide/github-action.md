@@ -1,3 +1,7 @@
+---
+description: "How the provenfix GitHub Action is meant to check links and keep one pull request open with the repairs. Not run on GitHub yet."
+---
+
 # GitHub Action
 
 !!! warning "Not run on GitHub yet"

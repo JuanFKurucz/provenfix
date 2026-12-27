@@ -1,3 +1,7 @@
+---
+description: "A Git pre-commit hook that checks the local links of the documents you are about to commit. It makes no web request."
+---
+
 # Check before each commit
 
 The hook checks the documents that you are about to commit. It reads local links only, makes no web request, and changes no file.

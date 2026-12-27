@@ -1,3 +1,7 @@
+---
+description: "The four repairs provenfix can suggest for a broken or moved link, and the checks that each one has to pass first."
+---
+
 # What a repair has to pass
 
 **A repair is a suggestion to review, never a guarantee.**

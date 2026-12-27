@@ -3,13 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>provenfix: check the links in your documentation</title>
+<title>{{ config.extra.title }}</title>
 <meta name="description" content="{{ config.site_description }}">
 <link rel="canonical" href="{{ config.site_url }}">
-<meta property="og:title" content="provenfix">
-<meta property="og:description" content="{{ config.site_description }}">
-<meta property="og:url" content="{{ config.site_url }}">
-<meta property="og:type" content="website">
+<link rel="alternate" type="text/markdown" href="index.md">
+{% set title = config.extra.title %}{% set description = config.site_description %}{% set url = config.site_url %}
+{% include "social.html" %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "provenfix",
+  "description": {{ config.site_description | tojson }},
+  "url": "{{ config.site_url }}",
+  "image": "{{ config.site_url }}assets/social.png",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, Windows",
+  "license": "https://github.com/JuanFKurucz/provenfix/blob/main/LICENSE",
+  "sameAs": "https://github.com/JuanFKurucz/provenfix",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "Francisco Kurucz", "url": "https://juanfkurucz.com/" }
+}
+</script>
+<link rel="preload" as="font" type="font/woff2" href="assets/fonts/unbounded.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="assets/fonts/figtree.woff2" crossorigin>
 <link rel="icon" href="assets/favicon.svg">
 <meta name="theme-color" content="#07090f">
 <link rel="stylesheet" href="assets/fonts.css">
@@ -42,10 +60,10 @@ a:hover { text-decoration-thickness: 0.14em; }
 <main id="main">
 <section style="max-width: 1120px; margin: 0 auto; padding: 72px 24px 88px; display: flex; flex-direction: column; gap: 56px">
 <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 32px 64px">
-<h1 style="flex: 1 1 560px; margin: 0; font-size: clamp(31px, 5vw, 60px); line-height: 1.12; letter-spacing: -0.03em; font-weight: 700; font-family: 'Unbounded', sans-serif; text-wrap: balance">This link works. It goes to the wrong page.</h1>
+<h1 style="flex: 1 1 560px; margin: 0; font-size: clamp(31px, 5vw, 60px); line-height: 1.12; letter-spacing: -0.03em; font-weight: 700; font-family: 'Unbounded', sans-serif; text-wrap: balance"><span style="display: block; margin-bottom: 20px; font-family: 'JetBrains Mono', monospace; font-size: 17px; line-height: 1.4; letter-spacing: 0; font-weight: 600; color: #379fe8">provenfix, a broken link checker for documentation</span> This link works. It goes to the wrong page.</h1>
 <div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 24px">
 <p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 15px; color: #dda02a">Work in progress, no release yet</p>
-<p style="margin: 0; font-size: 20px; text-wrap: pretty">provenfix is a command-line tool that finds broken links in documentation, and links that now lead to another page. It suggests repairs, says why, and gives you a diff to review.</p>
+<p style="margin: 0; font-size: 20px; text-wrap: pretty">provenfix is a free command-line tool for people who maintain documentation. It finds broken links in Markdown, MDX and reStructuredText, and links that now lead to another page. It suggests repairs, says why, and gives you a diff to review.</p>
 <p style="margin: 0; font-size: 17px; color: #a3b0c2; text-wrap: pretty">A repair can be wrong. You decide what to apply.</p>
 <div style="display: flex; flex-wrap: wrap; gap: 12px">
 <a href="guide/install/" style="background: #379fe8; color: #07090f; text-decoration: none; font-weight: 700; padding: 13px 22px; border-radius: 4px">Install it</a>
@@ -191,6 +209,42 @@ provenfix fix docs
 
 <span style="color: #a3b0c2"># check again and write the repairs</span>
 provenfix fix --write docs</pre>
+</section>
+
+<section style="background: #111824">
+<div style="max-width: 1120px; margin: 0 auto; padding: 88px 24px; display: flex; flex-direction: column; gap: 40px">
+<h2 style="margin: 0; font-size: clamp(25px, 3.1vw, 37px); line-height: 1.2; letter-spacing: -0.025em; font-weight: 700; font-family: 'Unbounded', sans-serif; text-wrap: balance">Questions about provenfix</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 36px 64px">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">How do I install it?</h3>
+<p style="margin: 0; text-wrap: pretty">With Rust 1.88 or newer: <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em; white-space: normal; overflow-wrap: anywhere">cargo install --locked --git https://github.com/JuanFKurucz/provenfix</code>. There is no release yet, so it builds from source.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">How do I check a folder for broken links?</h3>
+<p style="margin: 0; text-wrap: pretty">Run <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">provenfix check docs</code>. It reads the files in <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">docs</code>, asks for each web address, and changes nothing.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">Which files does it read?</h3>
+<p style="margin: 0; text-wrap: pretty">Markdown, MDX and reStructuredText. In reStructuredText it checks web links only.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">Does it change my files?</h3>
+<p style="margin: 0; text-wrap: pretty">Only when you add <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">--write</code>. Without it you get a diff to review.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">Can I check links before a commit?</h3>
+<p style="margin: 0; text-wrap: pretty">Yes. A Git hook checks the local links of the documents you are about to commit, without a web request.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">Is there a GitHub Action?</h3>
+<p style="margin: 0; text-wrap: pretty">Yes, but it has not been run on GitHub yet. It is meant to keep one pull request open with the repairs.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">What does it cost?</h3>
+<p style="margin: 0; text-wrap: pretty">Nothing. provenfix is free and open source, with the MIT license.</p>
+</div>
+</div>
+</div>
 </section>
 </main>
 

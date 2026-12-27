@@ -1,3 +1,7 @@
+---
+description: "How to install provenfix, a broken link checker for documentation, from source with Rust and cargo on Linux or Windows."
+---
+
 # Install
 
 provenfix is a work in progress. There is no release yet, so provenfix is built from source. You need [Rust](https://rust-lang.org/tools/install/) 1.88 or newer.

@@ -1,3 +1,7 @@
+---
+description: "What provenfix protects when it reads documents and asks web servers, and what it does not."
+---
+
 # Security model
 
 *Made from the README by `website/reference.py`.*

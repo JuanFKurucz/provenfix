@@ -1,3 +1,7 @@
+---
+description: "provenfix quality finds small mistakes in documents and source files, offline: skipped heading levels, invalid JSON, conflict marks."
+---
+
 # Code and documentation rules
 
 `provenfix quality` looks for small mistakes in documents and source files: a skipped heading level, an image without a description, JSON that does not parse, a merge conflict left in a file, a test marked `only`. It runs offline and changes nothing.

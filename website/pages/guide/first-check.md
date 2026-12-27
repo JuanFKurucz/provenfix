@@ -1,3 +1,7 @@
+---
+description: "How to check a folder of Markdown, MDX or reStructuredText for broken links, see the suggested repairs as a diff, and write them."
+---
+
 # Check a folder
 
 ```sh

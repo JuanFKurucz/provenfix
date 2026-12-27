@@ -1,3 +1,7 @@
+---
+description: "What provenfix can miss when it checks links, and when a suggested repair can be wrong."
+---
+
 # What it can miss
 
 **A repair is a suggestion to review, never a guarantee.** Read the diff before you apply it.

@@ -1,3 +1,7 @@
+---
+description: "The exit codes of the provenfix commands, for scripts and CI."
+---
+
 # Exit codes
 
 | Command | 0 | 1 | 2 | 3 |
