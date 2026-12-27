@@ -307,32 +307,18 @@ impl Quality {
             // and "quality .", while reporting paths relative to the scan root.
             let context = root
                 .ancestors()
-                .find(|dir| dir.join(".git").exists())
+                .find(|dir| crate::files::is_repository(dir))
                 .or_else(|| root.parent())
                 .unwrap_or(&root);
-            let walk = ignore::WalkBuilder::new(&root)
-                .hidden(false)
-                .follow_links(false)
-                .git_global(false)
-                .git_exclude(false)
-                .filter_entry(|e| {
-                    e.depth() == 0
-                        || (!e.file_name().to_str().is_some_and(excluded)
-                            && (!e.file_type().is_some_and(|t| t.is_dir())
-                                || !e.path().join(".git").exists()))
-                })
-                .build();
-            for entry in walk {
-                let entry = entry?;
-                if !entry.file_type().is_some_and(|t| t.is_file()) {
-                    continue;
-                }
-                let path = entry.path().strip_prefix(&root)?;
+            let files = crate::files::files(&root, excluded)?;
+            report.skipped += files.skipped.len();
+            for file in files.found {
+                let path = file.strip_prefix(&root)?;
                 if supported(path) {
-                    let input = std::fs::File::open(entry.path())
+                    let input = std::fs::File::open(&file)
                         .map_err(|e| e.to_string())
                         .and_then(crate::check::read);
-                    let relative = entry.path().strip_prefix(context)?;
+                    let relative = file.strip_prefix(context)?;
                     let before = report.issues.len();
                     report.visit(relative.to_owned(), input, &filters);
                     if relative != path {

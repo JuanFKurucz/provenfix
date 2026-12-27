@@ -3,7 +3,8 @@
 use crate::anchors::{Anchors, label_key, labels};
 use crate::certain::Page;
 use crate::extract::{self, Link};
-use crate::net::{Net, Options};
+use crate::files::{self, Place, follows_no_link, is_repository};
+use crate::net::{Net, Options, noting_cuts};
 use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
 use std::cell::OnceCell;
@@ -27,28 +28,32 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     if !root.is_dir() {
         return Err("the root must be a directory".into());
     }
+    // The time limit counts from here.
+    let net = Arc::new(Net::new(options)?);
     let mut remote = Vec::new();
+    let files = files::files(&root, |name| name == ".git")?;
     let mut report = scan(
         &Tree::Disk(&root),
-        documents(&root)?,
-        &options.allow,
+        files.found.into_iter().filter(|file| is_document(file)),
+        &net.options().allow,
         Some(&mut remote),
         None,
     )?;
+    report.skipped.extend(files.skipped);
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();
-    let net = Arc::new(Net::new(options)?);
     let mut tasks = JoinSet::new();
     for url in urls {
         let (net, url) = (net.clone(), url.to_owned());
         tasks.spawn(async move {
-            let verdict = prove::external(&net, &url).await;
-            (url, verdict)
+            let (verdict, cut) = noting_cuts(prove::external(&net, &url)).await;
+            (url, verdict, cut)
         });
     }
     let mut verdicts = BTreeMap::new();
     while let Some(done) = tasks.join_next().await {
-        let (url, verdict) = done?;
+        let (url, verdict, cut) = done?;
+        report.cut_short += usize::from(cut);
         verdicts.insert(url, verdict);
     }
     let mut pages = HashMap::new();
@@ -199,10 +204,11 @@ impl Tree<'_> {
         }
     }
 
-    fn resolve(&self, path: &Path) -> Option<PathBuf> {
+    fn place(&self, path: &Path) -> Place {
         match self {
-            Self::Disk(_) => path.canonicalize().ok(),
-            Self::Index(index) => index.contains(path).then(|| path.to_owned()),
+            Self::Disk(root) => files::place(root, path),
+            Self::Index(index) if index.contains(path) => Place::At(path.to_owned()),
+            Self::Index(_) => Place::Missing,
         }
     }
 
@@ -236,10 +242,24 @@ impl Tree<'_> {
         }
     }
 
-    fn is_symlink(&self, path: &Path) -> bool {
+    /// Whether a part of a name below `folder` is a symbolic link.
+    fn is_linked(&self, folder: &Path, path: &Path) -> bool {
         match self {
-            Self::Disk(_) => path.is_symlink(),
+            Self::Disk(_) => !follows_no_link(folder, path),
             Self::Index(index) => index.excludes(path),
+        }
+    }
+
+    /// Whether a file below `folder` has exactly this name, without a link.
+    fn has(&self, folder: &Path, path: &Path) -> bool {
+        match self {
+            // Some disks find a name in another case too.
+            Self::Disk(_) => {
+                follows_no_link(folder, path)
+                    && path.is_file()
+                    && path.canonicalize().is_ok_and(|real| real == path)
+            }
+            Self::Index(index) => index.is_file(path),
         }
     }
 
@@ -472,31 +492,6 @@ fn is_document(path: &Path) -> bool {
     has_extension(path, &MARKDOWN) || has_extension(path, &["rst"])
 }
 
-/// Regular documents below `root`, sorted. Symlinks are never followed, and
-/// `.git` directories and nested repositories are not entered.
-fn documents(root: &Path) -> Result<Vec<PathBuf>, Error> {
-    let mut found = Vec::new();
-    let walk = ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(false)
-        .git_global(false)
-        .git_exclude(false)
-        .filter_entry(|e| {
-            e.depth() == 0
-                || !e.file_type().is_some_and(|t| t.is_dir())
-                || (e.file_name() != ".git" && !e.path().join(".git").exists())
-        })
-        .build();
-    for entry in walk {
-        let entry = entry?;
-        if entry.file_type().is_some_and(|t| t.is_file()) && is_document(entry.path()) {
-            found.push(entry.into_path());
-        }
-    }
-    found.sort();
-    Ok(found)
-}
-
 pub(crate) fn read(file: impl Read) -> Result<String, String> {
     let mut bytes = Vec::new();
     file.take(MAX_DOCUMENT + 1)
@@ -674,16 +669,12 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
         for name in DOCUSAURUS.iter().chain(&CONFIG) {
             // A symbolic link could lead outside the root, so none is followed,
             // and settings that are not read may say anything.
-            let mut path = folder.to_owned();
-            let linked = Path::new(name).components().any(|part| {
-                path.push(part);
-                tree.is_symlink(&path)
-            });
-            if linked {
+            let path = folder.join(name);
+            if tree.is_linked(folder, &path) {
                 site.custom = true;
                 continue;
             }
-            if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
+            if tree.has(folder, &path) {
                 site.found = true;
                 site.other |= CONFIG.contains(name);
                 site.sphinx |= *name == "conf.py";
@@ -737,13 +728,8 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     }
     if matches!(tree, Tree::Disk(_)) {
         // Up to the top of the repository, if there is one.
-        let above = || tree.root().ancestors().skip(1);
-        let top = if tree.root().join(".git").exists() {
-            None
-        } else {
-            above().position(|folder| folder.join(".git").exists())
-        };
-        for folder in above().take(top.unwrap_or(0) + 1) {
+        let count = files::top(tree.root()).unwrap_or(0).max(1);
+        for folder in tree.root().ancestors().skip(1).take(count) {
             has(folder);
         }
     }
@@ -767,10 +753,7 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
             pages.push(target.join(format!("{index}.{extension}")));
         }
     }
-    let page = pages.into_iter().find(|page| {
-        // A symbolic link could lead outside the root.
-        tree.resolve(page).as_ref() == Some(page) && tree.is_file(page)
-    })?;
+    let page = pages.into_iter().find(|page| tree.has(tree.root(), page))?;
     let folder = file.parent()?.to_owned();
     let site = cache.sites.entry(folder);
     site.or_insert_with(|| generator(tree, file).found)
@@ -832,16 +815,18 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in &candidates {
-        let guessed = candidate != &target && has_extension(candidate, &["markdown"]);
-        if let Some(real) = tree.resolve(candidate)
-            && !found.contains(&real)
-            // A symbolic link could lead outside the root.
-            && (!guessed || real.starts_with(root))
-        {
-            found.push(real);
-            if candidate == &target {
-                break;
+        match tree.place(candidate) {
+            Place::At(real) if !found.contains(&real) => found.push(real),
+            Place::At(_) | Place::Missing => continue,
+            // The same words for everything there, so that they say nothing of it.
+            Place::Outside => {
+                return Verdict::Unverified(
+                    "a symbolic link leads out of the scanned folder, so it was not checked".into(),
+                );
             }
+        }
+        if candidate == &target {
+            break;
         }
     }
     let Some(real) = found.first().cloned() else {
@@ -875,7 +860,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         return Verdict::Ok;
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
-    if !real.starts_with(root) || !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
+    if !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
         return Verdict::Ok;
     }
     if wanted.starts_with(['/', '!']) {
@@ -908,8 +893,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         name.to_string_lossy().into_owned()
     };
     // GitHub starts at the root of the repository, a site at its own root.
-    let elsewhere =
-        rooted && tree.resolve(&root.join(".git")).is_none() && matches!(tree, Tree::Disk(_));
+    let elsewhere = rooted && matches!(tree, Tree::Disk(_)) && !is_repository(root);
     if let [first, second, ..] = &found[..] {
         let why = format!(
             "no anchor #{wanted} in {}, and {} can also be the target",

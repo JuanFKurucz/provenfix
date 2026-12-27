@@ -897,7 +897,7 @@ async fn an_empty_folder_outside_the_root_is_no_submodule() {
     fs::create_dir_all(root.join("empty")).unwrap();
     fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
-    // A page name that is only guessed is not looked for outside either.
+    // A page name that is only guessed gets the same answer.
     let page = dir.path().join("c.markdown");
     fs::write(&page, "").unwrap();
     std::os::unix::fs::symlink(&page, root.join("c.markdown")).unwrap();
@@ -909,9 +909,9 @@ async fn an_empty_folder_outside_the_root_is_no_submodule() {
     let (above, modules) = (dir.path().join(".gitmodules"), root.join(".gitmodules"));
     fs::write(&above, "").unwrap();
     for (own, expected) in [
-        ("none", ["BROKEN", "BROKEN", "BROKEN"]),
-        ("symlink", ["BROKEN", "BROKEN", "BROKEN"]),
-        ("file", ["BROKEN", "UNVERIFIED", "BROKEN"]),
+        ("none", ["UNVERIFIED", "BROKEN", "UNVERIFIED"]),
+        ("symlink", ["UNVERIFIED", "BROKEN", "UNVERIFIED"]),
+        ("file", ["UNVERIFIED", "UNVERIFIED", "UNVERIFIED"]),
     ] {
         match own {
             "symlink" => std::os::unix::fs::symlink(&above, &modules).unwrap(),
