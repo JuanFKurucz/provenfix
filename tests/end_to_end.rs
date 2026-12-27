@@ -1289,6 +1289,22 @@ async fn anchors_of_more_generators_are_not_changed() {
         };
         assert!(expected, "{name}: {verdict:?}");
     }
+    // Settings behind a symbolic link are not read, so they may say anything.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = tree(&[("mkdocs.yml", ""), ("y.md", "")]);
+        let dir = tree(&[("a.md", page)]);
+        let settings = dir.path().join("mkdocs.yml");
+        symlink(outside.path().join("mkdocs.yml"), settings).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+        // A page outside is no page of the site.
+        let dir = tree(&[("mkdocs.yml", ""), ("c/d.md", "[x](../out/y/)\n")]);
+        symlink(outside.path(), dir.path().join("c/out")).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+    }
     // Settings that are not UTF-8 may change the anchors.
     let dir = tree(&[("a.md", page)]);
     fs::write(dir.path().join("mkdocs.yml"), b"site_name: caf\xe9\n").unwrap();
