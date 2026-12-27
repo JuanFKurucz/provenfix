@@ -844,6 +844,7 @@ async fn links_of_templates_do_not_start_at_their_file() {
         "packages/issue_template/README.md",
         "ISSUE_TEMPLATE/docs/a.md",
         "issue_template.github.io/a.md",
+        "docs/issue_template.notes.md",
     ] {
         assert!(
             broken(&[(name, page)]).await.contains(&"gone.md".into()),
