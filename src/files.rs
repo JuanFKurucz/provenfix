@@ -131,8 +131,15 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
     for folder in above.into_iter().rev() {
         walk.enter(folder);
     }
-    walk.folder(root)?;
+    // One folder is open at a time, because a tree can be very deep.
+    let mut todo = vec![(root.to_owned(), walk.rules.len())];
+    while let Some((folder, depth)) = todo.pop() {
+        walk.rules.truncate(depth);
+        let folders = walk.folder(&folder)?;
+        todo.extend(folders.into_iter().map(|inner| (inner, depth + 1)));
+    }
     walk.files.found.sort();
+    walk.files.skipped.sort();
     Ok(walk.files)
 }
 
@@ -178,13 +185,18 @@ impl Walk<'_> {
                 Place::Missing => return Gitignore::empty(),
                 Place::Outside => {
                     let above = self.root.ancestors().position(|top| top == folder);
-                    let shown = match folder.strip_prefix(self.root) {
-                        Ok(inside) => inside.join(name),
-                        Err(_) => Path::new(&"../".repeat(above.unwrap_or(0))).join(name),
+                    let (shown, why) = match folder.strip_prefix(self.root) {
+                        Ok(inside) => (
+                            inside.join(name),
+                            "a symbolic link that leads out of the scanned folder",
+                        ),
+                        Err(_) => (
+                            Path::new(&"../".repeat(above.unwrap_or(0))).join(name),
+                            "a symbolic link above the scanned folder",
+                        ),
                     };
-                    let why = "a symbolic link leads out of the scanned folder, so its rules \
-                               were not used";
-                    self.files.skipped.push((shown, why.into()));
+                    let why = format!("{why} is not followed, so its rules were not used");
+                    self.files.skipped.push((shown, why));
                     return Gitignore::empty();
                 }
             }
@@ -218,17 +230,19 @@ impl Walk<'_> {
         false
     }
 
-    fn folder(&mut self, folder: &Path) -> Result<(), Error> {
+    /// Adds the files of one folder, and gives the folders in it.
+    fn folder(&mut self, folder: &Path) -> Result<Vec<PathBuf>, Error> {
+        let root = self.root;
         let failed = |why: std::io::Error| {
-            let folder = folder.strip_prefix(self.root).unwrap_or(folder);
+            let folder = folder.strip_prefix(root).unwrap_or(folder);
             clean(&format!("cannot read the folder {folder:?}: {why}"))
         };
         let entries = folder.read_dir().map_err(failed)?;
-        let entries = entries.collect::<Result<Vec<_>, _>>().map_err(failed)?;
-        let kinds = entries.iter().map(|entry| entry.file_type());
-        let kinds = kinds.collect::<Result<Vec<_>, _>>().map_err(failed)?;
         self.enter(folder);
-        for (entry, kind) in entries.iter().zip(kinds) {
+        let mut folders = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(failed)?;
+            let kind = entry.file_type().map_err(failed)?;
             let path = entry.path();
             if entry.file_name().to_str().is_some_and(self.skip)
                 || !(kind.is_file() || kind.is_dir())
@@ -239,11 +253,10 @@ impl Walk<'_> {
             if kind.is_file() {
                 self.files.found.push(path);
             } else if !is_repository(&path) {
-                self.folder(&path)?;
+                folders.push(path);
             }
         }
-        self.rules.pop();
-        Ok(())
+        Ok(folders)
     }
 }
 

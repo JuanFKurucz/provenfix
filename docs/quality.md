@@ -84,7 +84,8 @@ checks. Incoming checks must run even on a deletion-only commit.
   Both modes exclude symlinks, common build and dependency directories,
   selected lockfiles and minified JS and CSS. Unreadable, binary and
   non-UTF-8 input and files larger than 2 MiB count as skipped, and so
-  do ignore files behind a symlink that leads out of the folder.
+  do ignore files that are not used because they are a symlink that leads
+  out of the scanned folder or is above it.
 - Markdown rules apply to MD, Markdown and MDX. Embedded components can
   affect interpretation. Decorative images may have intentionally empty
   alt text. Duplicate reference detection covers single-line, top-level

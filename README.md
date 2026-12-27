@@ -62,7 +62,8 @@ provenfix fix --write [ROOT]        # apply the fixes, print the report
 ```
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
-`.mdx` and `.rst` are scanned; `.gitignore` and `.ignore` files are respected.
+`.mdx` and `.rst` are scanned; `.gitignore` and `.ignore` files are respected, also
+those of the folders above, up to the top of the repository.
 Local targets outside the tree are never opened as files or changed.
 
 `--allow PREFIX`, repeatable, leaves every link starting with `PREFIX` alone.
