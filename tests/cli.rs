@@ -123,3 +123,22 @@ fn preview_patch_preserves_literal_filenames() {
     }
     assert_eq!(fs::read(nested).unwrap(), original);
 }
+
+/// What was found and why must not get lost when a document cannot be written.
+#[test]
+fn a_failed_write_still_shows_the_report() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("a.md");
+    fs::write(&path, "# One Two\n\n[x](#One_Two)\n").unwrap();
+    let mut access = fs::metadata(&path).unwrap().permissions();
+    access.set_readonly(true);
+    fs::set_permissions(&path, access).unwrap();
+    let out = run(dir.path(), &["fix", "--write"]);
+    assert_eq!(out.status.code(), Some(2));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("FIX a.md:3") && text.contains("same letters"),
+        "{text}"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("nothing written"));
+}
