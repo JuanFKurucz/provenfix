@@ -16,7 +16,7 @@ type Doubt = Option<&'static str>;
 struct Block {
     range: Range<usize>,
     doubt: Doubt,
-    /// It has a `|`, so each line may be the row of a table.
+    /// It has a `|` or a line like `:--`, so each line may be the row of a table.
     rows: bool,
 }
 
@@ -61,6 +61,8 @@ impl Page {
         let mut previous = "";
         // The lines since the last empty line, and whether a footnote goes on.
         let (mut lines, mut footnote) = (0, false);
+        // Whether one of these lines looks like a definition.
+        let mut defined = false;
         for whole in body.split_inclusive('\n') {
             let line = whole.trim_end_matches(['\n', '\r']);
             let start = at;
@@ -77,7 +79,7 @@ impl Page {
                     rows: false,
                 });
                 page.end_block(at);
-                (previous, lines) = ("", 0);
+                (previous, lines, defined) = ("", 0, false);
                 continue;
             }
             if !is_plain(line) {
@@ -87,7 +89,7 @@ impl Page {
                 if lines == 1 && is_mark(previous) {
                     page.unknown.get_or_insert(start);
                 }
-                (previous, lines) = ("", 0);
+                (previous, lines, defined) = ("", 0, false);
                 page.end_block(at);
                 continue;
             }
@@ -100,7 +102,17 @@ impl Page {
             let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
             let doubt = doubt.or(footnote.then_some("a footnote may not be shown"));
-            page.add_line(start..at, doubt, line.contains('|'));
+            // GitHub takes these for text, and what follows them too.
+            let text = after_marks(line).trim_end();
+            let under = line.trim_matches([' ', '>']);
+            let text_on_github = ["[ ]", "[x]", "[X]"].contains(&text)
+                || (defined && !under.is_empty() && under.chars().all(|c| c == '-'))
+                || line.matches('(').count() > 32;
+            let doubt = doubt.or(text_on_github.then_some("GitHub may show its lines as text"));
+            defined |= text.starts_with('[') && text.contains("]:");
+            let aligns = text.contains(":-") || text.contains("-:");
+            let rows = line.contains('|') || (aligns && text.chars().all(|c| ":- ".contains(c)));
+            page.add_line(start..at, doubt, rows);
             page.read_words(line);
             let underline = line.trim_end();
             let is_rule = |c| !underline.is_empty() && underline.chars().all(|x| x == c);
@@ -235,6 +247,7 @@ impl Page {
             });
             return match name {
                 None => Some("the definition is not at the start of its line"),
+                Some(_) if block.rows => Some("it may be in a table"),
                 Some((_, at)) if !self.definitions.contains(&(block.range.start + at)) => {
                     Some("it is text there, or another definition has the same name")
                 }

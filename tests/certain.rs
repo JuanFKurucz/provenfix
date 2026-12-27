@@ -448,6 +448,30 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "UNCERTAIN",
             "See [x][y].\n\n***\n===\n[y]: URL\n\n[y]: mailto:a\n",
         ),
+        // GitHub needs a space after an empty task, so this is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n- [ ]\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // With no text above it, `---` is text on GitHub.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[z]: mailto:a\n---\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // The lines above a table are text on GitHub.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[y]: URL\n| a | b |\n|---|---|\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[y]: URL\n:--\n\n[y]: mailto:a\n",
+        ),
+        ("a.md", "UNCERTAIN", "Head\n:--\n[x\ny](URL)\n"),
         // The line above is text, because an address has no spaces.
         (
             "a.md",
