@@ -647,9 +647,17 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     let mut site = Site::default();
     let mut has = |folder: &Path| {
         for name in DOCUSAURUS.iter().chain(&CONFIG) {
-            let path = folder.join(name);
-            // It could lead outside the root, so it is not read.
-            site.custom |= tree.is_symlink(&path);
+            // A symbolic link could lead outside the root, so none is followed,
+            // and settings that are not read may say anything.
+            let mut path = folder.to_owned();
+            let linked = Path::new(name).components().any(|part| {
+                path.push(part);
+                tree.is_symlink(&path)
+            });
+            if linked {
+                site.custom = true;
+                continue;
+            }
             if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
                 site.found = true;
                 site.other |= CONFIG.contains(name);
