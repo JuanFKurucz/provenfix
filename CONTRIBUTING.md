@@ -12,13 +12,14 @@
 
 Run the card verification command from the checkout root before merging.
 Use Linux with stable Rust (1.88 or newer),
-rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
+rustfmt, Clippy, Bash, Git, ShellCheck, [typos](https://github.com/crate-ci/typos)
+1.53 and symlink support.
 
 ```sh
 bash scripts/check.sh
 ```
 
-This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
+This runs the spelling check, formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
 the offline demo, real commits in a temporary repository and the Action test
 against a local Git remote. With locked crates already cached, set
 `CARGO_NET_OFFLINE=true` for this job. Give concurrent
@@ -31,9 +32,7 @@ It requires cargo-deny, cargo-audit and access to current advisory data.
 bash scripts/check.sh supply-chain
 ```
 
-GitHub Actions runs both commands on every pull request and on `main`. It also
-checks the spelling with [typos](https://github.com/crate-ci/typos). A word that
-is right goes into `typos.toml`. A pull
+GitHub Actions runs both commands on every pull request and on `main`. A pull
 request from outside the project waits for a maintainer, who reads it before
 allowing the run. Before merging, verify that the run and the independent review
 belong to the current head of the pull request. The label `try-action`

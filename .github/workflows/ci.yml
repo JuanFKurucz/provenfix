@@ -24,12 +24,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - name: Check the spelling
+      - name: Install typos
         run: |
           curl -sSfLo "$RUNNER_TEMP/typos.tar.gz" "https://github.com/crate-ci/typos/releases/download/v$TYPOS_VERSION/typos-v$TYPOS_VERSION-x86_64-unknown-linux-musl.tar.gz"
           echo "$TYPOS_SHA256  $RUNNER_TEMP/typos.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/typos.tar.gz" -C "$RUNNER_TEMP" ./typos
-          "$RUNNER_TEMP/typos"
+          mkdir "$RUNNER_TEMP/typos"
+          tar -xzf "$RUNNER_TEMP/typos.tar.gz" -C "$RUNNER_TEMP/typos" ./typos
+          echo "$RUNNER_TEMP/typos" >> "$GITHUB_PATH"
       - run: bash scripts/check.sh test
       - run: cargo build --locked --release
       # The program of `main`, for trials. It is no release and is not signed.
