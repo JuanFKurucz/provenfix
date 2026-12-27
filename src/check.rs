@@ -1,6 +1,6 @@
 //! Walks a tree, checks every link and collects the findings.
 
-use crate::anchors::{Anchors, labels};
+use crate::anchors::{Anchors, label_key, labels};
 use crate::certain::Page;
 use crate::extract::{self, Link};
 use crate::net::{Net, Options};
@@ -344,7 +344,8 @@ fn scan(
     // MyST finds a label in any page of the site, and GitHub in none.
     for finding in &mut report.findings {
         let label = finding.url.strip_prefix('#').unwrap_or(&finding.url);
-        if !defined.contains(label) {
+        let label = label_key(&percent_decode_str(label).decode_utf8_lossy());
+        if !defined.contains(&label) {
             continue;
         }
         let why = format!("but MyST finds the label `({label})=` of a page");

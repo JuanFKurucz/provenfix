@@ -490,6 +490,12 @@ fn number(base: &str, seen: &mut HashMap<String, usize>) -> (String, usize) {
     (unique, number)
 }
 
+/// The form in which MyST compares labels.
+pub(crate) fn label_key(name: &str) -> String {
+    let words: Vec<_> = name.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
 /// The labels that a page defines for MyST: `(name)=` alone on a line, and not in
 /// a code block or in HTML.
 pub(crate) fn labels(source: &str) -> Vec<String> {
@@ -507,7 +513,7 @@ pub(crate) fn labels(source: &str) -> Vec<String> {
         let shown = body.get(from..range.start).unwrap_or_default();
         found.extend(shown.lines().filter_map(|line| {
             let label = line.trim().strip_prefix('(')?.strip_suffix(")=")?;
-            Some(label.to_owned())
+            Some(label_key(label))
         }));
         from = range.end;
     }

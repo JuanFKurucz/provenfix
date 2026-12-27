@@ -468,9 +468,11 @@ redirect. **Read the pull request before merging it.**
 - MyST, the Markdown of Sphinx, finds a label such as `(size-rule)=` in any page of
   the site. A link to a label of a scanned page, as in `[x](size-rule)` or
   `[x](#size-rule)`, is `UNVERIFIED`, because GitHub does not know these labels, and
-  it gets no repair. A label in a page that is not scanned is not seen: with `--staged`
-  only the staged pages count, and otherwise those in `ROOT`. A label in a code fence is
-  not seen either, also when MyST shows the fence as a note.
+  it gets no repair. Upper and lower case do not
+  count. A label in a page that is not scanned is not seen, and with `--staged` not every
+  page is read. A label in a code fence or behind the mark of a list or a quote is not
+  seen either, also when MyST shows the fence as a note. The link is then checked as if
+  there were no label.
 - On a site whose settings are found, `../b/` in `a.md` may be the address of
   `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
   From a page at the top of the scanned folder it leaves that folder, so it is

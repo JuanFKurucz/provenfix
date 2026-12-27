@@ -1407,14 +1407,17 @@ async fn a_label_of_myst_is_not_a_missing_file() {
     for (page, other, expected) in [
         ("[x](labels/size)\n", RULES, "U"),
         ("[x](<two words>)\n", RULES, "U"),
+        ("[x](two%20words)\n", RULES, "U"),
+        // Upper and lower case do not count.
+        ("[x](Labels/Size)\n", RULES, "U"),
         ("[x](size)\n\n(size)=\n## Size\n", "", "U"),
         ("[x](#labels/size)\n", RULES, "U"),
         // The label may be the target, so the heading here is no repair.
         (heading, "(Size_Rule)=\n# Other\n", "U"),
+        (heading, "(size_rule)=\n# Other\n", "U"),
         (heading, "(Size)=\n# Other\n", "F"),
         // Nobody defines these.
         ("[x](labels/gone)\n", RULES, "B"),
-        ("[x](Labels/Size)\n", RULES, "B"),
         ("[x](size)\n", "Text (size)= here.\n", "B"),
         ("[x](size)\n", "```md\n(size)=\n```\n", "B"),
         ("[x](size)\n", "Text.\n\n    (size)=\n", "B"),
