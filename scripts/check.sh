@@ -13,7 +13,7 @@ case "${1:-test}" in
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
     run cargo fmt --check
     run cargo clippy --locked --all-targets -- -D warnings
-    run cargo test --locked
+    run cargo test --locked --no-fail-fast
     RUSTDOCFLAGS="-D warnings" run cargo doc --locked --no-deps
     run shellcheck scripts/*.sh
     run bash scripts/demo-offline.sh "$CARGO_TARGET_DIR/debug/provenfix"
