@@ -1,8 +1,20 @@
 # provenfix, a broken link checker for documentation
 
+This link works. It goes to the wrong page.
+
 provenfix is a free command-line tool for people who maintain documentation. It finds broken links in Markdown, MDX and reStructuredText, and links that now lead to another page. It suggests repairs, says why, and gives you a diff to review.
 
 It is a work in progress and has no release yet. A repair can be wrong. You decide what to apply.
+
+The docs of PyCryptodome link to IEEE 1619, a standard on encryption for storage. The server answers 301, moved permanently, then 301 again, then 200. Readers arrive at IEEE 1562, on sizing solar power systems. provenfix reports:
+
+```text
+NOTE classic.rst:1
+  https://standards.ieee.org/ieee/1619/7168/
+  moved permanently, not rewritten: the new address is not shown to be the same page
+```
+
+[The fix was merged on 26 December 2026.](https://github.com/Legrandin/pycryptodome/pull/1015) provenfix saw the redirect. A person saw that the page was wrong and chose the new address.
 
 ## It shows the change and the reason
 
@@ -22,6 +34,8 @@ BROKEN guide.md:3
   no anchor #ReSign in guide.md
 ```
 
+A repair can still be wrong, so read the diff before you apply it. [What it can miss](https://juanfkurucz.com/provenfix/guide/limits/)
+
 ## Links it reports, fixed in real projects
 
 In each one provenfix reports the link and a person found the right address. The projects reviewed and merged the change.
@@ -32,7 +46,7 @@ In each one provenfix reports the link and a person found the right address. The
 
 ## Four repairs it can suggest
 
-- The page moved and kept its path: every redirect is permanent and the last page answers 200.
+- The page moved and kept its path: every redirect is permanent and the last page answers 200. If the path changes, there is no edit.
 - http can be https: both addresses work and end at the same page, or give exactly the same content.
 - A GitHub repository or branch was renamed: GitHub itself reports the new name, and the new link answers 200.
 - A heading link is written differently: only one heading in the page fits the link.
@@ -46,6 +60,8 @@ provenfix fix docs           # see the repairs as a diff
 provenfix fix --write docs   # check again and write the repairs
 ```
 
+Guides: [check a folder](https://juanfkurucz.com/provenfix/guide/first-check/), [stop a broken link before the commit](https://juanfkurucz.com/provenfix/guide/pre-commit/), [preview the GitHub Action](https://juanfkurucz.com/provenfix/guide/github-action/), [read every check](https://juanfkurucz.com/provenfix/guide/checks/).
+
 ## Questions about provenfix
 
 ### How do I install it?
@@ -54,9 +70,9 @@ With Rust 1.88 or newer: `cargo install --locked --git https://github.com/JuanFK
 
 ### How do I check a folder for broken links?
 
-Run `provenfix check docs`. It reads the files in `docs`, asks for each web address, and changes nothing.
+Run `provenfix check docs`. It checks the links in the documentation files in `docs` and changes nothing.
 
-### Which files does it read?
+### Which files does it check for links?
 
 Markdown, MDX and reStructuredText. In reStructuredText it checks web links only.
 
@@ -70,7 +86,7 @@ Yes. A Git hook checks the local links of the documents you are about to commit,
 
 ### Is there a GitHub Action?
 
-Yes, but it has not been run on GitHub yet. It is meant to keep one pull request open with the repairs.
+Yes, but it has not been run on GitHub yet. It is meant to show the repairs, and to keep one pull request open with them when you allow it to write.
 
 ### What does it cost?
 

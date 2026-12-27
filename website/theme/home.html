@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ config.extra.title }}</title>
-<meta name="description" content="{{ config.site_description }}">
+<title>{{ config.extra.title | e }}</title>
+<meta name="description" content="{{ config.site_description | e }}">
 <link rel="canonical" href="{{ config.site_url }}">
 <link rel="alternate" type="text/markdown" href="index.md">
 <link rel="alternate" type="text/plain" href="llms.txt">
@@ -221,10 +221,10 @@ provenfix fix --write docs</pre>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
 <h3 style="margin: 0; font-size: 22px; line-height: 1.25">How do I check a folder for broken links?</h3>
-<p style="margin: 0; text-wrap: pretty">Run <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">provenfix check docs</code>. It reads the files in <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">docs</code>, asks for each web address, and changes nothing.</p>
+<p style="margin: 0; text-wrap: pretty">Run <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">provenfix check docs</code>. It checks the links in the documentation files in <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em">docs</code> and changes nothing.</p>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
-<h3 style="margin: 0; font-size: 22px; line-height: 1.25">Which files does it read?</h3>
+<h3 style="margin: 0; font-size: 22px; line-height: 1.25">Which files does it check for links?</h3>
 <p style="margin: 0; text-wrap: pretty">Markdown, MDX and reStructuredText. In reStructuredText it checks web links only.</p>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
@@ -237,7 +237,7 @@ provenfix fix --write docs</pre>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
 <h3 style="margin: 0; font-size: 22px; line-height: 1.25">Is there a GitHub Action?</h3>
-<p style="margin: 0; text-wrap: pretty">Yes, but it has not been run on GitHub yet. It is meant to keep one pull request open with the repairs.</p>
+<p style="margin: 0; text-wrap: pretty">Yes, but it has not been run on GitHub yet. It is meant to show the repairs, and to keep one pull request open with them when you allow it to write.</p>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
 <h3 style="margin: 0; font-size: 22px; line-height: 1.25">What does it cost?</h3>
