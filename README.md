@@ -479,8 +479,8 @@ redirect. **Read the pull request before merging it.**
   `.test`, `.example` or `.invalid` are examples. They are neither requested,
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
   checked like any address.
-- A host without a dot, as in `http://jenkins/`, is a name of a local network. It
-  is not requested, and it is listed as `UNVERIFIED`. `www`, and the `https` of
+- A host without a dot, as in `http://jenkins/`, is a name of a local network. A
+  link to one is not requested, and it is listed as `UNVERIFIED`. `www`, and the `https` of
   `https://https://`, are taken for mistakes and are checked.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
