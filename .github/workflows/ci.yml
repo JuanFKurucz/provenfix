@@ -23,6 +23,20 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: bash scripts/check.sh test
+      - run: cargo build --locked --release
+      # The program of `main`, for trials. It is no release and is not signed.
+      - if: github.event_name != 'pull_request'
+        run: sha256sum provenfix | tee provenfix.sha256
+        working-directory: target/release
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: provenfix-linux
+          path: |
+            target/release/provenfix
+            target/release/provenfix.sha256
+          if-no-files-found: error
+          retention-days: 7
   supply-chain:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
