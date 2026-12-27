@@ -21,5 +21,7 @@
 
 - [Commands](https://juanfkurucz.com/provenfix/reference/cli/): every command and option
 - [Exit codes](https://juanfkurucz.com/provenfix/reference/exit-codes/): for scripts and CI
+- [Quality rules](https://juanfkurucz.com/provenfix/reference/rules/): the ID of each rule and what it finds
+- [Action inputs](https://juanfkurucz.com/provenfix/reference/action/): each input with its default
 - [All limits](https://juanfkurucz.com/provenfix/reference/limits/): the full list of known limits
 - [Security model](https://juanfkurucz.com/provenfix/reference/security/): what is protected and what is not
