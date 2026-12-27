@@ -80,7 +80,7 @@ checks. Incoming checks must run even on a deletion-only commit.
 ## Coverage and limits
 
 - Quality scans common source, configuration and documentation files.
-  Directory scans honor ignore rules and skip nested repositories.
+  Directory scans honor ignore rules and skip nested Git repositories.
   Both modes exclude symlinks, common build and dependency directories,
   selected lockfiles and minified JS and CSS. Unreadable, binary and
   non-UTF-8 input and files larger than 2 MiB count as skipped, and so

@@ -49,10 +49,11 @@ Only the latest release and the `main` branch receive fixes.
   formally, proof.
   Review the pull request before merging; every change shows its
   evidence.
-- There is a short moment between the last check of a file and its read or
-  write. A program that changes the same folder in that moment could put a
-  symlink there. Do not run provenfix while something you do not trust can write
-  to the folder.
+- Documents are listed first and read later, so the time between the check of a
+  file and its read can last for much of the scan. A file is checked again before
+  it is written, and then a short moment is left. A program that changes the same
+  folder in that time could put a symlink there. Do not run provenfix while
+  something you do not trust can write to the folder.
 - provenfix does not judge page content. A server that answers 200 for a
   missing page is believed.
 - Checking a link tells its server that someone checked it, and from which
