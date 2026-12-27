@@ -484,8 +484,9 @@ fn is_plain(line: &str) -> bool {
 fn may_define_below(above: &str) -> bool {
     // shortcut: a longer list of definitions is not certain, raise it if one turns up.
     for (at, line) in above.lines().rev().take(1000).enumerate() {
-        let rule = |sign: char| line.len() > 2 && line.chars().all(|c| c == sign);
-        if heading(line).is_some() || rule('-') {
+        let signs = line.trim_end();
+        let rule = |sign: char| signs.len() > 2 && signs.chars().all(|c| c == sign);
+        if heading(line).is_some() || rule('-') || rule('*') || rule('_') {
             return true;
         }
         if rule('=') {
@@ -510,8 +511,17 @@ fn is_definition(line: &str) -> bool {
         .and_then(|(_, rest)| rest.strip_prefix(':'))
         .is_some_and(|rest| {
             let rest = rest.trim();
-            let one = !rest.is_empty() && !rest.contains(' ');
-            one || rest.ends_with(['"', '\'', ')'])
+            let (address, title) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
+            let title = title.trim_start();
+            let whole = [('"', '"'), ('\'', '\''), ('(', ')')]
+                .iter()
+                .any(|&(open, close)| {
+                    title
+                        .strip_prefix(open)
+                        .and_then(|title| title.split_once(close))
+                        .is_some_and(|(title, more)| more.is_empty() && !title.contains(open))
+                });
+            !address.is_empty() && (title.is_empty() || whole)
         })
 }
 

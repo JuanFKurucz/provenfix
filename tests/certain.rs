@@ -425,6 +425,14 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         ("a.md", "FIX", "See [x][y].\n\nLinks\n=====\n[y]: URL\n"),
         ("a.md", "FIX", "See [x][y].\n\nText.\n\n---\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n***\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n---  \n[y]: URL\n"),
+        // The line above is text, because an address has no spaces.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[z]: some words \"here\"\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
         // Without a text above it, `===` is text.
         (
             "a.md",
