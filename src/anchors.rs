@@ -27,6 +27,8 @@ pub struct Anchors {
     variants: HashSet<String>,
     /// Spellings that count only if the site is not built like GitHub's.
     foreign: HashSet<String>,
+    /// Anchors that Pandoc (Quarto) creates.
+    pandoc: HashSet<String>,
     /// Anchors that may exist, such as those in what looks like a comment, with
     /// their keys. They prove nothing, but one that is similar to a repair makes
     /// it uncertain.
@@ -97,6 +99,7 @@ impl Anchors {
         self.rivals.extend(more.map(|(a, proof)| (a, proof.key)));
         self.rivals.extend(other.rivals);
         self.foreign.extend(other.foreign);
+        self.pandoc.extend(other.pandoc);
         self.declared.extend(other.declared);
         self.ids.extend(other.ids);
         self.partial |= other.partial;
@@ -305,6 +308,12 @@ impl Anchors {
         // kramdown (Jekyll) starts with the first letter.
         let letter = base.trim_start_matches(|c: char| !c.is_alphabetic());
         self.foreign.insert(letter.to_owned());
+        // Pandoc does too, and it keeps periods.
+        let kept = |c: &char| c.is_alphanumeric() || " -_.".contains(*c);
+        let pandoc: String = text.to_lowercase().chars().filter(kept).collect();
+        let pandoc = pandoc.split_whitespace().collect::<Vec<_>>().join("-");
+        let pandoc = pandoc.trim_start_matches(|c: char| !c.is_alphabetic());
+        self.pandoc.insert(pandoc.to_owned());
         self.foreign.insert(if digit {
             format!("_{vitepress}")
         } else {
@@ -363,7 +372,7 @@ impl Anchors {
             Some("an id may be set in a form that is not read")
         } else if self.custom {
             Some("the settings of the site change its anchors")
-        } else if self.foreign.contains(fragment) {
+        } else if self.created_elsewhere(fragment) {
             Some("some site generators create it")
         } else if self.only_letters_differ(fragment) {
             Some("site generators write some of its headings in different ways")
@@ -378,7 +387,12 @@ impl Anchors {
             && !self.unreadable
             && !self.custom
             && !self.ids.contains(fragment)
-            && !self.foreign.contains(fragment)
+            && !self.created_elsewhere(fragment)
+    }
+
+    /// Whether some site generator creates it for a heading of this document.
+    fn created_elsewhere(&self, fragment: &str) -> bool {
+        self.foreign.contains(fragment) || (self.other_generator && self.pandoc.contains(fragment))
     }
 
     /// The only anchor whose heading or id has the same letters, digits and
