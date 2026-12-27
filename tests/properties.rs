@@ -767,6 +767,13 @@ fn rst_directives_are_found_in_every_form() {
         // An address in two lines is not read as half of one.
         (0, "..  _x: http://a.b/c\n    /d\n"),
         (0, "..  image:: http://a.b/c\n    /d.png\n"),
+        (0, ".. image :: http://a.b/c\n   /d.png\n"),
+        (0, ".. image ::\n   http://a.b/c\n   /d.png\n"),
+        (0, ".. figure ::\thttp://a.b/c\n   /d.png\n"),
+        (0, ".. Image:: http://a.b/c\n   /d.png\n"),
+        (0, ".. |x|  image :: http://a.b/c\n   /d.png\n"),
+        (0, ".. image:: x\n   :target:\thttp://a.b/c\n      /d\n"),
+        (1, ".. image :: http://a.b/c.png\n"),
         (1, "..  _x: http://a.b/c\n"),
         (1, ".. _std::vector: http://a.b/c\n"),
         (1, ".. |x| image:: http://a.b/c.png\n"),

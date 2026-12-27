@@ -848,14 +848,8 @@ pub fn rst(source: &str) -> Vec<Link> {
             marked = true;
             item = rest;
         }
-        if let Some(directive) = explicit_markup(item) {
-            // `.. |name| image:: url` defines a substitution.
-            let directive = directive
-                .strip_prefix('|')
-                .and_then(|rest| rest.split_once("| "))
-                .map_or(directive, |(_, rest)| rest);
-            let (name, kind) = directive.split_once("::").unwrap_or_default();
-            let name = name.trim_end();
+        if let Some(markup) = explicit_markup(item) {
+            let (name, kind) = directive(markup);
             if RST_CODE.iter().any(|code| code.eq_ignore_ascii_case(name)) {
                 literal = Some(around);
                 if name.eq_ignore_ascii_case("raw") && kind.trim().eq_ignore_ascii_case("html") {
@@ -891,7 +885,7 @@ pub fn rst(source: &str) -> Vec<Link> {
             && !next.trim_start().starts_with(':');
         let markup = explicit_markup(item).unwrap_or_default();
         let label = markup.starts_with('_') && item.ends_with(':');
-        let image = ["image::", "figure::"].iter().any(|s| markup.ends_with(s));
+        let image = image_argument(markup).is_some_and(str::is_empty);
         if wrapped && (label || image) {
             target = Some(indent);
             continue;
@@ -1015,6 +1009,27 @@ fn explicit_markup(line: &str) -> Option<&str> {
     rest.starts_with([' ', '\t']).then(|| rest.trim_start())
 }
 
+/// The name of a directive and what follows its colons. There may be a space
+/// before the colons, and `.. |name| image:: url` defines a substitution.
+fn directive(markup: &str) -> (&str, &str) {
+    let text = markup
+        .strip_prefix('|')
+        .and_then(|rest| rest.split_once("| "))
+        .map_or(markup, |(_, rest)| rest.trim_start());
+    let (name, rest) = text.split_once("::").unwrap_or_default();
+    (name.trim_end(), rest)
+}
+
+/// What follows the colons of an image or a figure. The case of the name does
+/// not matter.
+fn image_argument(markup: &str) -> Option<&str> {
+    let (name, rest) = directive(markup);
+    ["image", "figure"]
+        .iter()
+        .any(|image| image.eq_ignore_ascii_case(name))
+        .then_some(rest)
+}
+
 /// The column where the text of a line starts.
 fn indentation(line: &str) -> usize {
     column(&line[..line.len() - line.trim_start().len()])
@@ -1070,14 +1085,13 @@ impl RstTable {
 /// image or a `:target:` option. All its characters belong to it.
 fn rst_destination(line: &str, text: &str, target: bool) -> Option<usize> {
     let markup = explicit_markup(text).unwrap_or_default();
+    let spaced = |rest: &str| rest.starts_with([' ', '\t']);
     let explicit = target
-        || ["__ ", ":target: "]
+        || markup.starts_with('_')
+        || image_argument(markup).is_some_and(spaced)
+        || ["__", ":target:"]
             .iter()
-            .any(|start| text.starts_with(start))
-        || ["_", "image:: ", "figure:: "]
-            .iter()
-            .any(|start| markup.starts_with(start))
-        || (markup.starts_with('|') && markup.contains("| image:: "));
+            .any(|start| text.strip_prefix(start).is_some_and(spaced));
     let at = line
         .match_indices("http")
         .map(|(at, _)| at)
