@@ -13,7 +13,8 @@ Documentation is untrusted input, and so is every server it links to.
   answers and on every redirect hop. Environment proxies are ignored.
 - The binary sends the GitHub token to `https://api.github.com` only, and only
   for its own lookups. Links in documents are checked without it.
-- Symlinks cannot lead a read or a write outside the root.
+- Symlinks that lead outside the root are not followed. [SECURITY.md](https://github.com/JuanFKurucz/provenfix/blob/main/SECURITY.md#residual-risks)
+  names the limit: a program that changes the folder during the run.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
 - The crate forbids `unsafe` code.
 

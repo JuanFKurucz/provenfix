@@ -29,7 +29,7 @@ def section(title):
     if text is None:
         sys.exit(f"README.md has no section {title}")
     # Only real files: the text also has samples such as `[text](address)`.
-    return re.sub(r"\]\(([\w./-]+\.md)\)", rf"]({BLOB}\1)", text[1].strip())
+    return re.sub(r"\]\(([\w./-]+\.md(?:#[\w-]+)?)\)", rf"]({BLOB}\1)", text[1].strip())
 
 
 def page(name, title, source, body):
