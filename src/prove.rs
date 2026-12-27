@@ -206,17 +206,17 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         }
     }
 
-    if status == 200
-        && url.scheme() == "http"
-        && let Some(verdict) = upgrade(net, raw, &url, chain.trace(raw)).await
-    {
-        return verdict;
-    }
-
     let noted = |why: String| match &api_note {
         Some(note) => format!("{why}; {note}"),
         None => why,
     };
+    if status == 200
+        && url.scheme() == "http"
+        && let Some(verdict) = upgrade(net, raw, &url, noted(chain.trace(raw))).await
+    {
+        return verdict;
+    }
+
     match status {
         200..=299 => match rejected {
             Some(why) => Verdict::Notice(noted(format!(
