@@ -100,7 +100,8 @@ others may be able to read it. If `fix --write` is stopped, `.provenfix-*` files
 can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
 
-`git apply` accepts the diff when run from `ROOT`.
+`git apply` accepts the diff when run from `ROOT`. On a terminal, `?` stands for
+characters that cannot be shown, so pipe the diff or save it to apply it.
 
 ### Reading a report
 
@@ -394,8 +395,12 @@ redirect. **Read the pull request before merging it.**
 
 - A repair is made only in plain text. Before the link and in its paragraph
   there may be nothing that provenfix does not know as plain Markdown, such as
-  HTML tags, comments, braces, `:::`, `$$`, tabs or a line that starts with
-  another sign, and the link has to be written as `[text](address)` or as a
+  HTML tags, comments, braces, `:::`, `$$`, tabs, a line that starts with
+  another sign, or a paragraph that is one word with a sign in it, such as
+  `[code]`, or has only upper case, such as `BEGIN SAMPLE`. A link in a
+  footnote, a link without a text and a page with `draft: true` or the like are
+  left alone too. The link has to be written as
+  `[text](address)` or `[text](address "title")`, up to its `)`, or as a
   definition `[name]: address` that a link in plain text uses. In reST the link
   has to be in text at the margin or in a `.. _name: address` target. Any other repair is
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
@@ -410,7 +415,8 @@ redirect. **Read the pull request before merging it.**
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is
   not in the text of the page. It is never repaired when the path starts with
-  `/`, when the page is a part of others (`_name.md`), in a link to its own page
+  `/`, when the page may be a part of others (`_name.md`, or in a folder such as
+  `includes`, `partials`, `snippets` or `reusables`), in a link to its own page
   on a Sphinx site, or on a site that may use Hexo.
 - Some things leave no sign, and a repair there can be wrong: a page that is
   included by another one in a way that provenfix does not know, a sample that

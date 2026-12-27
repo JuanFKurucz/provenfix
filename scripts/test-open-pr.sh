@@ -127,6 +127,16 @@ INPUT_DRY_RUN=True GITHUB_STEP_SUMMARY="$work" run && fail "ignored an unwritabl
 [[ -z $(git -C "$work/remote.git" branch --list) ]] || fail "failed summary pushed a branch"
 echo "ok - preview accepts mixed case and rejects blank or invalid inputs before any writes"
 
+# Signs that turn the direction of the text are shown, and other letters stay.
+cat >"$work/bin/turned" <<'EOF'
+#!/usr/bin/env bash
+printf -- '-a\342\200\256b\330\234c\342\200\217 \342\201\251é—…\n'
+EOF
+chmod +x "$work/bin/turned"
+: >"$GITHUB_STEP_SUMMARY"
+INPUT_DRY_RUN=true PROVENFIX="$work/bin/turned" run || fail "turned text stopped the preview"
+grep -Fq -- '-a?b?c? ?é—…' "$GITHUB_STEP_SUMMARY" || fail "the summary holds signs that turn text"
+
 # The preview fails visibly without passing repository text through the log.
 cat >"$work/bin/broken" <<'EOF'
 #!/usr/bin/env bash

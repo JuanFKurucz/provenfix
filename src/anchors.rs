@@ -467,8 +467,8 @@ fn includes(text: &str) -> bool {
             || line.starts_with("8<-")
             || line.starts_with("include-markdown ")
                 || line.split("{!").skip(1).any(|part| part.contains("!}"))
-            // docsify: `[x](page.md ':include')`
-            || line.contains("':include") || line.contains("\":include")
+            // docsify: `[x](page.md ':type=markdown :include')`
+            || [" :include", "':include", "\":include"].iter().any(|s| line.contains(s))
             || ((line.starts_with(['{', ':', '<']) || line.starts_with("```")) && {
                 let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
                 word.starts_with("include")

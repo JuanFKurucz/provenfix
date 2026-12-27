@@ -666,6 +666,18 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
         .then_some(page)
 }
 
+/// Whether other pages may include the file, by its name or that of a folder.
+fn is_part(file: &Path) -> bool {
+    const FOLDERS: [&str; 4] = ["includes", "partials", "snippets", "reusables"];
+    let name = |part: &std::ffi::OsStr| part.to_string_lossy().to_ascii_lowercase();
+    file.file_name().is_some_and(|n| name(n).starts_with('_'))
+        || file.parent().is_some_and(|folders| {
+            folders
+                .iter()
+                .any(|f| FOLDERS.contains(&name(f).trim_start_matches('_')))
+        })
+}
+
 /// Checks a link to a file in the tree, including its heading anchor.
 fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Cache) -> Verdict {
     let root = tree.root();
@@ -802,9 +814,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         ));
     }
     // The page that includes such a part may have the anchor.
-    let part = real
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with('_'));
+    let part = is_part(real.strip_prefix(root).unwrap_or(&real));
     if part && path.is_empty() {
         return Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, which is a part of other pages"
@@ -827,10 +837,10 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
                 .all(|c| c.is_alphanumeric() || "-_.".contains(c)) =>
         {
             // Hugo names the page of a section `_index.md`.
-            let part = real.file_name().is_some_and(|n| {
-                let name = n.to_string_lossy();
-                name.starts_with('_') && !name.starts_with("_index.")
-            });
+            let index = real
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("_index."));
+            let part = part && !index;
             if anchors.page.get().is_none()
                 && let Ok(source) = tree.read(&real)
             {
