@@ -31,11 +31,10 @@ It requires cargo-deny, cargo-audit and access to current advisory data.
 bash scripts/check.sh supply-chain
 ```
 
-The central local CI runner publishes `local/ci-pr` for eligible pull
-requests into `main` and `local/ci-main` for `main`. Before merging, verify
-the local CI result and the independent review against the current PR head.
-GitHub Actions runs no checks on its own. Keep development checks local and
-leave publication of CI statuses to the central runner. The label `try-action`
+GitHub Actions runs both commands on every pull request and on `main`. A pull
+request from outside the project waits for a maintainer, who reads it before
+allowing the run. Before merging, verify that the run and the independent review
+belong to the current head of the pull request. The label `try-action`
 on a pull request runs the Action once in preview, on a page made for the trial.
 It runs the code of that pull request, so read it first. The label does nothing
 on a pull request from a fork. To run it again, remove the label and add it back.
