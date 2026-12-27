@@ -6,7 +6,7 @@ provenfix check docs
 
 This looks for `.md`, `.markdown`, `.mdx` and `.rst` files in `docs`, checks the links and prints a report. It changes nothing.
 
-Some files are left out: those that `.gitignore` or `.ignore` name, links to other files, and repositories inside this one. A document that cannot be read, or is larger than 2 MiB, is listed as `SKIPPED`.
+Some files are left out: those that `.gitignore` or `.ignore` name, symbolic links, and Git repositories inside this one. A document that cannot be read, or is larger than 2 MiB, is listed as `SKIPPED`.
 
 The command ends with exit code 1 if a link is broken or has a repair, so a script can stop there. **Exit code 0 does not say that every link works.** Some links cannot be checked, and they do not fail the check unless you add `--strict`. [What each label means](report.md)
 
