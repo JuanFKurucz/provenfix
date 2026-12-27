@@ -12,13 +12,14 @@
 
 Run the card verification command from the checkout root before merging.
 Use Linux with stable Rust (1.88 or newer),
-rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
+rustfmt, Clippy, Bash, Git, ShellCheck, [typos](https://github.com/crate-ci/typos)
+1.53 and symlink support.
 
 ```sh
 bash scripts/check.sh
 ```
 
-This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
+This runs the spelling check, formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
 the offline demo, real commits in a temporary repository and the Action test
 against a local Git remote. With locked crates already cached, set
 `CARGO_NET_OFFLINE=true` for this job. Give concurrent

@@ -11,6 +11,7 @@ case "${1:-test}" in
   test)
     # The CLI integration tests build the binary used by the Action fixture.
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+    run typos
     run cargo fmt --check
     run cargo clippy --locked --all-targets -- -D warnings
     run cargo test --locked --no-fail-fast
