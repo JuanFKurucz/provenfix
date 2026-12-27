@@ -13,6 +13,8 @@ concurrency:
 env:
   CARGO_DENY_VERSION: "0.22.3"
   CARGO_AUDIT_VERSION: "0.23.0"
+  TYPOS_VERSION: "1.53.0"
+  TYPOS_SHA256: "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681"
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -22,6 +24,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: Check the spelling
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/typos.tar.gz" "https://github.com/crate-ci/typos/releases/download/v$TYPOS_VERSION/typos-v$TYPOS_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$TYPOS_SHA256  $RUNNER_TEMP/typos.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/typos.tar.gz" -C "$RUNNER_TEMP" ./typos
+          "$RUNNER_TEMP/typos"
       - run: bash scripts/check.sh test
       - run: cargo build --locked --release
       # The program of `main`, for trials. It is no release and is not signed.

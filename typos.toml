@@ -1,0 +1,3 @@
+# Words in tests that are cut on purpose.
+[default]
+extend-ignore-re = ['[Cc]af(\\u|&eacute)', 'T wice']

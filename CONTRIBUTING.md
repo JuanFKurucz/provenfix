@@ -31,7 +31,9 @@ It requires cargo-deny, cargo-audit and access to current advisory data.
 bash scripts/check.sh supply-chain
 ```
 
-GitHub Actions runs both commands on every pull request and on `main`. A pull
+GitHub Actions runs both commands on every pull request and on `main`. It also
+checks the spelling with [typos](https://github.com/crate-ci/typos). A word that
+is right goes into `typos.toml`. A pull
 request from outside the project waits for a maintainer, who reads it before
 allowing the run. Before merging, verify that the run and the independent review
 belong to the current head of the pull request. The label `try-action`
