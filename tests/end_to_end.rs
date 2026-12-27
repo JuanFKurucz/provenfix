@@ -1241,7 +1241,7 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
         ("docs/x/release-1.2.md", ""),
         ("docs/top/index.md", ""),
         // This one leaves the scanned folder.
-        ("top.md", "[f](../gone/)\n"),
+        ("up.md", "[f](../gone/)\n"),
     ];
     const SITE: &str = "UUUBBU";
     for (settings, expected) in [
