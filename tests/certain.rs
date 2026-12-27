@@ -427,6 +427,56 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.md", "FIX", "See [x][y].\n\nText.\n\n---\n[y]: URL\n"),
         ("a.md", "FIX", "See [x][y].\n\nText.\n\n***\n[y]: URL\n"),
         ("a.md", "FIX", "See [x][y].\n\nLinks\n---  \n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n--\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n* * *\n[y]: URL\n"),
+        (
+            "a.md",
+            "FIX",
+            "See [x][y].\n\nFirst\nSecond\n---\n[y]: URL\n",
+        ),
+        // Of two definitions with one name only the first counts.
+        ("a.md", "FIX", "See [x][y].\n\n[y]: URL\n\n[y]: mailto:a\n"),
+        ("a.md", "", "See [x][y].\n\n[y]: mailto:a\n\n[y]: URL\n"),
+        // A definition has a name, so the line above is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[]: /\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n***\n===\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // GitHub needs a space after an empty task, so this is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n- [ ]\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // With no text above it, `---` is text on GitHub.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[z]: mailto:a\n---\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // The lines above a table are text on GitHub.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[y]: URL\n| a | b |\n|---|---|\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[y]: URL\n:--\n\n[y]: mailto:a\n",
+        ),
+        ("a.md", "UNCERTAIN", "Head\n:--\n[x\ny](URL)\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[a\nb]: mailto:a\n---\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
         // The line above is text, because an address has no spaces.
         (
             "a.md",
@@ -513,6 +563,18 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             wrong.push(report.render());
         }
     }
+    // Many links on one line are an ordinary list.
+    let dir = tree(&[(
+        "a.md",
+        &format!("{}\n", format!("[a]({base}/a) ").repeat(40)),
+    )]);
+    let options = Options {
+        allow_loopback_for_tests: true,
+        host_interval: Duration::ZERO,
+        ..Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    assert_eq!(labels(&report), ["FIX"; 40]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n----\n"));
 }
 

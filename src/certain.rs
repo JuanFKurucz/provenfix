@@ -11,12 +11,15 @@ use std::ops::Range;
 
 type Doubt = Option<&'static str>;
 
+/// GitHub allows this many open `(` in an address, and the parser one more.
+const MAX_BRACKETS: usize = 32;
+
 /// Lines without an empty line between them.
 #[derive(Debug)]
 struct Block {
     range: Range<usize>,
     doubt: Doubt,
-    /// It has a `|`, so each line may be the row of a table.
+    /// It has a `|` or a line like `:--`, so each line may be the row of a table.
     rows: bool,
 }
 
@@ -32,6 +35,8 @@ pub(crate) struct Page {
     words: HashSet<String>,
     /// The names of the definitions that a link in plain text uses.
     labels: HashSet<String>,
+    /// Where the definitions start. Of two with one name only the first counts.
+    definitions: HashSet<usize>,
 }
 
 impl Page {
@@ -46,18 +51,21 @@ impl Page {
     fn markdown(source: &str) -> Self {
         let bom = strip_bom(source).0;
         let (front, body) = strip_front(source);
-        let (fences, uses) = parse(body, front);
+        let (fences, uses, definitions) = parse(body, front);
         let mut page = Self {
             blocks: Vec::new(),
             unknown: (!plain_front(&source[bom..front], body)).then_some(0),
             headings: HashMap::new(),
             words: HashSet::new(),
             labels: HashSet::new(),
+            definitions,
         };
         let mut at = front;
         let mut previous = "";
         // The lines since the last empty line, and whether a footnote goes on.
         let (mut lines, mut footnote) = (0, false);
+        // Whether one of these lines looks like a definition.
+        let mut defined = false;
         for whole in body.split_inclusive('\n') {
             let line = whole.trim_end_matches(['\n', '\r']);
             let start = at;
@@ -74,7 +82,7 @@ impl Page {
                     rows: false,
                 });
                 page.end_block(at);
-                (previous, lines) = ("", 0);
+                (previous, lines, defined) = ("", 0, false);
                 continue;
             }
             if !is_plain(line) {
@@ -84,7 +92,7 @@ impl Page {
                 if lines == 1 && is_mark(previous) {
                     page.unknown.get_or_insert(start);
                 }
-                (previous, lines) = ("", 0);
+                (previous, lines, defined) = ("", 0, false);
                 page.end_block(at);
                 continue;
             }
@@ -97,7 +105,17 @@ impl Page {
             let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
             let doubt = doubt.or(footnote.then_some("a footnote may not be shown"));
-            page.add_line(start..at, doubt, line.contains('|'));
+            // GitHub takes these for text, and what follows them too.
+            let text = after_marks(line).trim_end();
+            let under = line.trim_matches([' ', '>']);
+            defined |= text.contains("]:");
+            let ruled = !under.is_empty() && under.chars().all(|c| c == '-');
+            let text_on_github = ["[ ]", "[x]", "[X]"].contains(&text)
+                || (defined && (ruled || line.matches('(').count() > MAX_BRACKETS));
+            let doubt = doubt.or(text_on_github.then_some("GitHub may show its lines as text"));
+            let aligns = text.contains(":-") || text.contains("-:");
+            let rows = line.contains('|') || (aligns && text.chars().all(|c| ":- ".contains(c)));
+            page.add_line(start..at, doubt, rows);
             page.read_words(line);
             let underline = line.trim_end();
             let is_rule = |c| !underline.is_empty() && underline.chars().all(|x| x == c);
@@ -130,6 +148,7 @@ impl Page {
             headings: HashMap::new(),
             words: HashSet::new(),
             labels: HashSet::new(),
+            definitions: HashSet::new(),
         };
         let mut at = bom;
         // After `::`, lines that all start with the same sign are code too.
@@ -216,6 +235,9 @@ impl Page {
         if block.doubt.is_some() || rst {
             return block.doubt;
         }
+        if source[range.clone()].matches('(').count() > MAX_BRACKETS {
+            return Some("GitHub may not read an address with so many brackets");
+        }
         let before = &source[block.range.start..range.start];
         let after = &source[range.end..block.range.end];
         let (before, after) = match before.strip_suffix('<') {
@@ -227,12 +249,13 @@ impl Page {
             let mut last = name.char_indices().rev().take(1000);
             let name = last.find(|(_, c)| *c == '[').and_then(|(at, _)| {
                 let line = name[..at].trim_end_matches(' ');
-                (line.is_empty() || line.ends_with('\n')).then(|| (&name[at + 1..], line))
+                (line.is_empty() || line.ends_with('\n')).then(|| (&name[at + 1..], at))
             });
             return match name {
                 None => Some("the definition is not at the start of its line"),
-                Some((_, above)) if !may_define_below(above) => {
-                    Some("a definition right below text is text too")
+                Some(_) if block.rows => Some("it may be in a table"),
+                Some((_, at)) if !self.definitions.contains(&(block.range.start + at)) => {
+                    Some("it is text there, or another definition has the same name")
                 }
                 Some((name, _)) => (!self.labels.contains(&label(name)))
                     .then_some("no link in plain text uses the definition"),
@@ -280,14 +303,20 @@ fn letters(text: &str) -> String {
 
 type Fences = Vec<(Range<usize>, bool)>;
 
-/// The fenced code blocks, and the names of the definitions that links use, with
-/// the place of the link. A block is known if it is surely only code: its first
-/// word is a plain name, and this reading finds the same end as the parser.
-fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
+/// The fenced code blocks, the names of the definitions that links use, with the
+/// place of the link, and where the definitions start. A block is known if it is
+/// surely only code: its first word is a plain name, and this reading finds the
+/// same end as the parser.
+fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>, HashSet<usize>) {
     let (mut fences, mut uses) = (Vec::new(), Vec::new());
     // The description of an image shows no link.
     let mut images = 0;
-    for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
+    let parser = Parser::new_ext(body, body_options());
+    let definitions = parser.reference_definitions().iter();
+    let definitions = definitions
+        .map(|(_, def)| def.span.start + offset)
+        .collect();
+    for (event, range) in parser.into_offset_iter() {
         let info = match event {
             Event::Start(Tag::Image { .. }) => {
                 images += 1;
@@ -321,7 +350,7 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
         let closed = text.contains('\n') && last.len() > 2 && last.chars().all(|c| c == sign);
         fences.push((range.start + offset..range.end + offset, known && closed));
     }
-    (fences, uses)
+    (fences, uses, definitions)
 }
 
 /// Whether the front matter has only simple `key: value` lines, and none that
@@ -477,52 +506,6 @@ fn is_plain(line: &str) -> bool {
         && !note
         && !line.contains(char::is_control)
         && !signs.iter().any(|sign| line.contains(sign))
-}
-
-/// Whether the lines above, in the same paragraph, are a heading, a rule or
-/// definitions. Below text, a definition is text as well.
-fn may_define_below(above: &str) -> bool {
-    // shortcut: a longer list of definitions is not certain, raise it if one turns up.
-    for (at, line) in above.lines().rev().take(1000).enumerate() {
-        let signs = line.trim_end();
-        let rule = |sign: char| signs.len() > 2 && signs.chars().all(|c| c == sign);
-        if heading(line).is_some() || rule('-') || rule('*') || rule('_') {
-            return true;
-        }
-        if rule('=') {
-            // It makes a heading of one line of text.
-            let mut titles = above.lines().rev().skip(at + 1);
-            let title = titles.next().filter(|_| titles.next().is_none());
-            return title.is_some_and(|line| !starts_block(line) && !is_definition(line));
-        }
-        if !is_definition(line) {
-            return false;
-        }
-    }
-    above.lines().nth(1000).is_none()
-}
-
-/// Whether a line is a whole definition: `[name]: address`, and maybe a title.
-fn is_definition(line: &str) -> bool {
-    line.trim_start_matches(' ')
-        .strip_prefix('[')
-        .filter(|name| !name.starts_with('^'))
-        .and_then(|name| name.split_once(']'))
-        .and_then(|(_, rest)| rest.strip_prefix(':'))
-        .is_some_and(|rest| {
-            let rest = rest.trim();
-            let (address, title) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
-            let title = title.trim_start();
-            let whole = [('"', '"'), ('\'', '\''), ('(', ')')]
-                .iter()
-                .any(|&(open, close)| {
-                    title
-                        .strip_prefix(open)
-                        .and_then(|title| title.split_once(close))
-                        .is_some_and(|(title, more)| more.is_empty() && !title.contains(open))
-                });
-            !address.is_empty() && (title.is_empty() || whole)
-        })
 }
 
 /// Whether the text after an address is the end of a link: `)`, or a title and `)`.
