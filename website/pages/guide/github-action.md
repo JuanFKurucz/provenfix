@@ -62,7 +62,7 @@ When nothing is left to repair, the Action closes the pull request and keeps the
 | The list of repairs is too long for one pull request | Choose a smaller `path`. |
 | A repaired file uses Git LFS or another Git filter | Repair that file yourself. |
 
-If GitHub shows only a part of the report, run `provenfix fix` on your computer with the same folder and `--allow` list.
+If the summary of the job holds only a part of the report, run `provenfix fix` on your computer with the same folder and `--allow` list.
 
 GitHub does not start your other workflows for a pull request that was made with the default token. Close it and open it again, or give the Action a token of your own.
 
