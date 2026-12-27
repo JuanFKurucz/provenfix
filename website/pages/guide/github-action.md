@@ -57,11 +57,12 @@ When nothing is left to repair, the Action closes the pull request and keeps the
 
 | Reason | What to do |
 | --- | --- |
+| The time limit was reached while the pull request is open | Raise `time-limit`, which is 15 minutes by default. Keep `timeout-minutes` of the job well above it. |
 | The open pull request has another base, `path` or `allow` | Go back to the old values, or review and close that pull request first. |
 | The list of repairs is too long for one pull request | Choose a smaller `path`. |
 | A repaired file uses Git LFS or another Git filter | Repair that file yourself. |
 
-If the report is cut, run `provenfix fix` on your computer with the same folder and `--allow` list.
+If GitHub shows only a part of the report, run `provenfix fix` on your computer with the same folder and `--allow` list.
 
 GitHub does not start your other workflows for a pull request that was made with the default token. Close it and open it again, or give the Action a token of your own.
 
