@@ -965,15 +965,6 @@ pub fn rst(source: &str) -> Vec<Link> {
         // The address may go on, up to the `>` on the next line.
         let tail = next.split_whitespace().next().unwrap_or_default();
         let end = start + line.trim_end().len();
-        let goes_on = !next.trim().is_empty()
-            && indentation(next) > indentation(line)
-            && !is_option(next.trim());
-        if goes_on
-            && let Some(last) = links[first..].last_mut()
-            && !body[last.range.end..end].contains(char::is_whitespace)
-        {
-            last.editable = false;
-        }
         if tail.contains('>')
             && !tail.contains('<')
             && links.len() > first

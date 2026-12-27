@@ -333,10 +333,11 @@ fn rst_addresses_are_whole() {
         ),
         (".. |i| image:: https://a.test/x_\n", &["https://a.test/x_"]),
         ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
-        // An address that may go on in the next line is not edited.
-        ("a. __ https://a.test/x\n      /d\n", &["!https://a.test/x"]),
-        ("See https://a.test/x.\n   :d: e\n", &["!https://a.test/x"]),
-        ("See https://a.test/x\nand more\n", &["https://a.test/x"]),
+        // The next line of a sentence is no part of the address.
+        (
+            "- See https://a.test/x\n  for more\n",
+            &["https://a.test/x"],
+        ),
         // An address does not go on after an empty line.
         (
             "..  _x:\n   >>> f()\n\nSee: https://a.test/x.\n",
