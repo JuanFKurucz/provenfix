@@ -142,7 +142,7 @@
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
   <label class="md-search__overlay" for="__search"></label>
   <div class="md-search__inner" role="search">
     <form class="md-search__form" name="search">
@@ -942,7 +942,7 @@
 
 <h1 id="read-a-report">Read a report<a class="headerlink" href="#read-a-report" title="Permanent link">&para;</a></h1>
 <p>Each finding has a label, the file and line, the link, and the reason.</p>
-<div class="highlight"><pre><span></span><code>FIX guide.md:2
+<div class="language-text highlight"><pre><span></span><code>FIX guide.md:2
   - #Getting_Started
   + #getting-started
   guide.md has no anchor #Getting_Started; #getting-started is the only anchor with the same letters and digits
@@ -975,7 +975,7 @@ UNVERIFIED guide.md:4
 </tr>
 <tr>
 <td><code>UNVERIFIED</code></td>
-<td>provenfix cannot tell. The server was too slow or gave another error, the page may be made by a site generator, the host is in a local network, or a repair did not pass every check.</td>
+<td>provenfix cannot tell. The server was too slow or gave another error, the time of the run was over, the page may be made by a site generator, the host is in a local network, or a repair did not pass every check.</td>
 <td>Check the link yourself. It may be broken.</td>
 </tr>
 <tr>
@@ -998,9 +998,9 @@ UNVERIFIED guide.md:4
 <h2 id="what-makes-the-check-fail">What makes the check fail<a class="headerlink" href="#what-makes-the-check-fail" title="Permanent link">&para;</a></h2>
 <p><code>FIX</code> and <code>BROKEN</code> do: the command ends with exit code 1.</p>
 <p><code>UNVERIFIED</code>, <code>BLOCKED</code> and <code>SKIPPED</code> do not, so a broken link can pass. To stop on them too, add <code>--strict</code>:</p>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>check<span class="w"> </span>--strict<span class="w"> </span>docs
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>check<span class="w"> </span>--strict<span class="w"> </span>docs
 </code></pre></div>
-<p>It ends with exit code 3 when something could not be checked and there is no <code>FIX</code> or <code>BROKEN</code>. <code>NOTE</code> never makes the check fail.</p>
+<p>It ends with exit code 3 when something could not be checked, or the time limit was reached, and there is no <code>FIX</code> or <code>BROKEN</code>. <code>NOTE</code> never makes the check fail.</p>
 <h2 id="why-resign-has-no-repair">Why <code>#ReSign</code> has no repair<a class="headerlink" href="#why-resign-has-no-repair" title="Permanent link">&para;</a></h2>
 <p>The page has the headings <code>Re sign</code> and <code>Resign</code>. Both have the letters of <code>#ReSign</code>, so provenfix does not pick one.</p>
 

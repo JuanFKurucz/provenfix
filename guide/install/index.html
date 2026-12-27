@@ -142,7 +142,7 @@
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
   <label class="md-search__overlay" for="__search"></label>
   <div class="md-search__inner" role="search">
     <form class="md-search__form" name="search">
@@ -942,13 +942,13 @@
 
 <h1 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h1>
 <p>provenfix is a work in progress. There is no release yet, so provenfix is built from source. You need <a href="https://rust-lang.org/tools/install/">Rust</a> 1.88 or newer.</p>
-<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>install<span class="w"> </span>--locked<span class="w"> </span>--git<span class="w"> </span>https://github.com/JuanFKurucz/provenfix
+<div class="language-sh highlight"><pre><span></span><code>cargo<span class="w"> </span>install<span class="w"> </span>--locked<span class="w"> </span>--git<span class="w"> </span>https://github.com/JuanFKurucz/provenfix
 </code></pre></div>
 <p>From a checkout of the repository:</p>
-<div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>install<span class="w"> </span>--locked<span class="w"> </span>--path<span class="w"> </span>.
+<div class="language-sh highlight"><pre><span></span><code>cargo<span class="w"> </span>install<span class="w"> </span>--locked<span class="w"> </span>--path<span class="w"> </span>.
 </code></pre></div>
 <p>Then look at the version:</p>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>--version
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>--version
 </code></pre></div>
 <h2 id="where-it-runs">Where it runs<a class="headerlink" href="#where-it-runs" title="Permanent link">&para;</a></h2>
 <p>The full tests run on Linux. The program and its Git hook also passed a short test on Windows. macOS has not been tested.</p>

@@ -142,7 +142,7 @@
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
   <label class="md-search__overlay" for="__search"></label>
   <div class="md-search__inner" role="search">
     <form class="md-search__form" name="search">
@@ -987,7 +987,7 @@
 <h1 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h1>
 <p><em>Made from the <code>--help</code> of the program by <code>website/reference.py</code>.</em></p>
 <p>Version 0.1.0. In <code>provenfix fix --help</code>, the words about <code>--staged</code> are a mistake: <code>fix</code> has no such option.</p>
-<div class="highlight"><pre><span></span><code>Code and documentation quality tool.
+<div class="language-text highlight"><pre><span></span><code>Code and documentation quality tool.
 
 Its first feature finds broken documentation links, shows the fixes that it has evidence for, and applies them only when asked.
 
@@ -1008,7 +1008,7 @@ Options:
           Print version
 </code></pre></div>
 <h2 id="provenfix-check">provenfix check<a class="headerlink" href="#provenfix-check" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>Report broken and fixable links. Exits 1 if there are any
+<div class="language-text highlight"><pre><span></span><code>Report broken and fixable links. Exits 1 if there are any
 
 Usage: provenfix check [OPTIONS] [ROOT]
 
@@ -1016,15 +1016,16 @@ Arguments:
   [ROOT]  Directory to scan (default: current directory). Omit with --staged
 
 Options:
-      --allow &lt;PREFIX&gt;  Leave links starting with this prefix alone. Repeatable
-      --staged          Check local links in staged documents against the Git index, offline
-      --incoming        Also check newly broken links from unchanged Markdown to staged targets
-      --explain         Explain staged coverage on stderr, even when there is no report
-      --strict          Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
-  -h, --help            Print help
+      --allow &lt;PREFIX&gt;        Leave links starting with this prefix alone. Repeatable
+      --time-limit &lt;MINUTES&gt;  Start no new request after this many minutes. The report is still printed, with the rest as UNVERIFIED [default: 15]
+      --staged                Check local links in staged documents against the Git index, offline
+      --incoming              Also check newly broken links from unchanged Markdown to staged targets
+      --explain               Explain staged coverage on stderr, even when there is no report
+      --strict                Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
+  -h, --help                  Print help
 </code></pre></div>
 <h2 id="provenfix-quality">provenfix quality<a class="headerlink" href="#provenfix-quality" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>Run offline quality checks on source files and documentation
+<div class="language-text highlight"><pre><span></span><code>Run offline quality checks on source files and documentation
 
 Usage: provenfix quality [OPTIONS] [ROOT]
 
@@ -1063,7 +1064,7 @@ Options:
           Print help (see a summary with '-h')
 </code></pre></div>
 <h2 id="provenfix-install-hook">provenfix install-hook<a class="headerlink" href="#provenfix-install-hook" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>Install a read-only Git pre-commit hook in this repository
+<div class="language-text highlight"><pre><span></span><code>Install a read-only Git pre-commit hook in this repository
 
 Usage: provenfix install-hook [OPTIONS]
 
@@ -1073,7 +1074,7 @@ Options:
   -h, --help      Print help
 </code></pre></div>
 <h2 id="provenfix-fix">provenfix fix<a class="headerlink" href="#provenfix-fix" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>Show the suggested repairs: links whose replacement passes the checks. Only `--write` changes files
+<div class="language-text highlight"><pre><span></span><code>Show the suggested repairs: links whose replacement passes the checks. Only `--write` changes files
 
 Usage: provenfix fix [OPTIONS] [ROOT]
 
@@ -1081,10 +1082,11 @@ Arguments:
   [ROOT]  Directory to scan (default: current directory). Omit with --staged
 
 Options:
-      --allow &lt;PREFIX&gt;  Leave links starting with this prefix alone. Repeatable
-      --write           Change the files. Without it, a unified diff is printed
-      --dry-run         Print a unified diff and write nothing, which is the default
-  -h, --help            Print help
+      --allow &lt;PREFIX&gt;        Leave links starting with this prefix alone. Repeatable
+      --time-limit &lt;MINUTES&gt;  Start no new request after this many minutes. The report is still printed, with the rest as UNVERIFIED [default: 15]
+      --write                 Change the files. Without it, a unified diff is printed
+      --dry-run               Print a unified diff and write nothing, which is the default
+  -h, --help                  Print help
 </code></pre></div>
 
 

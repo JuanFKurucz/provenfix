@@ -142,7 +142,7 @@
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
   <label class="md-search__overlay" for="__search"></label>
   <div class="md-search__inner" role="search">
     <form class="md-search__form" name="search">
@@ -985,26 +985,26 @@
 
 
 <h1 id="check-a-folder">Check a folder<a class="headerlink" href="#check-a-folder" title="Permanent link">&para;</a></h1>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>check<span class="w"> </span>docs
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>check<span class="w"> </span>docs
 </code></pre></div>
 <p>This looks for <code>.md</code>, <code>.markdown</code>, <code>.mdx</code> and <code>.rst</code> files in <code>docs</code>, checks the links and prints a report. It changes nothing.</p>
 <p>Some files are left out: those that <code>.gitignore</code> or <code>.ignore</code> name, symbolic links, and Git repositories inside this one. A document that cannot be read, or is larger than 2 MiB, is listed as <code>SKIPPED</code>.</p>
 <p>The command ends with exit code 1 if a link is broken or has a repair, so a script can stop there. <strong>Exit code 0 does not say that every link works.</strong> Some links cannot be checked, and they do not fail the check unless you add <code>--strict</code>. <a href="../report/">What each label means</a></p>
 <h2 id="see-the-repairs">See the repairs<a class="headerlink" href="#see-the-repairs" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>fix<span class="w"> </span>docs
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>fix<span class="w"> </span>docs
 </code></pre></div>
 <p>The report goes to stderr and the diff to stdout. Still nothing is written, so you can save the diff and read it first:</p>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>fix<span class="w"> </span>docs<span class="w"> </span>&gt;<span class="w"> </span>links.diff
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>fix<span class="w"> </span>docs<span class="w"> </span>&gt;<span class="w"> </span>links.diff
 </code></pre></div>
 <p>On the screen, <code>?</code> stands for characters that cannot be shown. The saved diff has the real ones.</p>
 <h2 id="apply-them">Apply them<a class="headerlink" href="#apply-them" title="Permanent link">&para;</a></h2>
 <p>A repair can be wrong. Apply only what you have read and agree with.</p>
 <p><strong>To apply exactly the diff that you read,</strong> use Git, from the folder that was checked:</p>
-<div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>docs
+<div class="language-sh highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>docs
 git<span class="w"> </span>apply<span class="w"> </span>../links.diff
 </code></pre></div>
 <p><strong>To let provenfix write the repairs,</strong> commit or save your other changes first, and run:</p>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>fix<span class="w"> </span>--write<span class="w"> </span>docs
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>fix<span class="w"> </span>--write<span class="w"> </span>docs
 git<span class="w"> </span>diff
 </code></pre></div>
 <div class="admonition warning">
@@ -1019,11 +1019,12 @@ git<span class="w"> </span>diff
 <p>Then run <code>provenfix check docs</code> again to see what is left for you.</p>
 <h2 id="leave-some-links-alone">Leave some links alone<a class="headerlink" href="#leave-some-links-alone" title="Permanent link">&para;</a></h2>
 <p><code>--allow</code> skips every link that starts with a text. You can use it more than once.</p>
-<div class="highlight"><pre><span></span><code>provenfix<span class="w"> </span>check<span class="w"> </span>--allow<span class="w"> </span>https://www.linkedin.com/<span class="w"> </span>--allow<span class="w"> </span>../generated/<span class="w"> </span>docs
+<div class="language-sh highlight"><pre><span></span><code>provenfix<span class="w"> </span>check<span class="w"> </span>--allow<span class="w"> </span>https://www.linkedin.com/<span class="w"> </span>--allow<span class="w"> </span>../generated/<span class="w"> </span>docs
 </code></pre></div>
 <p>The text is compared with the link as it is written in the document. Sample addresses, such as those on <code>example.com</code> or <code>localhost</code>, are always skipped.</p>
 <h2 id="how-long-it-takes">How long it takes<a class="headerlink" href="#how-long-it-takes" title="Permanent link">&para;</a></h2>
 <p>Most of the time goes into waiting for other servers. Requests to one host are 50 ms apart, and at most eight run at once. In one measurement, 4219 web addresses took about 12 minutes.</p>
+<p>After 15 minutes, provenfix starts no new request and prints the report. A <code>CUT SHORT</code> line then says how many addresses were not fully checked. To give it more time, add <code>--time-limit 30</code>, in minutes.</p>
 <p>A site can refuse many requests in a short time. Its links are then <code>UNVERIFIED</code>, so wait before you run it again.</p>
 <p>Next: <a href="../report/">read a report</a>.</p>
 
