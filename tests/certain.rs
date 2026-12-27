@@ -424,6 +424,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "See [x][y].\n\n# Links\n[z]: mailto:a \"A title\"\n[y]: URL\n",
         ),
         ("a.md", "FIX", "See [x][y].\n\nLinks\n=====\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n---\n[y]: URL\n"),
         // Without a text above it, `===` is text.
         (
             "a.md",
