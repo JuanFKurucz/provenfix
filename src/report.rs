@@ -52,8 +52,11 @@ pub struct Report {
     pub files: usize,
     /// Links found in them.
     pub links: usize,
-    /// Distinct external URLs checked.
+    /// Distinct external URLs found, checked unless the run was cut short.
     pub external: usize,
+    /// How many of them had a request that the time limit stopped. Such a link
+    /// can still have a repair.
+    pub cut_short: usize,
     /// Everything that is not simply working.
     pub findings: Vec<Finding>,
     /// Documents not scanned, with the reason.
@@ -114,8 +117,11 @@ impl Report {
             }
         }
         let skipped = self.skipped.len();
-        (unverified > 0 || blocked > 0 || skipped > 0)
-            .then(|| format!("{unverified} unverified, {blocked} blocked, {skipped} skipped"))
+        let mut why = format!("{unverified} unverified, {blocked} blocked, {skipped} skipped");
+        if self.cut_short > 0 {
+            why.push_str(", the time limit was reached");
+        }
+        (unverified > 0 || blocked > 0 || skipped > 0 || self.cut_short > 0).then_some(why)
     }
 
     /// The report as plain text, fixes first.
@@ -151,6 +157,13 @@ impl Report {
         for (file, why) in &self.skipped {
             let file = clean(&file.to_string_lossy().replace('\\', "/"));
             let _ = writeln!(out, "SKIPPED {file}\n  {}", clean(why));
+        }
+        if self.cut_short > 0 {
+            let _ = writeln!(
+                out,
+                "CUT SHORT: the run reached its time limit; {} of {} external URLs were not fully checked",
+                self.cut_short, self.external
+            );
         }
         let [fixes, broken, unverified, blocked, notes] = counts;
         let uncertain = |f: &&Finding| matches!(f.verdict, Verdict::Uncertain(_));

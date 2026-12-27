@@ -330,7 +330,9 @@ for reason in \
   'cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: timed out or connection broke off' \
-  'HTTP 404; GitHub API answered 403 (rate limit or access)'; do
+  'HTTP 404; GitHub API answered 403 (rate limit or access)' \
+  'HTTP 404; GitHub API: not checked: the run reached its time limit' \
+  'HTTP 404; the new address: not checked: the run reached its time limit'; do
   : >"$GH_LOG"
   REASON="$reason" PROVENFIX="$work/bin/unreachable-report" run && fail "accepted as proof: $reason"
   grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
@@ -338,6 +340,25 @@ for reason in \
   only_lookup || fail "changed a PR: $reason"
   [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR: $reason"
 done
+# A run that was cut may miss earlier repairs, also when it found another one.
+cat >"$work/bin/cut-report" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$RUNNER_TEMP/arguments"
+printf 'repaired\n' >>docs/a.md
+printf 'FIX docs/a.md:1\n  http://a.example\n  -> https://a.example\n\n'
+printf 'CUT SHORT: the run reached its time limit; 1 of 2 external URLs were not fully checked\n'
+EOF
+chmod +x "$work/bin/cut-report"
+: >"$GH_LOG"
+INPUT_TIME_LIMIT=20 PROVENFIX="$work/bin/cut-report" run && fail "changed a PR after a cut run"
+grep -q '^fix --write --time-limit=20 ' "$RUNNER_TEMP/arguments" || fail "lost the time limit"
+grep -Fq 'the run reached its time limit, so the pull request stays' "$work/out.log" ||
+  fail "missing explanation of a cut run"
+git diff --quiet && fail "the cut run was meant to repair a file"
+only_lookup || fail "changed a PR after a cut run"
+[ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+  fail "changed the branch after a cut run"
+reset
 # An answer of the API is evidence, so the PR closes.
 REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edited safely; edit by hand' \
   PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"

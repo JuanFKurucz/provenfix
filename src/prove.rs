@@ -155,7 +155,14 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     let chain = match net.probe(&url).await {
         Ok(chain) => chain,
         Err(f @ Failure::Blocked(_)) => return Verdict::Blocked(f.to_string()),
-        Err(f @ (Failure::Timeout | Failure::RateLimited)) => {
+        Err(
+            // A browser with cookies may get out of a redirect loop.
+            f @ (Failure::Timeout
+            | Failure::RateLimited
+            | Failure::Silent
+            | Failure::OutOfTime
+            | Failure::BadRedirect),
+        ) => {
             return Verdict::Unverified(f.to_string());
         }
         Err(f) => return Verdict::Broken(f.to_string()),
@@ -199,17 +206,17 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         }
     }
 
-    if status == 200
-        && url.scheme() == "http"
-        && let Some(fix) = upgrade(net, raw, &url).await
-    {
-        return fix;
-    }
-
     let noted = |why: String| match &api_note {
         Some(note) => format!("{why}; {note}"),
         None => why,
     };
+    if status == 200
+        && url.scheme() == "http"
+        && let Some(verdict) = upgrade(net, raw, &url, noted(chain.trace(raw))).await
+    {
+        return verdict;
+    }
+
     match status {
         200..=299 => match rejected {
             Some(why) => Verdict::Notice(noted(format!(
@@ -225,21 +232,47 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     }
 }
 
-/// `http` to `https`, when both are shown to serve the same page.
-async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
+/// `http` to `https`, when both are shown to serve the same page. `seen` is what
+/// the first request showed.
+async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdict> {
     if url.port().is_some() || !raw.get(..7)?.eq_ignore_ascii_case("http://") {
         return None;
     }
     let new = format!("https://{}", &raw[7..]);
     let secure = Url::parse(&new).ok()?;
-    let plain = net.follow(Method::GET, url).await.ok()?;
-    let tls = net.follow(Method::GET, &secure).await.ok()?;
     if !is_safe_url(&new) {
         return None;
     }
-    same_page(plain, tls)
-        .await
-        .map(|evidence| Verdict::Fix { new, evidence })
+    match compare(net, url, &secure).await {
+        Ok(evidence) => evidence.map(|evidence| Verdict::Fix { new, evidence }),
+        Err(why) => Some(not_compared(&seen, &why)),
+    }
+}
+
+fn not_compared(seen: &str, why: &Failure) -> Verdict {
+    let text = format!("{seen}, but https was not compared: {why}");
+    match why {
+        // Often the host has no https, and then no run could end complete.
+        Failure::Silent => Verdict::Notice(text),
+        _ => Verdict::Unverified(text),
+    }
+}
+
+/// Asks for both addresses. An error means that provenfix did not ask, which
+/// says nothing. No answer from `https` only means that there is no repair.
+async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
+    let asked = |answer| match answer {
+        Ok(chain) => Ok(Some(chain)),
+        Err(why @ (Failure::RateLimited | Failure::Silent | Failure::OutOfTime)) => Err(why),
+        Err(_) => Ok(None),
+    };
+    let Some(plain) = asked(net.follow(Method::GET, plain).await)? else {
+        return Ok(None);
+    };
+    let Some(tls) = asked(net.follow(Method::GET, secure).await)? else {
+        return Ok(None);
+    };
+    Ok(same_page(plain, tls).await)
 }
 
 /// Evidence that two followed requests show one page: both end at the same
@@ -287,7 +320,8 @@ fn repository_of(url: &Url) -> Vec<String> {
         .collect()
 }
 
-/// [`ask`], once per path.
+/// [`ask`], once per path. A failure after the time limit is not kept, so that
+/// each link that needs the answer is noted as cut short.
 async fn api(net: &Net, path: &str) -> ApiAnswer {
     let cell = net
         .api_cache
@@ -296,7 +330,13 @@ async fn api(net: &Net, path: &str) -> ApiAnswer {
         .entry(path.to_owned())
         .or_default()
         .clone();
-    cell.get_or_init(|| ask(net, path)).await.clone()
+    let answer = cell.get_or_try_init(|| async {
+        match ask(net, path).await {
+            Err(why) if net.is_over() => Err(why),
+            answer => Ok(answer),
+        }
+    });
+    answer.await.cloned().unwrap_or_else(Err)
 }
 
 /// Follows a GitHub API request and parses a 200 answer. A redirect is how
@@ -406,6 +446,84 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
                 evidence: evidence.join("; "),
             }))
         }
-        _ => Ok(None),
+        Ok(_) => Ok(None),
+        // `open-pr.sh` looks for these words: an earlier repair may be valid.
+        Err(why) => Err(format!("the new address: {why}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+    use std::time::Duration;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+    #[tokio::test]
+    async fn a_comparison_without_a_request_is_not_an_answer() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_string("page"))
+            .mount(&server)
+            .await;
+        let plain = Url::parse(&server.uri()).unwrap();
+        let secure = Url::parse(&server.uri().replace("http:", "https:")).unwrap();
+        let options = Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            ..Options::default()
+        };
+        // The server has no https, so there is nothing to repair.
+        let net = Net::new(options.clone()).unwrap();
+        assert_eq!(compare(&net, &plain, &secure).await, Ok(None));
+
+        let net = Net::new(Options {
+            time_limit: Duration::ZERO,
+            ..options.clone()
+        })
+        .unwrap();
+        let late = compare(&net, &plain, &secure).await;
+        assert_eq!(late, Err(Failure::OutOfTime));
+
+        // Ten requests to https without an answer, and it is not asked again.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent = format!("https://{}/", silent.local_addr().unwrap());
+        let silent = Url::parse(&silent).unwrap();
+        let net = Net::new(Options {
+            timeout: Duration::from_millis(300),
+            ..options
+        })
+        .unwrap();
+        for _ in 0..4 {
+            net.probe(&silent).await.unwrap_err();
+        }
+        let quiet = compare(&net, &plain, &silent).await;
+        assert_eq!(quiet, Err(Failure::Silent));
+    }
+
+    #[test]
+    fn a_comparison_that_was_not_made_is_named() {
+        for why in [Failure::RateLimited, Failure::OutOfTime] {
+            let expected = format!("trace, but https was not compared: {why}");
+            assert_eq!(not_compared("trace", &why), Verdict::Unverified(expected));
+        }
+        let verdict = not_compared("trace", &Failure::Silent);
+        assert!(matches!(verdict, Verdict::Notice(_)));
+    }
+
+    #[tokio::test]
+    async fn a_link_whose_https_was_not_compared_is_listed() {
+        // Without time left, nothing is requested.
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            time_limit: Duration::ZERO,
+            ..Options::default()
+        })
+        .unwrap();
+        let raw = "http://127.0.0.1/a";
+        let url = Url::parse(raw).unwrap();
+        let verdict = upgrade(&net, raw, &url, "trace".into()).await;
+        let expected = not_compared("trace", &Failure::OutOfTime);
+        assert_eq!(verdict, Some(expected));
     }
 }
