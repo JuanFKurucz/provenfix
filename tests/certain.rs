@@ -427,6 +427,27 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.md", "FIX", "See [x][y].\n\nText.\n\n---\n[y]: URL\n"),
         ("a.md", "FIX", "See [x][y].\n\nText.\n\n***\n[y]: URL\n"),
         ("a.md", "FIX", "See [x][y].\n\nLinks\n---  \n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n--\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n* * *\n[y]: URL\n"),
+        (
+            "a.md",
+            "FIX",
+            "See [x][y].\n\nFirst\nSecond\n---\n[y]: URL\n",
+        ),
+        // Of two definitions with one name only the first counts.
+        ("a.md", "FIX", "See [x][y].\n\n[y]: URL\n\n[y]: mailto:a\n"),
+        ("a.md", "", "See [x][y].\n\n[y]: mailto:a\n\n[y]: URL\n"),
+        // A definition has a name, so the line above is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[]: /\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n***\n===\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
         // The line above is text, because an address has no spaces.
         (
             "a.md",
