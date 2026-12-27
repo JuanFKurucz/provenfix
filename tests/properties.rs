@@ -803,6 +803,23 @@ fn rst_directives_are_found_in_every_form() {
         ),
         // Without that text it is no sample.
         (1, "- .. note:: Example::\n\n     See http://a.b/c here.\n"),
+        // The line starts something else, whose text is not a sample.
+        (
+            1,
+            ".. note:: .. tip::\n\n      See http://a.b/c here.\n\n   Text.\n",
+        ),
+        (
+            1,
+            ".. note:: - Example::\n\n     See http://a.b/c here.\n\n   Text.\n",
+        ),
+        (
+            1,
+            ".. note:: a. Example::\n\n      See http://a.b/c here.\n\n   Text.\n",
+        ),
+        (
+            1,
+            ".. note:: :Name: Example::\n\n      See http://a.b/c here.\n\n   Text.\n",
+        ),
         // This is a title, so what follows is a quotation.
         (
             1,

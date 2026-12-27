@@ -901,6 +901,7 @@ pub fn rst(source: &str) -> Vec<Link> {
             } else if next.trim().is_empty()
                 && kind.trim_end().ends_with("::")
                 && RST_NOTES.iter().any(|note| note.eq_ignore_ascii_case(name))
+                && starts_with_a_word(kind)
             {
                 // Without text to its left, what follows is not a sample.
                 let text = field_text(&body[offset..], around);
@@ -1061,7 +1062,14 @@ fn directive(markup: &str) -> (&str, &str) {
     (name.trim_end(), rest)
 }
 
-/// The directives whose text can start on their own line.
+/// Whether a text is plain from its start, and not a list, a field or a directive.
+fn starts_with_a_word(text: &str) -> bool {
+    let word = text.split_whitespace().next().unwrap_or_default();
+    word.starts_with(char::is_alphanumeric) && !word.ends_with(['.', ')'])
+}
+
+/// The notes of docutils. They have no title, so their text can start on the line
+/// of the directive.
 const RST_NOTES: &[&str] = &[
     "attention",
     "caution",
