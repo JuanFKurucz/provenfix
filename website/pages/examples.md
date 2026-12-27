@@ -29,7 +29,7 @@ A tool that only looks for errors would accept this link. provenfix says where i
 
 ## Redux
 
-Two links in the docs opened a 404 page. A rule of typescript-eslint moved to another file, and a podcast episode got another address.
+Two links in the docs opened a 404 page. A rule of typescript-eslint moved to another file, and a podcast episode got another address. This is the second one.
 
 ```text
 BROKEN PriorArt.md:1

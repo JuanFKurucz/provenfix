@@ -98,7 +98,8 @@ mkdocs build -f website/mkdocs.yml -d /tmp/site
 Run `reference.py` again after a change to `--help`, `--list-rules`,
 `action.yml`, or the limits and the security model in the README. A change to
 `theme/home.html` needs the same change in `home.md`, and `llms.txt` lists every
-page. The build stops when a link leads to no page. Nothing publishes the site
+page. The build stops when a Markdown link in `pages/` leads to no page or
+heading. It does not check the links of the homepage. Nothing publishes the site
 by itself: the built files go into the branch `gh-pages` by hand.
 
 ## Updating pinned actions
