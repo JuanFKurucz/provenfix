@@ -22,6 +22,8 @@ The report goes to stderr and the diff to stdout. Still nothing is written, so y
 provenfix fix docs > links.diff
 ```
 
+On the screen, `?` stands for characters that cannot be shown. The saved diff has the real ones.
+
 ## Apply them
 
 A repair can be wrong. Apply only what you have read and agree with.

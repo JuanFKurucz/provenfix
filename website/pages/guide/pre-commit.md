@@ -20,7 +20,7 @@ provenfix install-hook --incoming --quality   # also the code and documentation 
 
 From then on, a `BROKEN` or `FIX` stops the commit. Correct the link, stage the file and commit again. `UNVERIFIED` links do not stop it.
 
-The hook reads the staged files, not the ones in your folder. A correction that you forgot to stage does not hide a broken link.
+The hook reads the staged files, not the ones in your folder. A correction that you forgot to stage does not hide a broken link. Links to symbolic links and into submodules are `UNVERIFIED`.
 
 ## Links that your change breaks
 

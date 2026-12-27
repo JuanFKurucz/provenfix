@@ -63,9 +63,9 @@ provenfix found these links. The projects have not accepted the changes, and may
 
 | Pull request | Link | State |
 | --- | --- | --- |
-| [testing-library/jest-dom 763](https://github.com/testing-library/jest-dom/pull/763) | a badge in the README | Open on 26 December 2026 |
-| [pyparsing/pyparsing 824](https://github.com/pyparsing/pyparsing/pull/824) | links to a README in the guide | Open on 26 December 2026 |
-| [timgit/pg-boss 1098](https://github.com/timgit/pg-boss/pull/1098) | a section of the page on the command line | Open on 26 December 2026 |
+| [testing-library/jest-dom 763](https://github.com/testing-library/jest-dom/pull/763) | a badge in the README | Open on 27 December 2026 |
+| [pyparsing/pyparsing 824](https://github.com/pyparsing/pyparsing/pull/824) | links to a README in the guide | Open on 27 December 2026 |
+| [timgit/pg-boss 1098](https://github.com/timgit/pg-boss/pull/1098) | a section of the page on the command line | Open on 27 December 2026 |
 
 ## Try one yourself
 

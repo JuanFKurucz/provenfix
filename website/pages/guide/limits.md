@@ -2,7 +2,7 @@
 
 **A repair is a suggestion to review, never a guarantee.** Read the diff before you apply it.
 
-In our own tests, 9 of 18 ordinary pages got their repair, and in the other 9 it was only listed. Of 20 pages made to trap the tool, 2 still got a wrong edit. We wrote these pages ourselves, so they do not say how often another page goes wrong. They are not in the repository yet. [The results of our public test cases are](https://github.com/JuanFKurucz/provenfix/blob/main/benchmark/results.md).
+We test provenfix with pages written to trap it. No case in the repository gets a wrong edit now, but the rules were made knowing these cases, so another page can still get one. [See the results](https://github.com/JuanFKurucz/provenfix/blob/main/benchmark/results.md).
 
 These are the limits that matter most.
 
@@ -13,6 +13,8 @@ These are the limits that matter most.
 **Headings on other websites are not checked.** In a link such as `https://website/page#part`, only the page is checked.
 
 **Addresses of headings follow GitHub, with some additions.** Other site generators can make other addresses. provenfix looks at the settings of some of them, and says `UNVERIFIED` when it cannot tell.
+
+**Links inside a local network are not checked.** A host without a dot, as in `http://jenkins/`, is not requested.
 
 **In reStructuredText, only web links are checked.** Links between `.rst` files are not.
 

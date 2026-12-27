@@ -7,7 +7,8 @@ A repair replaces the address and nothing else. provenfix suggests one only in t
 ## In every case
 
 - The link is in plain text that provenfix knows. One HTML tag before it in the page is often enough to get `UNVERIFIED` instead.
-- The link is written in a way that provenfix can edit. If not, the report names the new address and you write it.
+- The link is not in a footnote, has a text, and is not between `$` signs that may be a formula. The page is not a draft (`draft: true`).
+- The link is written in a way that provenfix can edit, such as `[text](address)` or `[text](address "title")`. If not, the report names the new address and you write it.
 - The new address has only common characters and at most 2048 bytes.
 
 ## The page moved
@@ -53,6 +54,6 @@ The heading that the link names is not there, and only one heading in the page h
 
 Case and most signs do not count, but some do: `C++` is not `C`, and `1.2` is not `12`. A link that differs from the heading only in upper and lower case gets no repair.
 
-The whole page with the heading must be plain Markdown that provenfix knows. There is no repair if the wanted name is somewhere else in that page, or if a site generator may make its own addresses. [All the conditions](../reference/limits.md)
+The whole page with the heading must be plain Markdown that provenfix knows. There is no repair if the wanted name is somewhere else in that page, if the page may be a part of others, as in a folder named `includes`, or if a site generator may make its own addresses. [All the conditions](../reference/limits.md)
 
 Even with these checks a repair can be wrong. Read [what it can miss](limits.md).
