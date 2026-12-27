@@ -391,6 +391,8 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         }
         assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
         assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
+        // That answer says nothing about the port that is silent.
+        assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
     }
 }
 
