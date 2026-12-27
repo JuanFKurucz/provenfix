@@ -465,6 +465,12 @@ redirect. **Read the pull request before merging it.**
   scanned folder. So is a link of an issue or pull request template to another
   file, when the file or its anchor is not found from its own folder, because
   GitHub shows the template at another address. Its repair is not suggested either.
+- MyST, the Markdown of Sphinx, finds a label such as `(size-rule)=` in any page of
+  the site. A link to a label of a scanned page, as in `[x](size-rule)` or
+  `[x](#size-rule)`, is `UNVERIFIED`, because GitHub does not know these labels, and
+  it gets no repair. A label in a page that is not scanned is not seen: with `--staged`
+  only the staged pages count, and otherwise those in `ROOT`. A label in a code fence is
+  not seen either, also when MyST shows the fence as a note.
 - On a site whose settings are found, `../b/` in `a.md` may be the address of
   `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
   From a page at the top of the scanned folder it leaves that folder, so it is

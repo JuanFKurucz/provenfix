@@ -490,6 +490,30 @@ fn number(base: &str, seen: &mut HashMap<String, usize>) -> (String, usize) {
     (unique, number)
 }
 
+/// The labels that a page defines for MyST: `(name)=` alone on a line, and not in
+/// a code block or in HTML.
+pub(crate) fn labels(source: &str) -> Vec<String> {
+    if !source.contains(")=") {
+        return Vec::new();
+    }
+    let (_, body) = strip_front(source);
+    let hidden = Parser::new_ext(body, body_options())
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)))
+        .map(|(_, range)| range);
+    let mut found = Vec::new();
+    let mut from = 0;
+    for range in hidden.chain(std::iter::once(body.len()..body.len())) {
+        let shown = body.get(from..range.start).unwrap_or_default();
+        found.extend(shown.lines().filter_map(|line| {
+            let label = line.trim().strip_prefix('(')?.strip_suffix(")=")?;
+            Some(label.to_owned())
+        }));
+        from = range.end;
+    }
+    found
+}
+
 /// The words where an id would be: right after a quote or `=`, after a `#` in
 /// braces or in a comment, and in `(id)=` at the start of a line. The second set
 /// leaves out quotes and `=` after another name.

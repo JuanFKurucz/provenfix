@@ -1,13 +1,13 @@
 //! Walks a tree, checks every link and collects the findings.
 
-use crate::anchors::Anchors;
+use crate::anchors::{Anchors, labels};
 use crate::certain::Page;
 use crate::extract::{self, Link};
 use crate::net::{Net, Options};
 use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -268,6 +268,7 @@ fn scan(
     let mut report = Report::default();
     let mut cache = Cache::default();
     let mut old_cache = Cache::default();
+    let mut defined = HashSet::new();
     let root = tree.root();
 
     for path in paths {
@@ -286,6 +287,7 @@ fn scan(
         } else if has_extension(&path, &["mdx"]) {
             extract::mdx(&source)
         } else {
+            defined.extend(labels(&source));
             extract::markdown(&source)
         };
         report.links += links.len();
@@ -337,6 +339,24 @@ fn scan(
                 .any(|f| matches!(f.verdict, Verdict::Fix { .. }))
         {
             report.originals.insert(relative, source);
+        }
+    }
+    // MyST finds a label in any page of the site, and GitHub in none.
+    for finding in &mut report.findings {
+        let label = finding.url.strip_prefix('#').unwrap_or(&finding.url);
+        if !defined.contains(label) {
+            continue;
+        }
+        let why = format!("but MyST finds the label `({label})=` of a page");
+        match &finding.verdict {
+            Verdict::Broken(evidence) => {
+                finding.verdict = Verdict::Unverified(format!("{evidence}, {why}"));
+            }
+            Verdict::Fix { new, evidence } => {
+                finding.verdict =
+                    Verdict::Uncertain(format!("{new} may be right ({evidence}), {why}"));
+            }
+            _ => {}
         }
     }
 
