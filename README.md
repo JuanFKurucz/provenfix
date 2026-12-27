@@ -456,12 +456,14 @@ redirect. **Read the pull request before merging it.**
   reported and never rewritten. An unclosed comment is read as text. An anchor
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
-- In reST only `http` and `https` links are checked.
+- In reST only `http` and `https` links are checked, and not an address with a
+  backslash before it, as in `\http://example.net/ns`.
 - Some links are `UNVERIFIED` when their file is not found: paths that start with
   `@site/`, `@/`, `~/` or `~@/`, because they may start at the folder of a site,
-  and paths into a submodule that is not checked out. So is a link of an
-  issue or pull request template to another file that is not found from its own
-  folder, because GitHub shows the template at another address. Its repair is not suggested either.
+  and paths into a submodule that is not checked out. So is a link of an issue or
+  pull request template to another file, when the file or its anchor is not found
+  from its own folder, because GitHub shows the template at another address. Its
+  repair is not suggested either.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
