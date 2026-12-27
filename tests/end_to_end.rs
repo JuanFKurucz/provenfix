@@ -1564,3 +1564,74 @@ async fn only_a_link_that_ends_is_changed() {
         );
     }
 }
+
+/// MyST, the Markdown of Sphinx, finds `(name)=` in any page of the site.
+#[tokio::test]
+async fn a_label_of_myst_is_not_a_missing_file() {
+    const RULES: &str = "# Rules\n\n(labels/size)=\n## Size\n\nText.\n(two words)=\n";
+    let heading = "[x](#Size_Rule)\n\n## Size rule\n";
+    for (page, other, expected) in [
+        ("[x](labels/size)\n", RULES, "U"),
+        ("[x](<two words>)\n", RULES, "U"),
+        ("[x](two%20words)\n", RULES, "U"),
+        // Upper and lower case do not count.
+        ("[x](Labels/Size)\n", RULES, "U"),
+        ("[x](size)\n\n(size)=\n## Size\n", "", "U"),
+        // With `#` it is broken on GitHub, and this page may not be of the site.
+        ("[x](#labels/size)\n", RULES, "B"),
+        // The label may be the target, so the heading here is no repair.
+        (heading, "(Size_Rule)=\n# Other\n", "B"),
+        (heading, "(size_rule)=\n# Other\n", "B"),
+        (heading, "(Size)=\n# Other\n", "F"),
+        // Nobody defines these.
+        ("[x](labels/gone)\n", RULES, "B"),
+        ("[x](size)\n", "Text (size)= here.\n", "B"),
+        ("[x](size)\n", "```md\n(size)=\n```\n", "B"),
+        ("[x](size)\n", "Text.\n\n    (size)=\n", "B"),
+        ("[x](size)\n", "<!--\n(size)=\n-->\n", "B"),
+        ("[x](size)\n", "```\n(no)=\n```\n\n(size)=\n", "U"),
+        // A file is still the target.
+        ("[x](b)\n", "(b)=\n", ""),
+        ("[x](b#gone)\n", "(b)=\n", "B"),
+    ] {
+        let dir = tree(&[("a.md", page), ("b.md", other)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdicts: String = report
+            .findings
+            .iter()
+            .map(|finding| match finding.verdict {
+                Verdict::Unverified(_) | Verdict::Uncertain(_) => 'U',
+                Verdict::Broken(_) => 'B',
+                Verdict::Fix { .. } => 'F',
+                _ => '?',
+            })
+            .collect();
+        assert_eq!(verdicts, expected, "{page} {other}: {:?}", report.findings);
+    }
+}
+
+/// A README is seldom a page of the site, and GitHub knows no labels.
+#[tokio::test]
+async fn a_label_of_the_site_does_not_excuse_a_readme() {
+    let dir = tree(&[
+        (
+            "README.md",
+            "[x](#installation)\n\n[y](#Getting_Started)\n\n## Getting Started\n",
+        ),
+        ("docs/conf.py", ""),
+        (
+            "docs/setup.md",
+            "(installation)=\n(getting_started)=\n# Setup\n",
+        ),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let [first, second] = &report.findings[..] else {
+        panic!("{:?}", report.findings);
+    };
+    assert!(matches!(first.verdict, Verdict::Broken(_)), "{first:?}");
+    // The heading is named, and the person decides.
+    assert!(
+        matches!(&second.verdict, Verdict::Broken(why) if why.starts_with("#getting-started may be right")),
+        "{second:?}"
+    );
+}
