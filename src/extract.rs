@@ -797,8 +797,9 @@ pub fn rst(source: &str) -> Vec<Link> {
     let mut expected = false;
     // End of the last plain address that was skipped.
     let mut unread = 0;
-    // Indentation of a target whose address starts on the next line.
-    let mut target: Option<usize> = None;
+    // Indentation of a target whose address starts on the next line, and whether
+    // options may follow the address.
+    let mut target: Option<(usize, bool)> = None;
     let mut table = RstTable::default();
     let mut offset = 0;
     let mut lines = body.split_inclusive('\n').peekable();
@@ -878,15 +879,18 @@ pub fn rst(source: &str) -> Vec<Link> {
             expected = true;
         }
         let opened = target.take();
-        // The rest of a wrapped address is on the next line.
-        let outer = opened.unwrap_or(indent);
-        let wrapped =
-            !next.trim().is_empty() && indentation(next) > outer && !is_option(next.trim());
         let markup = explicit_markup(item).unwrap_or_default();
+        // Only an image has options. All lines of a `.. _name:` are its address.
+        let options = !markup.starts_with('_') && !item.starts_with("__");
+        let (outer, options) = opened.unwrap_or((indent, options));
+        // The rest of a wrapped address is on the next line.
+        let wrapped = !next.trim().is_empty()
+            && indentation(next) > outer
+            && !(options && is_option(next.trim()));
         let label = markup.starts_with('_') && item.ends_with(':');
         let image = image_argument(markup).is_some_and(str::is_empty);
         if wrapped && (label || image || target_option(line).is_some_and(str::is_empty)) {
-            target = Some(indent);
+            target = Some((indent, options));
             continue;
         }
         if let Some(at) = rst_destination(line, item, opened.is_some()) {
@@ -1023,7 +1027,11 @@ fn directive(markup: &str) -> (&str, &str) {
 /// with a port, as in `:8080/path`.
 fn is_option(line: &str) -> bool {
     line.strip_prefix(':')
-        .is_some_and(|rest| rest.ends_with(':') || rest.contains(": ") || rest.contains(":\t"))
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(name, value)| {
+            name.starts_with(|c: char| c.is_ascii_alphabetic())
+                && (value.is_empty() || value.starts_with([' ', '\t']))
+        })
 }
 
 /// What follows the `:target:` of an image. At the margin or after the mark of
