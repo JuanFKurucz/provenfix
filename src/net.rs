@@ -522,6 +522,31 @@ mod tests {
         assert!(net.look_up(&other).await.is_err());
     }
 
+    #[tokio::test]
+    async fn only_a_name_of_a_local_network_gets_no_request() {
+        for (url, requested) in [
+            ("http://jenkins/", false),
+            ("http://NAS:8080/x", false),
+            ("https://wiki./x", false),
+            ("https://https://a.b/c", true),
+            ("http://www/x", true),
+            ("http://www./x", true),
+            ("http://localhost/x", true),
+            ("http://localhost./x", true),
+        ] {
+            let net = Net::new(Options {
+                backoff: Duration::ZERO,
+                host_interval: Duration::ZERO,
+                timeout: Duration::from_secs(1),
+                ..Options::default()
+            })
+            .unwrap();
+            crate::prove::external(&net, url).await;
+            // A host is listed right before its first request.
+            assert_eq!(!lock(&net.hosts).is_empty(), requested, "{url}");
+        }
+    }
+
     #[test]
     fn retry_after_cannot_stall_a_retry() {
         let backoff = Duration::from_millis(500);

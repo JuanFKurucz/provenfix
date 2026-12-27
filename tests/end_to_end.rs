@@ -1317,21 +1317,25 @@ async fn anchors_of_more_generators_are_not_changed() {
 
 #[tokio::test]
 async fn a_host_of_a_local_network_is_not_requested() {
-    for (url, listed) in [
-        ("http://jenkins/", true),
-        ("http://NAS:8080/x", true),
-        ("https://wiki./x", true),
-        // Written twice, the scheme is taken for a host.
-        ("https://https://a.b/c", false),
-        ("http://www/x", false),
+    let local = r#"Unverified("not requested: a host without a dot is a name of a local network")"#;
+    let blocked = r#"Blocked("address is not public")"#;
+    for (url, expected) in [
+        ("http://jenkins/", local),
+        ("http://NAS:8080/x", local),
+        ("https://wiki./x", local),
         // Neither of these is a name.
-        ("http://[::1]/x", false),
-        ("http://2130706433/x", false),
-        ("http://jenkins:PORT/x", false),
+        ("http://[::1]/x", blocked),
+        ("http://2130706433/x", blocked),
+        ("http://jenkins:PORT/x", r#"Broken("not a valid URL")"#),
     ] {
         let verdict = check_one(Options::default(), url).await;
-        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
-        assert_eq!(local, listed, "{url}: {verdict:?}");
+        assert_eq!(format!("{verdict:?}"), expected, "{url}");
+    }
+    // Written twice, the scheme is taken for a host. The answer for such a name
+    // depends on the network.
+    for url in ["https://https://a.b/c", "http://www/x", "http://www./x"] {
+        let verdict = check_one(options(), url).await;
+        assert_ne!(format!("{verdict:?}"), local, "{url}");
     }
 }
 
