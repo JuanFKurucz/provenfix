@@ -1223,7 +1223,8 @@ async fn settings_are_found_up_to_the_top_of_the_repository() {
 async fn long_lines_of_signs_are_read_in_linear_time() {
     let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
     let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
-    for text in [signs, tags] {
+    let folders = format!("[x]({}b)\n", "a/".repeat(500_000));
+    for text in [signs, tags, folders] {
         let dir = tree(&[("a.md", &text)]);
         let start = std::time::Instant::now();
         run(dir.path(), options()).await.unwrap();

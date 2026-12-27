@@ -177,7 +177,7 @@ an unstaged fix cannot hide a broken commit.
   link in an unchanged page. Run `provenfix check` for a complete
   working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
-  It treats symlinks and submodules as unavailable targets. With no staged
+  Links to symlinks and into submodules are `UNVERIFIED`. With no staged
   documents it succeeds silently by default. Use `--allow` or `--strict` as needed.
   The root is always the repository, even from a subdirectory.
 - The installer records the executable's absolute path. Keep it in place.
@@ -440,7 +440,8 @@ redirect. **Read the pull request before merging it.**
   sample, and a Markdown link in the description of an image is shown as text.
   One in an `import` or `export` of MDX may be only a string, if the statement
   starts the page or comes after an empty line. It counts up to the next empty
-  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  line. What looks like a link between `$` or `$$` signs may be part of a formula.
+  None of these is changed, and it is listed as `UNVERIFIED` if it does not
   work. A definition that only an image description uses is treated in the same
   way if it is a local address with an anchor. Any other definition is checked
   like other links.
@@ -456,7 +457,14 @@ redirect. **Read the pull request before merging it.**
   reported and never rewritten. An unclosed comment is read as text. An anchor
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
-- In reST only `http` and `https` links are checked.
+- In reST only `http` and `https` links are checked, and not an address with a
+  backslash before it, as in `\http://example.net/ns`.
+- Some links are `UNVERIFIED` when their file is not found: paths that start with
+  `@site/`, `@/`, `~/` or `~@/`, because they may start at the folder of a site,
+  and paths into a submodule that is not checked out. So is a link of an issue or
+  pull request template to another file, when the file or its anchor is not found
+  from its own folder, because GitHub shows the template at another address. Its
+  repair is not suggested either.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
