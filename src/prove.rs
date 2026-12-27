@@ -503,4 +503,20 @@ mod tests {
         let verdict = not_compared("trace", &Failure::Silent);
         assert!(matches!(verdict, Verdict::Notice(_)));
     }
+
+    #[tokio::test]
+    async fn a_link_whose_https_was_not_compared_is_listed() {
+        // Without time left, nothing is requested.
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            time_limit: Duration::ZERO,
+            ..Options::default()
+        })
+        .unwrap();
+        let raw = "http://127.0.0.1/a";
+        let url = Url::parse(raw).unwrap();
+        let verdict = upgrade(&net, raw, &url, "trace".into()).await;
+        let expected = not_compared("trace", &Failure::OutOfTime);
+        assert_eq!(verdict, Some(expected));
+    }
 }

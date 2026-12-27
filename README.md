@@ -330,8 +330,9 @@ approve pull requests**.
 
 The job limit of 30 minutes above leaves room for building provenfix and for
 its own limit, `time-limit`, of 15 minutes. Keep the job limit well above it: a job
-that GitHub stops leaves no report. If a run reaches `time-limit` while a pull
-request is open, it fails and leaves the pull request as it is. Then raise both limits.
+that GitHub stops leaves no report. If a run that maintains the pull
+request reaches `time-limit` while that pull request is open, it fails and leaves the
+pull request as it is. Then raise both limits. A preview does not fail because of it.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -401,7 +402,8 @@ Documentation is untrusted input, and so is every server it links to.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
   A host that leaves ten requests in a row without an answer gets no new one, unless a
   request already sent is answered after all. One that answers 429 ten times in a row is
-  paused, for an hour at most. Its links not checked yet are `UNVERIFIED`. When only
+  paused, for an hour at most. Requests to it that are under way then, up to seven, are
+  not stopped. Its links not checked yet are `UNVERIFIED`. When only
   `https` does not answer, `http` links are still checked, and a `NOTE` names those whose
   `https` address was not asked for because of this.
 - The crate forbids `unsafe` code.

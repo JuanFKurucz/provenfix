@@ -353,13 +353,14 @@ impl Net {
                 };
                 // Many links to one host can queue beyond the end of the run.
                 tokio::time::sleep_until(start.min(self.deadline)).await;
+                let _global = self.global.acquire().await;
+                // After the last wait, in which other answers can arrive.
                 if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                     return Err(Failure::RateLimited);
                 }
                 if unanswered.load(Ordering::Relaxed) >= MAX_REFUSALS {
                     return Err(Failure::Silent);
                 }
-                let _global = self.global.acquire().await;
                 if Instant::now() >= self.deadline {
                     return Err(Failure::OutOfTime);
                 }
@@ -371,7 +372,29 @@ impl Net {
                 if let Some(value) = &token {
                     request = request.header(AUTHORIZATION, value);
                 }
-                request.send().await.map_err(|e| classify(&e))
+                let outcome = request.send().await.map_err(|e| classify(&e));
+                // Counted before the next request gets its turn.
+                match &outcome {
+                    Ok(response) => {
+                        unanswered.store(0, Ordering::Relaxed);
+                        if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                            limited.store(0, Ordering::Relaxed);
+                        } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
+                            *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                        }
+                        if let Some(pause) = pause_asked(response) {
+                            *lock(paused_until) = Some(Instant::now() + pause);
+                            return outcome;
+                        }
+                    }
+                    // Retries count: they wait behind the first request of every
+                    // other link, so giving up on one link comes late.
+                    Err(Failure::Timeout) => {
+                        unanswered.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(_) => {}
+                }
+                outcome
             };
             if outcome.is_err()
                 && url
@@ -379,28 +402,6 @@ impl Net {
                     .is_some_and(|h| lock(&self.refused).contains(h))
             {
                 return Err(Failure::Blocked("host resolves to a non-public address"));
-            }
-            match &outcome {
-                Ok(response) => {
-                    unanswered.store(0, Ordering::Relaxed);
-                    if response.status() != StatusCode::TOO_MANY_REQUESTS {
-                        limited.store(0, Ordering::Relaxed);
-                    } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
-                        *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
-                    }
-                }
-                // Retries count: they wait behind the first request of every
-                // other link, so giving up on one link comes late.
-                Err(Failure::Timeout) => {
-                    unanswered.fetch_add(1, Ordering::Relaxed);
-                }
-                Err(_) => {}
-            }
-            if let Ok(response) = &outcome
-                && let Some(pause) = pause_asked(response)
-            {
-                *lock(paused_until) = Some(Instant::now() + pause);
-                return outcome;
             }
             let wait = match &outcome {
                 Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
@@ -595,7 +596,45 @@ mod tests {
             let failure = net.follow(Method::GET, &base).await.unwrap_err();
             assert_eq!(failure, Failure::RateLimited);
         }
+        assert_eq!(server.received_requests().await.unwrap().len(), 10);
         assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
+    }
+
+    /// The second request waits for its turn while the first one is refused.
+    #[tokio::test]
+    async fn a_request_that_waited_sees_that_the_host_is_left_alone() {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let options = Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            host_interval: Duration::ZERO,
+            timeout: Duration::from_millis(500),
+            ..Options::default()
+        };
+        let limited = Url::parse(&server.uri()).unwrap();
+        let quiet = Url::parse(&format!("http://{}/", silent.local_addr().unwrap())).unwrap();
+        for (url, expected) in [(&limited, Failure::RateLimited), (&quiet, Failure::Silent)] {
+            let net = Net::new(options.clone()).unwrap();
+            // Nine in a row, and one place left for a request.
+            let gate = net.gate(url);
+            gate.limited[0].store(MAX_REFUSALS - 1, Ordering::Relaxed);
+            gate.unanswered[0].store(MAX_REFUSALS - 1, Ordering::Relaxed);
+            let others = net.global.acquire_many(GLOBAL_CONCURRENCY as u32 - 1);
+            let _others = others.await.unwrap();
+            let get = || net.follow(Method::GET, url);
+            let (first, second) = tokio::join!(get(), get());
+            assert_eq!(first.unwrap_err(), expected);
+            assert_eq!(second.unwrap_err(), expected);
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        silent.set_nonblocking(true).unwrap();
+        let connections = std::iter::from_fn(|| silent.accept().ok()).count();
+        assert_eq!(connections, 1);
     }
 
     #[tokio::test]
