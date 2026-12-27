@@ -880,13 +880,12 @@ pub fn rst(source: &str) -> Vec<Link> {
         let opened = target.take();
         // The rest of a wrapped address is on the next line.
         let outer = opened.unwrap_or(indent);
-        let wrapped = !next.trim().is_empty()
-            && indentation(next) > outer
-            && !next.trim_start().starts_with(':');
+        let wrapped =
+            !next.trim().is_empty() && indentation(next) > outer && !is_option(next.trim());
         let markup = explicit_markup(item).unwrap_or_default();
         let label = markup.starts_with('_') && item.ends_with(':');
         let image = image_argument(markup).is_some_and(str::is_empty);
-        if wrapped && (label || image) {
+        if wrapped && (label || image || item.eq_ignore_ascii_case(":target:")) {
             target = Some(indent);
             continue;
         }
@@ -1014,10 +1013,17 @@ fn explicit_markup(line: &str) -> Option<&str> {
 fn directive(markup: &str) -> (&str, &str) {
     let text = markup
         .strip_prefix('|')
-        .and_then(|rest| rest.split_once("| "))
+        .and_then(|rest| rest.split_once("| ").or_else(|| rest.split_once("|\t")))
         .map_or(markup, |(_, rest)| rest.trim_start());
     let (name, rest) = text.split_once("::").unwrap_or_default();
     (name.trim_end(), rest)
+}
+
+/// Whether a line sets an option, such as `:alt: text`. An address may go on
+/// with a port, as in `:8080/path`.
+fn is_option(line: &str) -> bool {
+    line.strip_prefix(':')
+        .is_some_and(|rest| rest.ends_with(':') || rest.contains(": ") || rest.contains(":\t"))
 }
 
 /// What follows the colons of an image or a figure. The case of the name does
@@ -1089,15 +1095,16 @@ fn rst_destination(line: &str, text: &str, target: bool) -> Option<usize> {
     let explicit = target
         || markup.starts_with('_')
         || image_argument(markup).is_some_and(spaced)
-        || ["__", ":target:"]
-            .iter()
-            .any(|start| text.strip_prefix(start).is_some_and(spaced));
+        || ["__", ":target:"].iter().any(|start| {
+            text.split_at_checked(start.len())
+                .is_some_and(|(mark, rest)| mark.eq_ignore_ascii_case(start) && spaced(rest))
+        });
     let at = line
         .match_indices("http")
         .map(|(at, _)| at)
         .find(|&at| line[at..].starts_with("http://") || line[at..].starts_with("https://"))?;
     let before = line[..at].trim();
-    (explicit && (before.ends_with(':') || before == "__" || (target && before.is_empty())))
+    (explicit && (before.ends_with(':') || before.ends_with("__") || (target && before.is_empty())))
         .then_some(at)
 }
 
