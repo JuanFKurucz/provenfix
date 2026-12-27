@@ -232,7 +232,12 @@ impl Index {
 
     /// Whether the path is, or is below, an entry that is not a regular file.
     pub(super) fn excludes(&self, path: &Path) -> bool {
-        path.ancestors().any(|part| self.others.contains(part))
+        // From the top, because a link can have any number of folders.
+        let parts: Vec<_> = path.ancestors().collect();
+        let mut parts = parts.into_iter().rev();
+        parts
+            .find(|part| !self.directories.contains(*part))
+            .is_some_and(|part| self.others.contains(part))
     }
 
     pub(super) fn is_file(&self, path: &Path) -> bool {

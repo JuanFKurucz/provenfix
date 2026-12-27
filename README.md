@@ -459,9 +459,9 @@ redirect. **Read the pull request before merging it.**
 - In reST only `http` and `https` links are checked.
 - Some links are `UNVERIFIED` when their file is not found: paths that start with
   `@site/`, `@/`, `~/` or `~@/`, because they may start at the folder of a site,
-  and paths into a submodule that is not checked out. So is a relative link of an
-  issue or pull request template that does not work from its own folder, because
-  GitHub shows the template at another address. Its repair is not suggested either.
+  and paths into a submodule that is not checked out. So is a link of an
+  issue or pull request template to another file that is not found from its own
+  folder, because GitHub shows the template at another address. Its repair is not suggested either.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.

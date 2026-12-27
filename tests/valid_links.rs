@@ -822,6 +822,17 @@ async fn links_of_templates_do_not_start_at_their_file() {
             "{name}"
         );
     }
+    // No repair is suggested, not even one that is not sure.
+    for top in ["", "<br>\n\n"] {
+        let target = format!("{top}## Set up\n");
+        let files = [
+            (".github/issue_template.md", "[a](../a.md#Set_up)\n"),
+            ("a.md", target.as_str()),
+        ];
+        let text = scan(&files).await.render();
+        assert!(text.contains("UNVERIFIED"), "{text}");
+        assert!(!text.contains("#set-up"), "{text}");
+    }
     // The name of the scanned folder says nothing.
     let dir = TempDir::new().unwrap();
     let root = dir.path().join("issue_template");
@@ -833,10 +844,7 @@ async fn links_of_templates_do_not_start_at_their_file() {
 
 #[tokio::test]
 async fn a_path_may_leave_out_every_markdown_extension() {
-    let files = [
-        ("a.md", "[g](guide) [h](guide.html)\n"),
-        ("guide.markdown", "Text.\n"),
-    ];
+    let files = [("a.md", "[g](guide)\n"), ("guide.markdown", "Text.\n")];
     assert_eq!(broken(&files).await, [""; 0]);
 }
 

@@ -211,18 +211,19 @@ impl Tree<'_> {
         match self {
             // Git leaves an empty folder for a submodule that is not checked out,
             // and never one of its own.
-            Self::Disk(_) => path
-                .ancestors()
-                .skip(1)
-                .find(|p| p.exists())
-                .is_some_and(|folder| {
+            Self::Disk(_) => {
+                // From the top, because a link can have any number of folders.
+                let folders: Vec<_> = path.ancestors().skip(1).collect();
+                let real = folders.into_iter().rev().take_while(|p| p.exists()).last();
+                real.is_some_and(|folder| {
                     folder
                         .read_dir()
                         .is_ok_and(|mut files| files.next().is_none())
                         && folder
                             .ancestors()
                             .any(|top| top.join(".gitmodules").is_file())
-                }),
+                })
+            }
             Self::Index(index) => index.excludes(path),
         }
     }
@@ -330,16 +331,18 @@ fn scan(
 /// GitHub shows the text of a template in an issue or a pull request, so its
 /// relative links do not start at its folder.
 fn in_place(file: &Path, verdict: Verdict, link: &Link) -> Verdict {
-    match verdict {
-        Verdict::Broken(why) | Verdict::Fix { evidence: why, .. }
-            if !link.url.starts_with('#') && is_template(file) =>
-        {
-            Verdict::Unverified(format!(
-                "{why}, but GitHub shows this template at another address"
-            ))
-        }
-        verdict => verdict,
+    let why: &str = match &verdict {
+        Verdict::Broken(why) => why,
+        // The page may be another one, so its anchors say nothing.
+        Verdict::Fix { .. } | Verdict::Uncertain(_) => "anchor not found",
+        _ => return verdict,
+    };
+    if link.url.starts_with('#') || !is_template(file) {
+        return verdict;
     }
+    Verdict::Unverified(format!(
+        "{why}, but GitHub shows this template at another address"
+    ))
 }
 
 /// Whether GitHub takes the file for a template: `issue_template.md`, or any file
