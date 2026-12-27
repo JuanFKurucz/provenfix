@@ -2,6 +2,7 @@
 //! byte order marks and everything else stay as they were.
 
 use crate::check::{Cache, still_proven};
+use crate::files::follows_no_link;
 use crate::report::clean;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
@@ -155,7 +156,8 @@ fn changed(file: &Path, what: &str) -> Error {
 /// Whether a document is still the regular file that was scanned.
 fn unchanged(root: &Path, change: &Change<'_>) -> bool {
     let path = root.join(change.file);
-    fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+    follows_no_link(root, &path)
+        && path.is_file()
         && path.canonicalize().is_ok_and(|p| p.starts_with(root))
         && fs::read(&path).is_ok_and(|now| now == change.before.as_bytes())
 }

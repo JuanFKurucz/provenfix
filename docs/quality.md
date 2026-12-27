@@ -83,7 +83,8 @@ checks. Incoming checks must run even on a deletion-only commit.
   Directory scans honor ignore rules and skip nested repositories.
   Both modes exclude symlinks, common build and dependency directories,
   selected lockfiles and minified JS and CSS. Unreadable, binary and
-  non-UTF-8 input and files larger than 2 MiB count as skipped.
+  non-UTF-8 input and files larger than 2 MiB count as skipped, and so
+  do ignore files behind a symlink that leads out of the folder.
 - Markdown rules apply to MD, Markdown and MDX. Embedded components can
   affect interpretation. Decorative images may have intentionally empty
   alt text. Duplicate reference detection covers single-line, top-level
