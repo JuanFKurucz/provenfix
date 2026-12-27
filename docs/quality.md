@@ -89,9 +89,10 @@ checks. Incoming checks must run even on a deletion-only commit.
   alt text. Duplicate reference detection covers single-line, top-level
   definitions. JSON examples require a closed fence marked `json` and a
   block of at most 64 KiB. Mark examples with comments as `jsonc`.
-- Strict JSON checks skip common comment-friendly settings such as
-  tsconfig and VS Code settings. JSON Lines reports up to 20 findings per
-  rule per file. Each record must contain a value.
+- Comments and a comma before `}` or `]` are allowed in common settings, such
+  as tsconfig, `turbo.json` and those in `.vscode`. The rest of these files is
+  checked like any JSON. JSON Lines reports up to 20 findings per rule per
+  file. Each record must contain a value.
 - Source checks use lexical patterns. Focused tests are checked in
   conventional JS and TS test paths. Rust aliases and complex conditional
   compilation can escape detection. Python checks skip ambiguous cases
