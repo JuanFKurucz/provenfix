@@ -867,7 +867,7 @@ async fn an_empty_folder_outside_the_root_is_no_submodule() {
     fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
     // A page name that is only guessed is not looked for outside either.
-    let page = outside.join("c.markdown");
+    let page = dir.path().join("c.markdown");
     fs::write(&page, "").unwrap();
     std::os::unix::fs::symlink(&page, root.join("c.markdown")).unwrap();
     fs::write(
