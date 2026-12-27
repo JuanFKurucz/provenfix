@@ -53,7 +53,7 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         // The time may also end between two requests for one link.
         let late = match &verdict {
             Verdict::Unverified(why) | Verdict::Broken(why) | Verdict::Notice(why) => {
-                why.contains(&Failure::OutOfTime.to_string())
+                why.ends_with(&Failure::OutOfTime.to_string())
             }
             _ => false,
         };

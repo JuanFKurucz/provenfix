@@ -208,9 +208,9 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
 
     if status == 200
         && url.scheme() == "http"
-        && let Some(fix) = upgrade(net, raw, &url).await
+        && let Some(verdict) = upgrade(net, raw, &url, chain.trace(raw)).await
     {
-        return fix;
+        return verdict;
     }
 
     let noted = |why: String| match &api_note {
@@ -232,8 +232,9 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     }
 }
 
-/// `http` to `https`, when both are shown to serve the same page.
-async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
+/// `http` to `https`, when both are shown to serve the same page. `seen` is what
+/// the first request showed.
+async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdict> {
     if url.port().is_some() || !raw.get(..7)?.eq_ignore_ascii_case("http://") {
         return None;
     }
@@ -244,12 +245,12 @@ async fn upgrade(net: &Net, raw: &str, url: &Url) -> Option<Verdict> {
     }
     match compare(net, url, &secure).await {
         Ok(evidence) => evidence.map(|evidence| Verdict::Fix { new, evidence }),
-        Err(why) => Some(not_compared(&why)),
+        Err(why) => Some(not_compared(&seen, &why)),
     }
 }
 
-fn not_compared(why: &Failure) -> Verdict {
-    let text = format!("answers 200, but https was not compared: {why}");
+fn not_compared(seen: &str, why: &Failure) -> Verdict {
+    let text = format!("{seen}, but https was not compared: {why}");
     match why {
         // Often the host has no https, and then no run could end complete.
         Failure::Silent => Verdict::Notice(text),
@@ -496,12 +497,10 @@ mod tests {
     #[test]
     fn a_comparison_that_was_not_made_is_named() {
         for why in [Failure::RateLimited, Failure::OutOfTime] {
-            let verdict = not_compared(&why);
-            assert!(
-                matches!(&verdict, Verdict::Unverified(text) if text.ends_with(&why.to_string()))
-            );
+            let expected = format!("trace, but https was not compared: {why}");
+            assert_eq!(not_compared("trace", &why), Verdict::Unverified(expected));
         }
-        let verdict = not_compared(&Failure::Silent);
+        let verdict = not_compared("trace", &Failure::Silent);
         assert!(matches!(verdict, Verdict::Notice(_)));
     }
 }

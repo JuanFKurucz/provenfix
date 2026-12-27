@@ -329,14 +329,16 @@ Enable **Settings → Actions → General → Allow GitHub Actions to create and
 approve pull requests**.
 
 The job limit of 30 minutes above leaves room for building provenfix and for
-its own limit of 15 minutes. Keep the job limit well above 15: a job that
-GitHub stops leaves no report.
+its own limit, `time-limit`, of 15 minutes. Keep the job limit well above it: a job
+that GitHub stops leaves no report. If a run reaches `time-limit` while a pull
+request is open, it fails and leaves the pull request as it is. Then raise both limits.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `path` | `.` | directory to scan, inside the workspace |
 | `allow` | empty | URL prefixes to leave alone, one per line |
 | `dry-run` | `true` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
+| `time-limit` | `15` | minutes after which no new request starts, from 1 to 1440 |
 | `token` | `github.token` | used for the API, the push and the pull request |
 
 Behaviour:
@@ -397,11 +399,11 @@ Documentation is untrusted input, and so is every server it links to.
   for its own lookups. Links in documents are checked without it.
 - Symlinks cannot lead a read or a write outside the root.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
-  A host that leaves ten requests in a row without an answer gets no more requests in
-  that run. One that answers 429 ten times in a row is paused, for an hour at most. Its
-  links not checked yet are `UNVERIFIED`. When only `https` does not answer, `http` links
-  are still checked, and a `NOTE` names those whose `https` address was not asked for
-  because of this.
+  A host that leaves ten requests in a row without an answer gets no new one, unless a
+  request already sent is answered after all. One that answers 429 ten times in a row is
+  paused, for an hour at most. Its links not checked yet are `UNVERIFIED`. When only
+  `https` does not answer, `http` links are still checked, and a `NOTE` names those whose
+  `https` address was not asked for because of this.
 - The crate forbids `unsafe` code.
 
 The threat model and the residual risks are in [SECURITY.md](SECURITY.md). The
