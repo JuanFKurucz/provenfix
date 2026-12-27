@@ -820,6 +820,13 @@ fn rst_directives_are_found_in_every_form() {
             1,
             ".. note:: :Name: Example::\n\n      See http://a.b/c here.\n\n   Text.\n",
         ),
+        // After a backslash the two colons are text.
+        (
+            1,
+            ".. note:: Example\\::\n\n       See http://a.b/c here.\n\n   Text.\n",
+        ),
+        (1, "Example\\::\n\n   See http://a.b/c here.\n"),
+        (0, "Example\\\\::\n\n   curl http://a.b/c\n"),
         // This is a title, so what follows is a quotation.
         (
             1,
