@@ -461,10 +461,10 @@ redirect. **Read the pull request before merging it.**
   backslash before it, as in `\http://example.net/ns`.
 - Some links are `UNVERIFIED` when their file is not found: paths that start with
   `@site/`, `@/`, `~/` or `~@/`, because they may start at the folder of a site,
-  and paths into a submodule that is not checked out. So is a link of an issue or
-  pull request template to another file, when the file or its anchor is not found
-  from its own folder, because GitHub shows the template at another address. Its
-  repair is not suggested either.
+  and paths into a submodule that is not checked out, if `.gitmodules` is in the
+  scanned folder. So is a link of an issue or pull request template to another
+  file, when the file or its anchor is not found from its own folder, because
+  GitHub shows the template at another address. Its repair is not suggested either.
 - On a site whose settings are found, `../b/` in `a.md` may be the address of
   `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
 - A missing target of a link starting with `/` is not reported, because it is

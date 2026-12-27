@@ -211,19 +211,34 @@ impl Tree<'_> {
         match self {
             // Git leaves an empty folder for a submodule that is not checked out,
             // and never one of its own.
-            Self::Disk(_) => {
-                // From the top, because a link can have any number of folders.
+            Self::Disk(root) => {
+                // From the root, because a link can have any number of folders,
+                // and no symbolic link is followed: it could lead outside.
                 let folders: Vec<_> = path.ancestors().skip(1).collect();
-                let real = folders.into_iter().rev().take_while(|p| p.exists()).last();
-                real.is_some_and(|folder| {
+                let last = folders
+                    .into_iter()
+                    .rev()
+                    .skip_while(|folder| !folder.starts_with(root))
+                    .take_while(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+                    .last();
+                last.is_some_and(|folder| {
                     folder
                         .read_dir()
                         .is_ok_and(|mut files| files.next().is_none())
                         && folder
                             .ancestors()
-                            .any(|top| top.join(".gitmodules").is_file())
+                            .take_while(|top| top.starts_with(root))
+                            .map(|top| top.join(".gitmodules").symlink_metadata())
+                            .any(|modules| modules.is_ok_and(|m| m.is_file()))
                 })
             }
+            Self::Index(index) => index.excludes(path),
+        }
+    }
+
+    fn is_symlink(&self, path: &Path) -> bool {
+        match self {
+            Self::Disk(_) => path.is_symlink(),
             Self::Index(index) => index.excludes(path),
         }
     }
@@ -632,8 +647,17 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     let mut site = Site::default();
     let mut has = |folder: &Path| {
         for name in DOCUSAURUS.iter().chain(&CONFIG) {
-            let path = folder.join(name);
-            // A symbolic link could lead outside the root.
+            // A symbolic link could lead outside the root, so none is followed,
+            // and settings that are not read may say anything.
+            let mut path = folder.to_owned();
+            let linked = Path::new(name).components().any(|part| {
+                path.push(part);
+                tree.is_symlink(&path)
+            });
+            if linked {
+                site.custom = true;
+                continue;
+            }
             if tree.is_file(&path) && tree.resolve(&path).as_ref() == Some(&path) {
                 site.found = true;
                 site.other |= CONFIG.contains(name);
@@ -718,7 +742,10 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
             pages.push(target.join(format!("{index}.{extension}")));
         }
     }
-    let page = pages.into_iter().find(|page| tree.is_file(page))?;
+    let page = pages.into_iter().find(|page| {
+        // A symbolic link could lead outside the root.
+        tree.resolve(page).as_ref() == Some(page) && tree.is_file(page)
+    })?;
     let folder = file.parent()?.to_owned();
     let site = cache.sites.entry(folder);
     site.or_insert_with(|| generator(tree, file).found)
@@ -780,8 +807,11 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in &candidates {
+        let guessed = candidate != &target && has_extension(candidate, &["markdown"]);
         if let Some(real) = tree.resolve(candidate)
             && !found.contains(&real)
+            // A symbolic link could lead outside the root.
+            && (!guessed || real.starts_with(root))
         {
             found.push(real);
             if candidate == &target {
