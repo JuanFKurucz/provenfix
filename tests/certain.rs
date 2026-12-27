@@ -472,6 +472,11 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "See [x][y].\n\n[y]: URL\n:--\n\n[y]: mailto:a\n",
         ),
         ("a.md", "UNCERTAIN", "Head\n:--\n[x\ny](URL)\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[a\nb]: mailto:a\n---\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
         // The line above is text, because an address has no spaces.
         (
             "a.md",
@@ -558,6 +563,18 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             wrong.push(report.render());
         }
     }
+    // Many links on one line are an ordinary list.
+    let dir = tree(&[(
+        "a.md",
+        &format!("{}\n", format!("[a]({base}/a) ").repeat(40)),
+    )]);
+    let options = Options {
+        allow_loopback_for_tests: true,
+        host_interval: Duration::ZERO,
+        ..Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    assert_eq!(labels(&report), ["FIX"; 40]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n----\n"));
 }
 

@@ -11,6 +11,9 @@ use std::ops::Range;
 
 type Doubt = Option<&'static str>;
 
+/// GitHub allows this many open `(` in an address, and the parser one more.
+const MAX_BRACKETS: usize = 32;
+
 /// Lines without an empty line between them.
 #[derive(Debug)]
 struct Block {
@@ -105,11 +108,11 @@ impl Page {
             // GitHub takes these for text, and what follows them too.
             let text = after_marks(line).trim_end();
             let under = line.trim_matches([' ', '>']);
+            defined |= text.contains("]:");
+            let ruled = !under.is_empty() && under.chars().all(|c| c == '-');
             let text_on_github = ["[ ]", "[x]", "[X]"].contains(&text)
-                || (defined && !under.is_empty() && under.chars().all(|c| c == '-'))
-                || line.matches('(').count() > 32;
+                || (defined && (ruled || line.matches('(').count() > MAX_BRACKETS));
             let doubt = doubt.or(text_on_github.then_some("GitHub may show its lines as text"));
-            defined |= text.starts_with('[') && text.contains("]:");
             let aligns = text.contains(":-") || text.contains("-:");
             let rows = line.contains('|') || (aligns && text.chars().all(|c| ":- ".contains(c)));
             page.add_line(start..at, doubt, rows);
@@ -231,6 +234,9 @@ impl Page {
         }
         if block.doubt.is_some() || rst {
             return block.doubt;
+        }
+        if source[range.clone()].matches('(').count() > MAX_BRACKETS {
+            return Some("GitHub may not read an address with so many brackets");
         }
         let before = &source[block.range.start..range.start];
         let after = &source[range.end..block.range.end];
