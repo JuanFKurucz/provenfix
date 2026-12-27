@@ -880,17 +880,23 @@ pub fn rst(source: &str) -> Vec<Link> {
         }
         let opened = target.take();
         let markup = explicit_markup(item).unwrap_or_default();
-        // Only an image has options. All lines of a `.. _name:` are its address.
-        let options = !markup.starts_with('_') && !item.starts_with("__");
+        // Only an image has options. All lines of a `.. _name:` are its address,
+        // and so are those of a `__` or a `:target:`.
+        let anonymous = item.split_whitespace().next() == Some("__");
+        let options = !(anonymous || markup.starts_with('_') || target_option(line).is_some());
         let (outer, options) = opened.unwrap_or((indent, options));
         // The rest of a wrapped address is on the next line.
         let wrapped = !next.trim().is_empty()
             && indentation(next) > outer
             && !(options && is_option(next.trim()));
-        let label = markup.starts_with('_') && item.ends_with(':');
+        let label = item == "__" || (markup.starts_with('_') && item.ends_with(':'));
         let image = image_argument(markup).is_some_and(str::is_empty);
         if wrapped && (label || image || target_option(line).is_some_and(str::is_empty)) {
             target = Some((indent, options));
+            continue;
+        }
+        if wrapped && anonymous {
+            literal = Some(outer);
             continue;
         }
         if let Some(at) = rst_destination(line, item, opened.is_some()) {
