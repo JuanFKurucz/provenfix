@@ -1353,14 +1353,19 @@ async fn only_a_link_that_ends_is_changed() {
             assert!(expected, "{page}: {verdict:?}");
         }
     }
-    // A link in the text of another one leaves the outer one as text.
-    let page = format!("See [a [b](a.md) c]({url}) here.\n");
-    let report = run(tree(&[("a.md", &page)]).path(), options())
-        .await
-        .unwrap();
-    let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
-    assert!(
-        matches!(verdicts[..], [Verdict::Uncertain(_)]),
-        "{verdicts:?}"
-    );
+    for page in [
+        // A link in the text of another one leaves the outer one as text.
+        format!("See [a [b](a.md) c]({url}) here.\n"),
+        // So does the end of a cell.
+        format!("| a | b |\n|---|---|\n| [x | y]({url}) |\n"),
+    ] {
+        let report = run(tree(&[("a.md", &page)]).path(), options())
+            .await
+            .unwrap();
+        let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
+        assert!(
+            matches!(verdicts[..], [Verdict::Uncertain(_)]),
+            "{page}: {verdicts:?}"
+        );
+    }
 }

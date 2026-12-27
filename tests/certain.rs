@@ -412,6 +412,41 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         ("a.md", "UNCERTAIN", "[y]: URL\n[z]: /\n\nSee [y][z].\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\n>     [x][y]\n"),
+        // Below text, a line like a definition is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\nMore text\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "FIX",
+            "See [x][y].\n\n# Links\n[z]: mailto:a \"A title\"\n[y]: URL\n",
+        ),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n=====\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n---\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n***\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n---  \n[y]: URL\n"),
+        // The line above is text, because an address has no spaces.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[z]: some words \"here\"\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // Without a text above it, `===` is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n===\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // Without a `|` at the ends, each line is a row too.
+        ("a.md", "UNCERTAIN", "a | b\n--|--\n[x\ny](URL) | d\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "a | b\n--|--\nc | [x](URL\n\"title\") | d\n",
+        ),
+        ("a.md", "FIX", "a | b\n--|--\nc | [x](URL)\n"),
         ("a.md", "UNCERTAIN", "> See [x][y].\n>\n> [y]: URL\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\nCosts $5, see [x][y].\n"),
         ("a.md", "FIX", "[y]: URL\n\nRun `x`, see [x][y].\n"),
