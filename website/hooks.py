@@ -1,4 +1,4 @@
-"""Dates for the sitemap, texts for programs that read no HTML, and two corrections of the theme."""
+"""Dates for the sitemap, texts for programs that read no HTML, and three corrections of the theme."""
 
 import re
 import shutil
@@ -28,13 +28,16 @@ def replace(file, old, new):
 
 def on_post_build(config):
     site = Path(config.site_dir)
-    # Two faults of the theme for screen readers: a dialog without a name, and a
-    # navigation landmark without a name for the copy button of each code block.
+    # Three faults of the theme: a dialog without a name, a navigation landmark
+    # without a name for the copy button of each code block, and wide tables that
+    # the keyboard cannot scroll.
     for file in site.rglob("*.html"):
         if file != site / "index.html":
             replace(file, 'data-md-component="search" role="dialog"', 'data-md-component="search" role="dialog" aria-label="Search"')
     [bundle] = site.glob("assets/javascripts/bundle.*.min.js")
     replace(bundle, '("nav",{class:"md-code__nav"})', '("div",{class:"md-code__nav"})')
+    table = '{class:"md-typeset__scrollwrap"'
+    replace(bundle, table + "}", table + ',tabindex:"0",role:"group","aria-label":"Table"}')
     text = (HERE / "home.md").read_text(encoding="utf-8")
     page = (site / "index.html").read_text(encoding="utf-8")
     # home.md says the same as the homepage, so its headings must be there.
