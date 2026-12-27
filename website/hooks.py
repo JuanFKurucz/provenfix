@@ -33,8 +33,8 @@ def on_post_build(config):
     for file in site.rglob("*.html"):
         if file != site / "index.html":
             replace(file, 'data-md-component="search" role="dialog"', 'data-md-component="search" role="dialog" aria-label="Search"')
-    for file in site.glob("assets/javascripts/bundle.*.min.js"):
-        replace(file, '("nav",{class:"md-code__nav"})', '("div",{class:"md-code__nav"})')
+    [bundle] = site.glob("assets/javascripts/bundle.*.min.js")
+    replace(bundle, '("nav",{class:"md-code__nav"})', '("div",{class:"md-code__nav"})')
     text = (HERE / "home.md").read_text(encoding="utf-8")
     page = (site / "index.html").read_text(encoding="utf-8")
     # home.md says the same as the homepage, so its headings must be there.
