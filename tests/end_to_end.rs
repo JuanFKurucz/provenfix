@@ -1096,15 +1096,100 @@ async fn allowed_prefixes_are_left_alone() {
 async fn symlinks_do_not_escape_the_root() {
     use std::os::unix::fs::symlink;
     let outside = tree(&[("secret.md", "# Secret Heading\n[x](#Secret_Heading)\n")]);
-    let dir = tree(&[(
-        "a.md",
-        "[a](out/secret.md#Secret_Heading) [b](s.md#secret)\n",
-    )]);
-    symlink(outside.path(), dir.path().join("out")).unwrap();
-    symlink(outside.path().join("secret.md"), dir.path().join("s.md")).unwrap();
+    // Each kind of link, to a page that is there and to one that is not.
+    let links = [
+        "[](out/secret.md#Secret_Heading)",
+        "[](out/gone.md#Secret_Heading)",
+        "[](out/secret.md)",
+        "[](out/gone.md)",
+        "[](out/secret)",
+        "[](out/gone)",
+        "[](out/secret.html)",
+        "[](out/gone.html)",
+        "[](/out/secret.md)",
+        "[](/out/gone.md)",
+        "[](s.md#secret)",
+        "[](g.md#secret)",
+        // Two pages can be the target, and one leads outside.
+        "[](two#x)",
+        "[](three#x)",
+    ];
+    let source = links.join("\n");
+    let dir = tree(&[("a.md", &source), ("two.md", ""), ("three.md", "")]);
+    for (target, name) in [
+        ("", "out"),
+        ("secret.md", "s.md"),
+        ("gone.md", "g.md"),
+        ("secret.md", "two.mdx"),
+        ("gone.md", "three.mdx"),
+    ] {
+        symlink(outside.path().join(target), dir.path().join(name)).unwrap();
+    }
     let report = run(dir.path(), options()).await.unwrap();
-    assert_eq!(report.files, 1);
-    assert!(report.findings.is_empty(), "{}", report.render());
+    assert_eq!(report.files, 3);
+    let why = "a symbolic link leads out of the scanned folder, so it was not checked";
+    let expected = Verdict::Unverified(why.into());
+    let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
+    assert_eq!(
+        verdicts,
+        vec![&expected; links.len()],
+        "{}",
+        report.render()
+    );
+    let text = report.render();
+    assert!(!text.contains(outside.path().to_str().unwrap()), "{text}");
+}
+
+/// Files above the scanned folder change what is checked at most, never the rest.
+#[cfg(unix)]
+#[tokio::test]
+async fn strange_files_above_the_root_change_nothing_else() {
+    let page = "# A\n\n[x](gone.md) [y](#none) [z](own.md)\n";
+    let files = [("repo/docs/a.md", page), ("repo/docs/own.md", "")];
+    let expected = {
+        let dir = tree(&files);
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        let report = run(&dir.path().join("repo/docs"), options()).await;
+        report.unwrap().render()
+    };
+    let secret = "[z-a]do-not-show\n";
+    for strange in ["bytes", "folder", "link", "pattern"] {
+        let dir = tree(&files);
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        fs::write(dir.path().join("rules"), secret).unwrap();
+        for name in [".gitignore", ".ignore"] {
+            let path = dir.path().join("repo").join(name);
+            match strange {
+                "bytes" => fs::write(path, b"\xff\xfe[z-a]\n").unwrap(),
+                "folder" => fs::create_dir(path).unwrap(),
+                "link" => std::os::unix::fs::symlink("../rules", path).unwrap(),
+                _ => fs::write(path, secret).unwrap(),
+            }
+        }
+        let report = run(&dir.path().join("repo/docs"), options()).await;
+        let mut report = report.unwrap();
+        let text = report.render();
+        assert!(!text.contains("do-not-show"), "{text}");
+        let skipped = std::mem::take(&mut report.skipped);
+        assert_eq!(skipped.len(), if strange == "link" { 2 } else { 0 });
+        assert_eq!(report.render(), expected, "{strange}");
+    }
+    // The settings of a site too: only the anchors are in doubt.
+    for strange in ["bytes", "folder"] {
+        let dir = tree(&files);
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        let path = dir.path().join("repo/mkdocs.yml");
+        match strange {
+            "bytes" => fs::write(path, b"\xff\xfe").unwrap(),
+            _ => fs::create_dir(path).unwrap(),
+        }
+        let report = run(&dir.path().join("repo/docs"), options()).await;
+        let report = report.unwrap();
+        let broken = |f: &&provenfix::Finding| matches!(f.verdict, Verdict::Broken(_));
+        let broken: Vec<_> = report.findings.iter().filter(broken).collect();
+        assert_eq!(broken[0].url, "gone.md", "{strange}");
+        assert_eq!(report.findings.len(), 2, "{strange}");
+    }
 }
 
 #[test]

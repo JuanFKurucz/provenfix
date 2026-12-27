@@ -36,6 +36,31 @@ mod tests {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    /// The rules in it are not used, and its text is not shown.
+    #[cfg(unix)]
+    #[test]
+    fn an_ignore_file_behind_a_link_out_of_the_folder_is_skipped() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("repo/docs");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir(dir.path().join("repo/.git")).unwrap();
+        fs::write(dir.path().join("rules"), "a.md\n[z-a]do-not-show\n").unwrap();
+        fs::write(root.join("a.md"), "# A\n").unwrap();
+        for (target, link) in [
+            ("../rules", "repo/.gitignore"),
+            ("../../rules", "repo/docs/.ignore"),
+        ] {
+            std::os::unix::fs::symlink(target, dir.path().join(link)).unwrap();
+        }
+        let output = isolated(&root, env!("CARGO_BIN_EXE_provenfix"))
+            .arg("quality")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text, "1 files, 0 errors, 0 warnings, 2 skipped\n");
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+    }
+
     #[test]
     fn default_text_and_warning_threshold_respect_the_scan_root() {
         let dir = TempDir::new().unwrap();

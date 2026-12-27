@@ -34,7 +34,8 @@ Only the latest release and the `main` branch receive fixes.
 | Cloud metadata is read | Link-local, unique-local and carrier-grade NAT ranges are non-public, and so is Azure's `168.63.129.16`. |
 | The token leaks | The binary attaches it only to its own lookups at `https://api.github.com`, including after redirects. Links in documents are requested without it. The action does not expose it to the build step, passes it to git through the environment, masks its encoded form and refuses any server other than github.com. |
 | The commit changes more than the links | The action refuses repaired documents that use a Git filter or encoding, and compares the changed lines and their endings with the repairs before it pushes. |
-| A symlink leads outside the root | Symlinks are not followed during the walk. A link target is canonicalised and must stay inside the root before it is read. Writes require the same regular file, unchanged, inside the root. The action requires the scanned path to resolve inside the workspace. |
+| A symlink leads outside the root | Symlinks are not followed during the walk. The target of a link is followed part by part, and a symlink that leaves the root ends the check: the link is `UNVERIFIED`, with the same words for everything outside. An ignore file behind such a symlink is not used, and the report says so. Writes require the same regular file, unchanged, inside the root. The action requires the scanned path to resolve inside the workspace. |
+| A file above the root changes the run | Two kinds of files are read there: ignore files, up to the top of the repository, and the settings of site generators, up to the top of the Git repository, or one folder above the root without one or when the root is its top. A symlink there is not followed. The settings are only searched for words that change the anchors of a page. A file that cannot be read, or that holds something else, stops nothing, and its text is never shown. |
 | A redirect target injects Markdown, HTML or reST | A replacement may contain only a restricted set of URL characters, balanced parentheses, no entity-like sequences, and at most 2048 bytes. |
 | Text injects terminal escapes, workflow commands or mentions | Control and bidirectional characters and backticks are replaced in reports. The action pauses workflow commands while it runs and never prints document text or messages from Git to the log; the summary and the pull request body hold it in indented code blocks, and carriage returns, which Markdown treats as line breaks, are replaced first. |
 | Resource exhaustion | 2 MiB per document and per compared body, 10 redirects, 10 s to connect, 20 s per request, at most two retries, each waiting at most 10 s whatever `Retry-After` asks, 8 concurrent requests per host and 32 in total. |
@@ -48,6 +49,10 @@ Only the latest release and the `main` branch receive fixes.
   formally, proof.
   Review the pull request before merging; every change shows its
   evidence.
+- There is a short moment between the last check of a file and its read or
+  write. A program that changes the same folder in that moment could put a
+  symlink there. Do not run provenfix while something you do not trust can write
+  to the folder.
 - provenfix does not judge page content. A server that answers 200 for a
   missing page is believed.
 - Checking a link tells its server that someone checked it, and from which
