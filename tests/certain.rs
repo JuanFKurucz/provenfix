@@ -481,6 +481,61 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n----\n"));
 }
 
+/// The first line of each address moved, but the address goes on below it. The
+/// last page has a whole address, so the repair does run.
+#[tokio::test]
+async fn half_an_address_is_never_written() {
+    let server = MockServer::start().await;
+    let half = format!("{}/a", server.uri());
+    Mock::given(wiremock::matchers::path("/a"))
+        .respond_with(ResponseTemplate::new(301).insert_header("location", format!("{half}/")))
+        .mount(&server)
+        .await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let pages: Vec<_> = [
+        ".. _x: URL\n   :8080/path:\n",
+        ".. _x: URL\n   /d\n",
+        ".. _x:\n   URL\n   /d\n",
+        ".. _x:\n   /go?to=\n   URL\n",
+        "__ URL\n   /d\n",
+        "a. __ URL\n      /d\n",
+        "a. __\n   URL\n   /d\n",
+        ".. image:: URL\n   /d.png\n",
+        ".. image :: URL\n   /d.png\n",
+        ".. |x|  image :: URL\n   /d.png\n",
+        ".. |x|\n   image:: URL\n   /d.png\n",
+        ".. figure::\n   URL\n   /d.png\n",
+        ".. subfigure::\n   URL\n   /d.png\n",
+        "\u{2022} .. image:: URL\n     /d.png\n",
+        ".. image:: x.png\n   :target: URL\n      /d\n",
+        ".. image:: x.png\n   :target:\n      URL\n      /d\n",
+        ".. _x: URL\n",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, page)| (format!("{n}.rst"), page.replace("URL", &half)))
+    .collect();
+    let files: Vec<_> = pages.iter().map(|(n, p)| (&**n, &**p)).collect();
+    let dir = tree(&files);
+    let options = Options {
+        allow_loopback_for_tests: true,
+        backoff: Duration::from_millis(1),
+        host_interval: Duration::ZERO,
+        ..Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+    let ((whole, page), halves) = pages.split_last().unwrap();
+    assert_eq!(read(whole), page.replace(&half, &format!("{half}/")));
+    for (name, page) in halves {
+        assert_eq!(&read(name), page, "{}", report.render());
+    }
+}
+
 /// A page is read once for all of its repairs.
 #[tokio::test]
 async fn many_repairs_are_judged_in_linear_time() {

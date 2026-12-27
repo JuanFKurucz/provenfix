@@ -333,6 +333,16 @@ fn rst_addresses_are_whole() {
         ),
         (".. |i| image:: https://a.test/x_\n", &["https://a.test/x_"]),
         ("   :target: https://a.test/x_\n", &["https://a.test/x_"]),
+        // The next line of a sentence is no part of the address.
+        (
+            "- See https://a.test/x\n  for more\n",
+            &["https://a.test/x"],
+        ),
+        // An address does not go on after an empty line.
+        (
+            "..  _x:\n   >>> f()\n\nSee: https://a.test/x.\n",
+            &["https://a.test/x"],
+        ),
         ("`n <https://a.test/x_>`_\n", &["https://a.test/x_"]),
         (".. note:: See https://a.test/x.\n", &["https://a.test/x"]),
         ("See https://a.test/x_ now\n", &["https://a.test/x_"]),
@@ -708,7 +718,113 @@ fn long_documents_are_read_in_linear_time() {
     let start = std::time::Instant::now();
     markdown(&format!("https://a.test/{}\n", ")".repeat(300_000)));
     markdown(&"\"https://a.test/".repeat(20_000));
+    markdown(&"$a ".repeat(100_000));
+    markdown(&"$a$ [x](b) ".repeat(50_000));
     let half = "https://a.test/x\n".repeat(20_000);
     rst(&format!("{half}{}", ".. raw:: html\n".repeat(20_000)));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// Every form in which docutils finds a directive or a target. What is below a
+/// code directive is a sample, and what is below another one is text.
+#[test]
+fn rst_directives_are_found_in_every_form() {
+    let mut wrong = Vec::new();
+    for (count, source) in [
+        // Spaces or a tab after the dots, and before the colons.
+        (0, "..  code-block:: sh\n\n    get http://a.b/c\n"),
+        (0, "..\tcode-block:: sh\n\n    get http://a.b/c\n"),
+        (0, ".. code-block :: sh\n\n   get http://a.b/c\n"),
+        (1, "..\tnote::\n\n   See http://a.b/c here.\n"),
+        // After the mark of a list or the name of a field.
+        (0, "a. .. code-block:: sh\n\n      get http://a.b/c\n"),
+        (0, "iv) .. code-block:: sh\n\n       get http://a.b/c\n"),
+        (0, "(1) .. code-block:: sh\n\n       get http://a.b/c\n"),
+        (0, "- a. .. code-block:: sh\n\n        get http://a.b/c\n"),
+        (0, "a. - .. code-block:: sh\n\n        get http://a.b/c\n"),
+        (
+            0,
+            ":An example: .. code-block:: sh\n\n   get http://a.b/c\n",
+        ),
+        (
+            0,
+            "a. :Example: .. code-block:: sh\n\n      get http://a.b/c\n",
+        ),
+        (1, ":Example: .. note::\n\n   See http://a.b/c here.\n"),
+        (1, "a. .. note:: x\n\n      See http://a.b/c here.\n"),
+        // A sentence is not a mark.
+        (1, "See the .. code-block:: sh\n\n   get http://a.b/c\n"),
+        // A tab goes to the next multiple of 8.
+        (0, "* Item\n\n  .. code-block:: sh\n\n\tget http://a.b/c\n"),
+        (1, "* Item\n\n\tSee http://a.b/c here.\n"),
+        // What comes after the block.
+        (
+            1,
+            "a. .. code-block:: sh\n\n      x\n\nSee http://a.b/c here.\n",
+        ),
+        (
+            1,
+            ":Example: .. code-block:: sh\n\n      get http://a.b/d\n\n   See http://a.b/c here.\n",
+        ),
+        (
+            1,
+            "a. :Example: .. code-block:: sh\n\n         get http://a.b/d\n\n   See http://a.b/c here.\n",
+        ),
+        (
+            1,
+            "*\t.. code-block:: sh\n\n\t   get http://a.b/d\n\n\tSee http://a.b/c here.\n",
+        ),
+        // A paragraph that starts on the line of the directive ends with `::`.
+        (0, "a. .. note:: Run::\n\n         get http://a.b/c\n"),
+        // An address in two lines is not read as half of one.
+        (0, "..  _x: http://a.b/c\n    /d\n"),
+        (0, "..  image:: http://a.b/c\n    /d.png\n"),
+        (0, ".. image :: http://a.b/c\n   /d.png\n"),
+        (0, ".. image ::\n   http://a.b/c\n   /d.png\n"),
+        (0, ".. figure ::\thttp://a.b/c\n   /d.png\n"),
+        (0, ".. Image:: http://a.b/c\n   /d.png\n"),
+        (0, ".. |x|  image :: http://a.b/c\n   /d.png\n"),
+        (0, ".. image:: x\n   :target:\thttp://a.b/c\n      /d\n"),
+        (0, ".. |x|\timage:: http://a.b/c\n   /d.png\n"),
+        (0, ".. image:: x\n   :Target: http://a.b/c\n      /d\n"),
+        (
+            0,
+            ".. image:: x\n   :target:\n      http://a.b/c\n      /d\n",
+        ),
+        (1, ".. image:: x\n   :target:\n      http://a.b/c\n"),
+        // A field is no option of an image, and its text may be a sentence.
+        (1, ":Target: http://a.b/c for more.\n"),
+        (1, "1. :target: http://a.b/c for more.\n"),
+        (1, "1. :target:\n   http://a.b/c for more.\n"),
+        (0, ".. _x: http://a.b\n   :8080/d\n"),
+        (0, ".. _x: http://a.b\n   :8080/d:\n"),
+        (0, ".. _x: http://a.b\n   :d: e\n"),
+        (0, ".. _x:\n   http://a.b\n   :d: e\n"),
+        (0, "__ http://a.b\n   :d: e\n"),
+        (0, "- __ http://a.b/c\n     /d\n"),
+        (1, "- __ http://a.b/c\n"),
+        (0, "__\n   http://a.b/c\n   /d\n"),
+        (1, "__\n   http://a.b/c\n"),
+        (0, ".. image:: x\n   :target: http://a.b/c\n      :d: e\n"),
+        (1, ".. image:: x\n   :target: http://a.b/c\n   :alt: Text\n"),
+        (0, ".. image:: http://a.b\n   :8080/d:\n"),
+        (0, ".. image:: http://a.b\n   :d: e\n"),
+        (0, ".. _x:\n   /go?to=\n   http://a.b/c\n"),
+        (1, ".. image::\n   http://a.b/c.png\n   :alt: Text\n"),
+        (1, ".. image:: http://a.b/c.png\n   :alt: Text\n"),
+        (1, ".. image :: http://a.b/c.png\n"),
+        (1, "..  _x: http://a.b/c\n"),
+        (1, ".. _std::vector: http://a.b/c\n"),
+        (1, ".. |x| image:: http://a.b/c.png\n"),
+        // A backslash before it says that it is no link.
+        (0, "The name is \\http://a.b/c here.\n"),
+        (1, "See http://a.b/c and \\http://a.b/d here.\n"),
+        (1, "Two signs are one that is shown: \\\\http://a.b/c\n"),
+    ] {
+        let found = rst(source).len();
+        if found != count {
+            wrong.push((found, source));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

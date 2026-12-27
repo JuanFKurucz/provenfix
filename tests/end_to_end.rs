@@ -1223,7 +1223,8 @@ async fn settings_are_found_up_to_the_top_of_the_repository() {
 async fn long_lines_of_signs_are_read_in_linear_time() {
     let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
     let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
-    for text in [signs, tags] {
+    let folders = format!("[x]({}b)\n", "a/".repeat(500_000));
+    for text in [signs, tags, folders] {
         let dir = tree(&[("a.md", &text)]);
         let start = std::time::Instant::now();
         run(dir.path(), options()).await.unwrap();
@@ -1293,6 +1294,26 @@ async fn anchors_of_more_generators_are_not_changed() {
     fs::write(dir.path().join("mkdocs.yml"), b"site_name: caf\xe9\n").unwrap();
     let report = run(dir.path(), options()).await.unwrap();
     assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+}
+
+#[tokio::test]
+async fn a_host_of_a_local_network_is_not_requested() {
+    for (url, listed) in [
+        ("http://jenkins/", true),
+        ("http://NAS:8080/x", true),
+        ("https://wiki./x", true),
+        // Written twice, the scheme is taken for a host.
+        ("https://https://a.b/c", false),
+        ("http://www/x", false),
+        // Neither of these is a name.
+        ("http://[::1]/x", false),
+        ("http://2130706433/x", false),
+        ("http://jenkins:PORT/x", false),
+    ] {
+        let verdict = check_one(Options::default(), url).await;
+        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
+        assert_eq!(local, listed, "{url}: {verdict:?}");
+    }
 }
 
 /// Text that only starts like a link is not one.
