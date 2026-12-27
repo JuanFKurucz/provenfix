@@ -7,6 +7,7 @@
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode, redirect};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -229,6 +230,21 @@ impl Chain {
     }
 }
 
+tokio::task_local! {
+    /// Whether the time limit stopped a request of the current link.
+    static CUT: Cell<bool>;
+}
+
+/// Runs the check of one link, and tells whether the time limit stopped any of
+/// its requests. This does not depend on what the check makes of the failure.
+pub(crate) async fn noting_cuts<T>(check: impl Future<Output = T>) -> (T, bool) {
+    let watched = async {
+        let result = check.await;
+        (result, CUT.with(Cell::get))
+    };
+    CUT.scope(Cell::new(false), watched).await
+}
+
 struct HostGate {
     slots: Semaphore,
     next: Mutex<Instant>,
@@ -289,6 +305,11 @@ impl Net {
     /// The settings this client was built with.
     pub fn options(&self) -> &Options {
         &self.options
+    }
+
+    /// Whether the time limit was reached, so that no request starts any more.
+    pub(crate) fn is_over(&self) -> bool {
+        Instant::now() >= self.deadline
     }
 
     /// Checks that need no network: scheme, credentials, literal addresses.
@@ -361,7 +382,9 @@ impl Net {
                 if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
                     return Err(Failure::Silent);
                 }
-                if Instant::now() >= self.deadline {
+                if self.is_over() {
+                    // The only place that refuses a request for its time.
+                    let _ = CUT.try_with(|cut| cut.set(true));
                     return Err(Failure::OutOfTime);
                 }
                 // crates.io, among others, answers 404 unless HTML is accepted.

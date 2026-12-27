@@ -4,7 +4,7 @@ use crate::anchors::{Anchors, label_key, labels};
 use crate::certain::Page;
 use crate::extract::{self, Link};
 use crate::files::{self, Place, follows_no_link, is_repository};
-use crate::net::{Failure, Net, Options};
+use crate::net::{Net, Options, noting_cuts};
 use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
 use std::cell::OnceCell;
@@ -46,21 +46,14 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     for url in urls {
         let (net, url) = (net.clone(), url.to_owned());
         tasks.spawn(async move {
-            let verdict = prove::external(&net, &url).await;
-            (url, verdict)
+            let (verdict, cut) = noting_cuts(prove::external(&net, &url)).await;
+            (url, verdict, cut)
         });
     }
     let mut verdicts = BTreeMap::new();
     while let Some(done) = tasks.join_next().await {
-        let (url, verdict) = done?;
-        // The time may also end between two requests for one link.
-        let late = match &verdict {
-            Verdict::Unverified(why) | Verdict::Broken(why) | Verdict::Notice(why) => {
-                why.ends_with(&Failure::OutOfTime.to_string())
-            }
-            _ => false,
-        };
-        report.cut_short += usize::from(late);
+        let (url, verdict, cut) = done?;
+        report.cut_short += usize::from(cut);
         verdicts.insert(url, verdict);
     }
     let mut pages = HashMap::new();

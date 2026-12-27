@@ -345,6 +345,7 @@ cat >"$work/bin/cut-report" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >"$RUNNER_TEMP/arguments"
 printf 'repaired\n' >>docs/a.md
+printf 'FIX docs/a.md:1\n  http://a.example\n  -> https://a.example\n\n'
 printf 'CUT SHORT: the run reached its time limit; 1 of 2 external URLs were not fully checked\n'
 EOF
 chmod +x "$work/bin/cut-report"

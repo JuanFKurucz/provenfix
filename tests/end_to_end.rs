@@ -478,6 +478,41 @@ async fn a_repair_that_the_time_limit_stops_is_named() {
 }
 
 #[tokio::test]
+async fn a_repair_does_not_hide_that_the_time_ended() {
+    // The redirect proves the repair, but GitHub is asked for a rename first.
+    for (limit, delay, cut) in [(2, 3, 2), (60, 0, 0)] {
+        let (web, api) = (MockServer::start().await, MockServer::start().await);
+        for old in ["/org/tool.html", "/org/tool.html/"] {
+            reply(&web, old, moved(301, "/org/tool")).await;
+        }
+        Mock::given(method("HEAD"))
+            .respond_with(ok())
+            .mount(&web)
+            .await;
+        // With the short limit, the time ends during this last answer.
+        let last = ok().set_delay(Duration::from_secs(delay));
+        reply(&web, "/org/tool", last).await;
+        let options = Options {
+            github_web: Url::parse(&web.uri()).unwrap(),
+            github_api: Url::parse(&api.uri()).unwrap(),
+            time_limit: Duration::from_secs(limit),
+            ..options()
+        };
+        // Both links need the same answer of the API.
+        let old = format!("{}/org/tool.html", web.uri());
+        let dir = tree(&[("a.md", &format!("[a]({old}) [b]({old}/)\n"))]);
+        let report = run(dir.path(), options).await.unwrap();
+        let fixes = report.findings.iter();
+        let fixes = fixes.filter(|f| matches!(f.verdict, Verdict::Fix { .. }));
+        assert_eq!(fixes.count(), 2, "{:?}", report.findings);
+        let asked = api.received_requests().await.unwrap().len();
+        assert_eq!(asked, usize::from(cut == 0), "the API, once at most");
+        assert_eq!(report.cut_short, cut);
+        assert_eq!(report.render().contains("CUT SHORT"), cut > 0);
+    }
+}
+
+#[tokio::test]
 async fn private_addresses_are_never_requested() {
     let s = MockServer::start().await;
     let port = s.address().port();

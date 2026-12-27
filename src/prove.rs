@@ -320,7 +320,8 @@ fn repository_of(url: &Url) -> Vec<String> {
         .collect()
 }
 
-/// [`ask`], once per path.
+/// [`ask`], once per path. A failure after the time limit is not kept, so that
+/// each link that needs the answer is noted as cut short.
 async fn api(net: &Net, path: &str) -> ApiAnswer {
     let cell = net
         .api_cache
@@ -329,7 +330,13 @@ async fn api(net: &Net, path: &str) -> ApiAnswer {
         .entry(path.to_owned())
         .or_default()
         .clone();
-    cell.get_or_init(|| ask(net, path)).await.clone()
+    let answer = cell.get_or_try_init(|| async {
+        match ask(net, path).await {
+            Err(why) if net.is_over() => Err(why),
+            answer => Ok(answer),
+        }
+    });
+    answer.await.cloned().unwrap_or_else(Err)
 }
 
 /// Follows a GitHub API request and parses a 200 answer. A redirect is how

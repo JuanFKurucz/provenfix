@@ -54,7 +54,8 @@ pub struct Report {
     pub links: usize,
     /// Distinct external URLs found, checked unless the run was cut short.
     pub external: usize,
-    /// How many of them were not fully checked before the time limit.
+    /// How many of them had a request that the time limit stopped. Such a link
+    /// can still have a repair.
     pub cut_short: usize,
     /// Everything that is not simply working.
     pub findings: Vec<Finding>,
