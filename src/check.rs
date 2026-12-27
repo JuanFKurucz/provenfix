@@ -734,8 +734,11 @@ fn local(
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in &candidates {
+        let guessed = candidate != &target && has_extension(candidate, &["markdown"]);
         if let Some(real) = tree.resolve(candidate)
             && !found.contains(&real)
+            // A symbolic link could lead outside the root.
+            && (!guessed || real.starts_with(root))
         {
             found.push(real);
             if candidate == &target {
