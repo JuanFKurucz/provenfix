@@ -8,6 +8,14 @@ labels: "status:backlog"
 
 <!-- Describe the current behavior and the smallest observable improvement. -->
 
+## Evidence
+
+<!--
+Show the behavior today: the smallest input, the command, its real output and the version.
+Add a screenshot or a short animation when it can be seen. For a new feature, show what is missing.
+Do not report a security weakness here. See SECURITY.md.
+-->
+
 ## Scope
 
 <!-- Name affected paths and exclusions. Link dependencies or state none. -->
