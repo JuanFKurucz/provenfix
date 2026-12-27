@@ -295,7 +295,7 @@ async fn statuses_retries_and_head_fallback() {
     assert_eq!(check("/busy").await, Verdict::Ok);
     assert!(matches!(check("/missing").await, Verdict::Broken(_)));
     assert!(matches!(check("/down").await, Verdict::Unverified(_)));
-    assert!(matches!(check("/loop").await, Verdict::Broken(_)));
+    assert!(matches!(check("/loop").await, Verdict::Unverified(_)));
     let tries = s.received_requests().await.unwrap();
     let down = tries.iter().filter(|r| r.url.path() == "/down").count();
     assert_eq!(down, 6, "HEAD and GET, each with two retries");
@@ -311,6 +311,205 @@ async fn a_long_rate_limit_pauses_the_host() {
     assert_eq!(net.probe(&url).await.unwrap().status(), 429);
     assert_eq!(net.probe(&url).await.unwrap_err(), Failure::RateLimited);
     assert_eq!(s.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_host_that_keeps_limiting_is_paused() {
+    let s = MockServer::start().await;
+    reply(&s, "/a", ResponseTemplate::new(429)).await;
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    // One address that refuses says nothing about the others, and another
+    // answer starts the count again: 12 refusals here, never ten in a row.
+    for _ in 0..4 {
+        assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
+        assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+    }
+
+    // Many links wait at the same time, and the retries come after them.
+    let s = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&s)
+        .await;
+    let links: String = (0..50).map(|n| format!("[x]({}/{n})\n", s.uri())).collect();
+    let report = run(tree(&[("a.md", &links)]).path(), options())
+        .await
+        .unwrap();
+    assert_eq!(report.findings.len(), 50);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Unverified(_)));
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert!(asked < 25, "{asked} requests");
+}
+
+#[tokio::test]
+async fn a_host_that_does_not_answer_is_left_alone() {
+    let s = MockServer::start().await;
+    let late = || ok().set_delay(Duration::from_secs(60));
+    Mock::given(wiremock::matchers::path_regex("^/late/"))
+        .respond_with(late())
+        .mount(&s)
+        .await;
+    let links: String = (0..50)
+        .map(|n| format!("[x]({}/late/{n})\n", s.uri()))
+        .collect();
+    let dir = tree(&[("a.md", &links)]);
+    let options = || Options {
+        timeout: Duration::from_millis(200),
+        ..options()
+    };
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 50);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Unverified(_)));
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert!(asked < 25, "{asked} requests");
+
+    // An answer in between starts the count again.
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    reply(&s, "/fast", ok()).await;
+    for _ in 0..3 {
+        for _ in 0..2 {
+            let failure = net.probe(&url("/late/x")).await.unwrap_err();
+            assert_eq!(failure, Failure::Timeout);
+        }
+        assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
+    }
+
+    // Many hosts have no https, or a port that does not answer. The links to
+    // their other ports must still be checked.
+    for scheme in ["https", "http"] {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let quiet = format!("{scheme}://{}/", silent.local_addr().unwrap());
+        let quiet = Url::parse(&quiet).unwrap();
+        for _ in 0..3 {
+            assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Timeout);
+        }
+        assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
+        assert_eq!(net.probe(&url("/fast")).await.unwrap().status(), 200);
+        // That answer says nothing about the port that is silent.
+        assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
+    }
+}
+
+#[tokio::test]
+async fn a_run_out_of_time_still_reports() {
+    let s = MockServer::start().await;
+    let slow = || ok().set_delay(Duration::from_millis(100));
+    Mock::given(wiremock::matchers::any())
+        .respond_with(slow())
+        .mount(&s)
+        .await;
+    let links: String = (0..200)
+        .map(|n| format!("[x]({}/{n})\n", s.uri()))
+        .collect();
+    let source = format!("# One Two\n[x](#One_Two)\n\n{links}");
+
+    // No time at all, a little time, and a queue longer than the limit.
+    for (limit, interval) in [(0, 0), (1500, 0), (1500, 10_000)] {
+        let dir = tree(&[("a.md", &source)]);
+        let options = Options {
+            time_limit: Duration::from_millis(limit),
+            host_interval: Duration::from_millis(interval),
+            ..options()
+        };
+        s.reset().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(slow())
+            .mount(&s)
+            .await;
+        let report = tokio::time::timeout(Duration::from_secs(8), run(dir.path(), options))
+            .await
+            .expect("the limit ends the run")
+            .unwrap();
+        let asked = s.received_requests().await.unwrap().len();
+        assert_eq!(asked + report.cut_short, 200, "{limit} {interval}");
+        assert_eq!(asked > 0, limit > 0);
+        assert!(report.cut_short > 0);
+        let line = format!(
+            "{} of 200 external URLs were not fully checked",
+            report.cut_short
+        );
+        let text = report.render();
+        assert!(text.contains(&line), "{line}");
+        // The Action reads the totals from the last line.
+        assert!(text.lines().last().unwrap().contains("0 files skipped;"));
+        assert!(report.incomplete().is_some(), "--strict uses this");
+
+        // A repair that was proven is still written.
+        fix::write(dir.path(), &fix::changes(&report)).unwrap();
+        let now = fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(now, source.replace("(#One_Two)", "(#one-two)"));
+    }
+    let dir = tree(&[("a.md", "[x](b.md)\n")]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(!report.render().contains("CUT SHORT"));
+}
+
+#[tokio::test]
+async fn a_repair_that_the_time_limit_stops_is_named() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let renamed = ResponseTemplate::new(200)
+        .set_body_string(r#"{"full_name":"new/kit","default_branch":"main"}"#)
+        .set_delay(Duration::from_secs(3));
+    reply(&api, "/repos/old/tool", renamed).await;
+    reply(&web, "/new/kit", ok()).await;
+    let options = Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        time_limit: Duration::from_secs(2),
+        ..options()
+    };
+    // The time ends before the request to the new address.
+    let dir = tree(&[("a.md", &format!("[x]({}/old/tool)\n", web.uri()))]);
+    let report = run(dir.path(), options).await.unwrap();
+    let verdict = &report.findings[0].verdict;
+    assert!(
+        matches!(verdict, Verdict::Broken(why) if why.contains("the new address: not checked: ")),
+        "{verdict:?}"
+    );
+    assert_eq!(report.cut_short, 1);
+    assert!(report.render().contains("CUT SHORT"));
+    assert!(report.incomplete().unwrap().contains("time limit"));
+}
+
+#[tokio::test]
+async fn a_repair_does_not_hide_that_the_time_ended() {
+    // The redirect proves the repair, but GitHub is asked for a rename first.
+    for (limit, delay, cut) in [(2, 3, 2), (60, 0, 0)] {
+        let (web, api) = (MockServer::start().await, MockServer::start().await);
+        for old in ["/org/tool.html", "/org/tool.html/"] {
+            reply(&web, old, moved(301, "/org/tool")).await;
+        }
+        Mock::given(method("HEAD"))
+            .respond_with(ok())
+            .mount(&web)
+            .await;
+        // With the short limit, the time ends during this last answer.
+        let last = ok().set_delay(Duration::from_secs(delay));
+        reply(&web, "/org/tool", last).await;
+        let options = Options {
+            github_web: Url::parse(&web.uri()).unwrap(),
+            github_api: Url::parse(&api.uri()).unwrap(),
+            time_limit: Duration::from_secs(limit),
+            ..options()
+        };
+        // Both links need the same answer of the API.
+        let old = format!("{}/org/tool.html", web.uri());
+        let dir = tree(&[("a.md", &format!("[a]({old}) [b]({old}/)\n"))]);
+        let report = run(dir.path(), options).await.unwrap();
+        let fixes = report.findings.iter();
+        let fixes = fixes.filter(|f| matches!(f.verdict, Verdict::Fix { .. }));
+        assert_eq!(fixes.count(), 2, "{:?}", report.findings);
+        let asked = api.received_requests().await.unwrap().len();
+        assert_eq!(asked, usize::from(cut == 0), "the API, once at most");
+        assert_eq!(report.cut_short, cut);
+        assert_eq!(report.render().contains("CUT SHORT"), cut > 0);
+    }
 }
 
 #[tokio::test]
@@ -1230,6 +1429,10 @@ fn command_line_exit_codes_and_diff() {
     assert!(!String::from_utf8(shown.stderr).unwrap().contains("--write"));
     assert_eq!(go(&["check", "no-such-dir"]).status.code(), Some(2));
     assert_eq!(go(&["check", "--allow", ""]).status.code(), Some(2));
+    for (minutes, code) in [("1", 0), ("0", 2), ("x", 2)] {
+        let status = go(&["check", "--time-limit", minutes]).status;
+        assert_eq!(status.code(), Some(code), "{minutes}");
+    }
 }
 
 #[test]

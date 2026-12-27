@@ -75,6 +75,14 @@ The prefix is compared with the link as written:
 provenfix check --allow https://intranet.example.com/ --allow ../generated/ docs
 ```
 
+`--time-limit MINUTES`, 15 by default, is the time after which `check` and
+`fix` start no new request. The run then ends within half a minute and prints
+its report: links not checked yet are `UNVERIFIED`, and a `CUT SHORT` line says
+how many addresses were not fully checked. A link that is known to be broken stays
+`BROKEN`, and its reason says that the search for a repair was cut. Repairs found
+until then are kept. `check --strict` does not exit 0 after such a run. With
+`--staged` no web address is requested, so the option does nothing.
+
 If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 60 API requests an hour.
 
@@ -111,8 +119,8 @@ characters that cannot be shown, so pipe the diff or save it to apply it.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, redirect loop, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout or rate limit, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
+| `BROKEN` | 404 or 410, no connection, missing file or missing anchor, and no replacement that can be applied safely. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
 
@@ -323,11 +331,18 @@ concurrency group across all workflows and branches using this Action.
 Enable **Settings → Actions → General → Allow GitHub Actions to create and
 approve pull requests**.
 
+The job limit of 30 minutes above leaves room for building provenfix and for
+its own limit, `time-limit`, of 15 minutes. Keep the job limit well above it: a job
+that GitHub stops leaves no report. If a run that maintains the pull
+request reaches `time-limit` while that pull request is open, it fails and leaves the
+pull request as it is. Then raise both limits. A preview does not fail because of it.
+
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `path` | `.` | directory to scan, inside the workspace |
 | `allow` | empty | URL prefixes to leave alone, one per line |
 | `dry-run` | `true` | `true` previews the diff with `contents: read`. Only `false` enables PR updates. Both values ignore case. Empty or invalid input stops the run before it changes files or calls GitHub. |
+| `time-limit` | `15` | minutes after which no new request starts, from 1 to 1440 |
 | `token` | `github.token` | used for the API, the push and the pull request |
 
 Behaviour:
@@ -389,6 +404,12 @@ Documentation is untrusted input, and so is every server it links to.
 - Symlinks that lead outside the root are not followed. [SECURITY.md](SECURITY.md#residual-risks)
   names the limit: a program that changes the folder during the run.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
+  A port of a host that leaves ten requests in a row without an answer gets no new one,
+  unless a request already sent is answered after all. A host that answers 429 ten times
+  in a row is paused, for an hour at most. Requests that are under way then, up to seven,
+  are not stopped. The links that this leaves unchecked are `UNVERIFIED`. When only
+  `https` does not answer, `http` links are still checked, and a `NOTE` names those whose
+  `https` address was not asked for because of this.
 - The crate forbids `unsafe` code.
 
 The threat model and the residual risks are in [SECURITY.md](SECURITY.md). The

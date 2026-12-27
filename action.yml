@@ -10,6 +10,9 @@ inputs:
   dry-run:
     description: 'Use true for preview or false to maintain a pull request. Case is ignored. Empty and invalid values fail.'
     default: "true"
+  time-limit:
+    description: Minutes after which no new request starts, from 1 to 1440. Keep the limit of the job well above it.
+    default: "15"
   token:
     description: Token used for the GitHub API, the branch push and the pull request.
     default: ${{ github.token }}
@@ -32,4 +35,5 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_ALLOW: ${{ inputs.allow }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_TIME_LIMIT: ${{ inputs.time-limit }}
       run: bash "$GITHUB_ACTION_PATH/scripts/open-pr.sh"

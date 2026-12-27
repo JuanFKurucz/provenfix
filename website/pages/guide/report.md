@@ -24,7 +24,7 @@ UNVERIFIED guide.md:4
 | --- | --- | --- |
 | `FIX` | There is a new address, and it passed the checks. It can still be wrong. | Look at the new address. Apply it if it is the right one. |
 | `BROKEN` | The page, file or heading is not there, or the site cannot be reached. Sometimes the reason names a new address that you have to write by hand. | Read the reason, then correct the link. |
-| `UNVERIFIED` | provenfix cannot tell. The server was too slow or gave another error, the page may be made by a site generator, the host is in a local network, or a repair did not pass every check. | Check the link yourself. It may be broken. |
+| `UNVERIFIED` | provenfix cannot tell. The server was too slow or gave another error, the time of the run was over, the page may be made by a site generator, the host is in a local network, or a repair did not pass every check. | Check the link yourself. It may be broken. |
 | `BLOCKED` | A rule stopped the request, for example because the address, or a redirect, leads to a private network. | Read the reason. |
 | `NOTE` | Look at this link. Often it redirects to another page. | Open it and see if it is still the right page. |
 | `SKIPPED` | The document could not be read, or is too large. | Its links were not checked. |
@@ -39,7 +39,7 @@ UNVERIFIED guide.md:4
 provenfix check --strict docs
 ```
 
-It ends with exit code 3 when something could not be checked and there is no `FIX` or `BROKEN`. `NOTE` never makes the check fail.
+It ends with exit code 3 when something could not be checked, or the time limit was reached, and there is no `FIX` or `BROKEN`. `NOTE` never makes the check fail.
 
 ## Why `#ReSign` has no repair
 

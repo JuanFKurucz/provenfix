@@ -41,12 +41,13 @@ Arguments:
   [ROOT]  Directory to scan (default: current directory). Omit with --staged
 
 Options:
-      --allow <PREFIX>  Leave links starting with this prefix alone. Repeatable
-      --staged          Check local links in staged documents against the Git index, offline
-      --incoming        Also check newly broken links from unchanged Markdown to staged targets
-      --explain         Explain staged coverage on stderr, even when there is no report
-      --strict          Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
-  -h, --help            Print help
+      --allow <PREFIX>        Leave links starting with this prefix alone. Repeatable
+      --time-limit <MINUTES>  Start no new request after this many minutes. The report is still printed, with the rest as UNVERIFIED [default: 15]
+      --staged                Check local links in staged documents against the Git index, offline
+      --incoming              Also check newly broken links from unchanged Markdown to staged targets
+      --explain               Explain staged coverage on stderr, even when there is no report
+      --strict                Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
+  -h, --help                  Print help
 ```
 
 ## provenfix quality
@@ -115,8 +116,9 @@ Arguments:
   [ROOT]  Directory to scan (default: current directory). Omit with --staged
 
 Options:
-      --allow <PREFIX>  Leave links starting with this prefix alone. Repeatable
-      --write           Change the files. Without it, a unified diff is printed
-      --dry-run         Print a unified diff and write nothing, which is the default
-  -h, --help            Print help
+      --allow <PREFIX>        Leave links starting with this prefix alone. Repeatable
+      --time-limit <MINUTES>  Start no new request after this many minutes. The report is still printed, with the rest as UNVERIFIED [default: 15]
+      --write                 Change the files. Without it, a unified diff is printed
+      --dry-run               Print a unified diff and write nothing, which is the default
+  -h, --help                  Print help
 ```

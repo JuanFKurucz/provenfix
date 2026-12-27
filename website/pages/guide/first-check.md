@@ -69,6 +69,8 @@ The text is compared with the link as it is written in the document. Sample addr
 
 Most of the time goes into waiting for other servers. Requests to one host are 50 ms apart, and at most eight run at once. In one measurement, 4219 web addresses took about 12 minutes.
 
+After 15 minutes, provenfix starts no new request and prints the report. A `CUT SHORT` line then says how many addresses were not fully checked. To give it more time, add `--time-limit 30`, in minutes.
+
 A site can refuse many requests in a short time. Its links are then `UNVERIFIED`, so wait before you run it again.
 
 Next: [read a report](report.md).
