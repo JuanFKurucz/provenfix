@@ -1223,10 +1223,168 @@ async fn settings_are_found_up_to_the_top_of_the_repository() {
 async fn long_lines_of_signs_are_read_in_linear_time() {
     let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
     let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
-    for text in [signs, tags] {
+    let folders = format!("[x]({}b)\n", "a/".repeat(500_000));
+    for text in [signs, tags, folders] {
         let dir = tree(&[("a.md", &text)]);
         let start = std::time::Instant::now();
         run(dir.path(), options()).await.unwrap();
         assert!(start.elapsed() < Duration::from_secs(30));
+    }
+}
+
+#[tokio::test]
+async fn an_address_of_the_site_is_not_a_missing_file() {
+    let page = "[a](../b/) [b](../release-1.2/#x) [c](../../top) [d](../gone/) [e](LICENCE)\n";
+    let files = [
+        ("docs/x/a.md", page),
+        ("docs/x/b.md", ""),
+        ("docs/x/release-1.2.md", ""),
+        ("docs/top/index.md", ""),
+    ];
+    for (settings, broken) in [
+        ("mkdocs.yml", 2),
+        ("astro.config.mjs", 2),
+        ("docusaurus.config.js", 2),
+        // GitHub shows these as files.
+        ("other.yml", 5),
+    ] {
+        let dir = tree(&[&files[..], &[(settings, "")]].concat());
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdicts = report.findings.iter().map(|f| &f.verdict);
+        let found = verdicts.filter(|v| matches!(v, Verdict::Broken(_))).count();
+        assert_eq!((report.findings.len(), found), (5, broken), "{settings}");
+    }
+}
+
+#[tokio::test]
+async fn anchors_of_more_generators_are_not_changed() {
+    let page = "[x](#Set_up)\n\n## Set up\n";
+    for (name, settings, page, fixed) in [
+        ("other.js", "slugify", page, true),
+        ("eleventy.config.js", "", page, true),
+        ("eleventy.config.js", "slugify", page, false),
+        ("vuepress.config.js", "slugify", page, false),
+        ("astro.config.mjs", "slugify", page, false),
+        ("zola.toml", "slugify", page, false),
+        // Pandoc starts at the first letter and keeps periods.
+        (
+            "_quarto.yml",
+            "",
+            "[x](#a-b)\n\n## 1. A & b\n\n## AB\n",
+            false,
+        ),
+        (
+            "_quarto.yml",
+            "",
+            "[x](#node.js-1.0)\n\n## Node.js 1.0\n",
+            false,
+        ),
+    ] {
+        let dir = tree(&[(name, settings), ("a.md", page)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let verdict = &report.findings[0].verdict;
+        let expected = match fixed {
+            true => matches!(verdict, Verdict::Fix { .. }),
+            false => matches!(verdict, Verdict::Unverified(_)),
+        };
+        assert!(expected, "{name}: {verdict:?}");
+    }
+    // Settings behind a symbolic link are not read, so they may say anything.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = tree(&[("mkdocs.yml", ""), ("config.js", ""), ("y.md", "")]);
+        // The file itself, or the folder that it is in.
+        for (link, target) in [("mkdocs.yml", "mkdocs.yml"), (".vitepress", "")] {
+            let dir = tree(&[("a.md", page)]);
+            symlink(outside.path().join(target), dir.path().join(link)).unwrap();
+            let report = run(dir.path(), options()).await.unwrap();
+            let verdict = &report.findings[0].verdict;
+            assert!(matches!(verdict, Verdict::Unverified(_)), "{link}");
+        }
+        // A page outside is no page of the site.
+        let dir = tree(&[("mkdocs.yml", ""), ("c/d.md", "[x](../out/y/)\n")]);
+        symlink(outside.path(), dir.path().join("c/out")).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+    }
+    // Settings that are not UTF-8 may change the anchors.
+    let dir = tree(&[("a.md", page)]);
+    fs::write(dir.path().join("mkdocs.yml"), b"site_name: caf\xe9\n").unwrap();
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(matches!(report.findings[0].verdict, Verdict::Unverified(_)));
+}
+
+#[tokio::test]
+async fn a_host_of_a_local_network_is_not_requested() {
+    for (url, listed) in [
+        ("http://jenkins/", true),
+        ("http://NAS:8080/x", true),
+        ("https://wiki./x", true),
+        // Written twice, the scheme is taken for a host.
+        ("https://https://a.b/c", false),
+        ("http://www/x", false),
+        // Neither of these is a name.
+        ("http://[::1]/x", false),
+        ("http://2130706433/x", false),
+        ("http://jenkins:PORT/x", false),
+    ] {
+        let verdict = check_one(Options::default(), url).await;
+        let local = matches!(&verdict, Verdict::Unverified(why) if why.contains("without a dot"));
+        assert_eq!(local, listed, "{url}: {verdict:?}");
+    }
+}
+
+/// Text that only starts like a link is not one.
+#[tokio::test]
+async fn only_a_link_that_ends_is_changed() {
+    let s = MockServer::start().await;
+    reply(&s, "/a", moved(301, "/a/")).await;
+    reply(&s, "/a/", ok()).await;
+    let url = format!("{}/a", s.uri());
+    for (after, fixed) in [
+        (")", true),
+        (" )", true),
+        (" \"The title\")", true),
+        (" \"The (new) title\")", true),
+        (" 'see ](x)')", true),
+        ("\n'The title' ).", true),
+        (" (The title)) and (b)", true),
+        ("", false),
+        (" and more text.", false),
+        (" (b)", false),
+        (" \"The title\"", false),
+        (" extra)", false),
+        (" \"The title\" extra)", false),
+        (" \"The | title\")", false),
+        (" (The (new title))", false),
+    ] {
+        for (open, close) in [("", ""), ("<", ">")] {
+            let page = format!("See [x]({open}{url}{close}{after}\n");
+            let report = run(tree(&[("a.md", &page)]).path(), options())
+                .await
+                .unwrap();
+            let verdict = &report.findings[0].verdict;
+            let expected = match fixed {
+                true => matches!(verdict, Verdict::Fix { .. }),
+                false => matches!(verdict, Verdict::Uncertain(_)),
+            };
+            assert!(expected, "{page}: {verdict:?}");
+        }
+    }
+    for page in [
+        // A link in the text of another one leaves the outer one as text.
+        format!("See [a [b](a.md) c]({url}) here.\n"),
+        // So does the end of a cell.
+        format!("| a | b |\n|---|---|\n| [x | y]({url}) |\n"),
+    ] {
+        let report = run(tree(&[("a.md", &page)]).path(), options())
+            .await
+            .unwrap();
+        let verdicts: Vec<_> = report.findings.iter().map(|f| &f.verdict).collect();
+        assert!(
+            matches!(verdicts[..], [Verdict::Uncertain(_)]),
+            "{page}: {verdicts:?}"
+        );
     }
 }

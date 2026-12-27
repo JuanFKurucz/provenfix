@@ -142,6 +142,16 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     let Ok(url) = Url::parse(raw) else {
         return Verdict::Broken("not a valid URL".into());
     };
+    // `http://jenkins/` may work where the reader is. In `https://https://a.b/`
+    // the host is a mistake. `localhost` is blocked below.
+    if let Some(host) = url.domain()
+        && !host.trim_end_matches('.').contains('.')
+        && !["http", "https", "www", "localhost"].contains(&host)
+    {
+        return Verdict::Unverified(
+            "not requested: a host without a dot is a name of a local network".into(),
+        );
+    }
     let chain = match net.probe(&url).await {
         Ok(chain) => chain,
         Err(f @ Failure::Blocked(_)) => return Verdict::Blocked(f.to_string()),

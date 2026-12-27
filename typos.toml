@@ -1,0 +1,4 @@
+# Words in tests that are cut on purpose.
+[default.extend-words]
+caf = "caf"
+wice = "wice"

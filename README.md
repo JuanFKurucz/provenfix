@@ -100,7 +100,8 @@ others may be able to read it. If `fix --write` is stopped, `.provenfix-*` files
 can stay: delete them.
 After applying fixes, run `check` to see what still needs attention.
 
-`git apply` accepts the diff when run from `ROOT`.
+`git apply` accepts the diff when run from `ROOT`. On a terminal, `?` stands for
+characters that cannot be shown, so pipe the diff or save it to apply it.
 
 ### Reading a report
 
@@ -176,7 +177,7 @@ an unstaged fix cannot hide a broken commit.
   link in an unchanged page. Run `provenfix check` for a complete
   working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
-  It treats symlinks and submodules as unavailable targets. With no staged
+  Links to symlinks and into submodules are `UNVERIFIED`. With no staged
   documents it succeeds silently by default. Use `--allow` or `--strict` as needed.
   The root is always the repository, even from a subdirectory.
 - The installer records the executable's absolute path. Keep it in place.
@@ -394,8 +395,12 @@ redirect. **Read the pull request before merging it.**
 
 - A repair is made only in plain text. Before the link and in its paragraph
   there may be nothing that provenfix does not know as plain Markdown, such as
-  HTML tags, comments, braces, `:::`, `$$`, tabs or a line that starts with
-  another sign, and the link has to be written as `[text](address)` or as a
+  HTML tags, comments, braces, `:::`, `$$`, tabs, a line that starts with
+  another sign, or a paragraph that is one word with a sign in it, such as
+  `[code]`, or has only upper case, such as `BEGIN SAMPLE`. A link in a
+  footnote, a link without a text and a page with `draft: true` or the like are
+  left alone too. The link has to be written as
+  `[text](address)` or `[text](address "title")`, up to its `)`, or as a
   definition `[name]: address` that a link in plain text uses. In reST the link
   has to be in text at the margin or in a `.. _name: address` target. Any other repair is
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
@@ -410,7 +415,8 @@ redirect. **Read the pull request before merging it.**
   heading has those words and no other sign, and the wanted name has only ASCII
   letters, digits, `-` and `_`, differs in more than upper and lower case and is
   not in the text of the page. It is never repaired when the path starts with
-  `/`, when the page is a part of others (`_name.md`), in a link to its own page
+  `/`, when the page may be a part of others (`_name.md`, or in a folder such as
+  `includes`, `partials`, `snippets` or `reusables`), in a link to its own page
   on a Sphinx site, or on a site that may use Hexo.
 - Some things leave no sign, and a repair there can be wrong: a page that is
   included by another one in a way that provenfix does not know, a sample that
@@ -434,7 +440,8 @@ redirect. **Read the pull request before merging it.**
   sample, and a Markdown link in the description of an image is shown as text.
   One in an `import` or `export` of MDX may be only a string, if the statement
   starts the page or comes after an empty line. It counts up to the next empty
-  line. None of these is changed, and it is listed as `UNVERIFIED` if it does not
+  line. What looks like a link between `$` or `$$` signs may be part of a formula.
+  None of these is changed, and it is listed as `UNVERIFIED` if it does not
   work. A definition that only an image description uses is treated in the same
   way if it is a local address with an anchor. Any other definition is checked
   like other links.
@@ -450,7 +457,16 @@ redirect. **Read the pull request before merging it.**
   reported and never rewritten. An unclosed comment is read as text. An anchor
   found only in what is taken for a comment is listed as `UNVERIFIED`, and so is
   a link whose web address has `{/* ... */}` in it, which is not requested.
-- In reST only `http` and `https` links are checked.
+- In reST only `http` and `https` links are checked, and not an address with a
+  backslash before it, as in `\http://example.net/ns`.
+- Some links are `UNVERIFIED` when their file is not found: paths that start with
+  `@site/`, `@/`, `~/` or `~@/`, because they may start at the folder of a site,
+  and paths into a submodule that is not checked out, if `.gitmodules` is in the
+  scanned folder. So is a link of an issue or pull request template to another
+  file, when the file or its anchor is not found from its own folder, because
+  GitHub shows the template at another address. Its repair is not suggested either.
+- On a site whose settings are found, `../b/` in `a.md` may be the address of
+  `b.md`. Such a link is `UNVERIFIED` if that file is there, and `BROKEN` if not.
 - A missing target of a link starting with `/` is not reported, because it is
   usually a route of the published site. A missing relative `.html` target with
   no Markdown source is listed as `UNVERIFIED` for the same reason.
@@ -473,6 +489,9 @@ redirect. **Read the pull request before merging it.**
   `.test`, `.example` or `.invalid` are examples. They are neither requested,
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
   checked like any address.
+- A host without a dot, as in `http://jenkins/`, is a name of a local network. A
+  link to one is not requested, and it is listed as `UNVERIFIED`. `www`, and the `https` of
+  `https://https://`, are taken for mistakes and are checked.
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.

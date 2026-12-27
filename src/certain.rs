@@ -11,11 +11,16 @@ use std::ops::Range;
 
 type Doubt = Option<&'static str>;
 
+/// GitHub allows this many open `(` in an address, and the parser one more.
+const MAX_BRACKETS: usize = 32;
+
 /// Lines without an empty line between them.
 #[derive(Debug)]
 struct Block {
     range: Range<usize>,
     doubt: Doubt,
+    /// It has a `|` or a line like `:--`, so each line may be the row of a table.
+    rows: bool,
 }
 
 /// What one reading of a document says about all repairs that touch it.
@@ -30,6 +35,8 @@ pub(crate) struct Page {
     words: HashSet<String>,
     /// The names of the definitions that a link in plain text uses.
     labels: HashSet<String>,
+    /// Where the definitions start. Of two with one name only the first counts.
+    definitions: HashSet<usize>,
 }
 
 impl Page {
@@ -44,16 +51,21 @@ impl Page {
     fn markdown(source: &str) -> Self {
         let bom = strip_bom(source).0;
         let (front, body) = strip_front(source);
-        let (fences, uses) = parse(body, front);
+        let (fences, uses, definitions) = parse(body, front);
         let mut page = Self {
             blocks: Vec::new(),
             unknown: (!plain_front(&source[bom..front], body)).then_some(0),
             headings: HashMap::new(),
             words: HashSet::new(),
             labels: HashSet::new(),
+            definitions,
         };
         let mut at = front;
         let mut previous = "";
+        // The lines since the last empty line, and whether a footnote goes on.
+        let (mut lines, mut footnote) = (0, false);
+        // Whether one of these lines looks like a definition.
+        let mut defined = false;
         for whole in body.split_inclusive('\n') {
             let line = whole.trim_end_matches(['\n', '\r']);
             let start = at;
@@ -67,19 +79,24 @@ impl Page {
                 page.blocks.push(Block {
                     range: start..at,
                     doubt: Some("it is in a code block"),
+                    rows: false,
                 });
                 page.end_block(at);
-                previous = "";
+                (previous, lines, defined) = ("", 0, false);
                 continue;
             }
             if !is_plain(line) {
                 page.unknown.get_or_insert(start);
             }
             if line.trim().is_empty() {
-                previous = "";
+                if lines == 1 && is_mark(previous) {
+                    page.unknown.get_or_insert(start);
+                }
+                (previous, lines, defined) = ("", 0, false);
                 page.end_block(at);
                 continue;
             }
+            footnote = after_marks(line).starts_with("[^") || (footnote && line.starts_with(' '));
             // An item or a heading starts another paragraph.
             if starts_block(line) {
                 page.end_block(start);
@@ -87,7 +104,18 @@ impl Page {
             // A sign that is common in text, but may be a formula or an escape.
             let odd = line.contains(['$', '\\']) || line.matches('`').count() % 2 == 1;
             let doubt = odd.then_some("the paragraph has a sign that may change its meaning");
-            page.add_line(start..at, doubt);
+            let doubt = doubt.or(footnote.then_some("a footnote may not be shown"));
+            // GitHub takes these for text, and what follows them too.
+            let text = after_marks(line).trim_end();
+            let under = line.trim_matches([' ', '>']);
+            defined |= text.contains("]:");
+            let ruled = !under.is_empty() && under.chars().all(|c| c == '-');
+            let text_on_github = ["[ ]", "[x]", "[X]"].contains(&text)
+                || (defined && (ruled || line.matches('(').count() > MAX_BRACKETS));
+            let doubt = doubt.or(text_on_github.then_some("GitHub may show its lines as text"));
+            let aligns = text.contains(":-") || text.contains("-:");
+            let rows = line.contains('|') || (aligns && text.chars().all(|c| ":- ".contains(c)));
+            page.add_line(start..at, doubt, rows);
             page.read_words(line);
             let underline = line.trim_end();
             let is_rule = |c| !underline.is_empty() && underline.chars().all(|x| x == c);
@@ -97,6 +125,7 @@ impl Page {
                 page.add_heading(previous);
             }
             previous = line;
+            lines += 1;
         }
         let known = |(at, name): (usize, String)| {
             let block = page.block_at(at)?;
@@ -119,6 +148,7 @@ impl Page {
             headings: HashMap::new(),
             words: HashSet::new(),
             labels: HashSet::new(),
+            definitions: HashSet::new(),
         };
         let mut at = bom;
         // After `::`, lines that all start with the same sign are code too.
@@ -140,7 +170,7 @@ impl Page {
             let quoted = literal && line.starts_with('`');
             let doubt = (!text && !target || quoted)
                 .then_some("only text at the margin is sure to be prose");
-            page.add_line(start..at, doubt);
+            page.add_line(start..at, doubt, false);
             literal = line.trim_end().ends_with("::") || quoted;
         }
         page
@@ -151,16 +181,22 @@ impl Page {
         self.blocks.push(Block {
             range: at..at,
             doubt: None,
+            rows: false,
         });
     }
 
-    fn add_line(&mut self, line: Range<usize>, doubt: Doubt) {
+    fn add_line(&mut self, line: Range<usize>, doubt: Doubt, rows: bool) {
         match self.blocks.last_mut() {
             Some(block) if block.range.end == line.start => {
                 block.range.end = line.end;
                 block.doubt = block.doubt.or(doubt);
+                block.rows |= rows;
             }
-            _ => self.blocks.push(Block { range: line, doubt }),
+            _ => self.blocks.push(Block {
+                range: line,
+                doubt,
+                rows,
+            }),
         }
     }
 
@@ -199,22 +235,37 @@ impl Page {
         if block.doubt.is_some() || rst {
             return block.doubt;
         }
+        if source[range.clone()].matches('(').count() > MAX_BRACKETS {
+            return Some("GitHub may not read an address with so many brackets");
+        }
         let before = &source[block.range.start..range.start];
-        let before = before.strip_suffix('<').unwrap_or(before);
+        let after = &source[range.end..block.range.end];
+        let (before, after) = match before.strip_suffix('<') {
+            Some(before) => (before, after.strip_prefix('>')),
+            None => (before, Some(after)),
+        };
         if let Some(name) = before.trim_end_matches(' ').strip_suffix("]:") {
             // A label has at most 999 characters.
             let mut last = name.char_indices().rev().take(1000);
             let name = last.find(|(_, c)| *c == '[').and_then(|(at, _)| {
                 let line = name[..at].trim_end_matches(' ');
-                (line.is_empty() || line.ends_with('\n')).then(|| &name[at + 1..])
+                (line.is_empty() || line.ends_with('\n')).then(|| (&name[at + 1..], at))
             });
             return match name {
                 None => Some("the definition is not at the start of its line"),
-                Some(name) => (!self.labels.contains(&label(name)))
+                Some(_) if block.rows => Some("it may be in a table"),
+                Some((_, at)) if !self.definitions.contains(&(block.range.start + at)) => {
+                    Some("it is text there, or another definition has the same name")
+                }
+                Some((name, _)) => (!self.labels.contains(&label(name)))
                     .then_some("no link in plain text uses the definition"),
             };
         }
-        (!is_plain_link(before)).then_some("it is not written as a plain Markdown link")
+        // Some sites end a cell at a `|` in the address too.
+        let plain = !source[range.clone()].contains('|')
+            && is_plain_link(before, block.rows)
+            && after.is_some_and(|after| closes_link(after, block.rows));
+        (!plain).then_some("it is not written as a plain Markdown link")
     }
 
     /// Why `new` may not be what a link to `wanted` in this page means. A second,
@@ -252,14 +303,20 @@ fn letters(text: &str) -> String {
 
 type Fences = Vec<(Range<usize>, bool)>;
 
-/// The fenced code blocks, and the names of the definitions that links use, with
-/// the place of the link. A block is known if it is surely only code: its first
-/// word is a plain name, and this reading finds the same end as the parser.
-fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
+/// The fenced code blocks, the names of the definitions that links use, with the
+/// place of the link, and where the definitions start. A block is known if it is
+/// surely only code: its first word is a plain name, and this reading finds the
+/// same end as the parser.
+fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>, HashSet<usize>) {
     let (mut fences, mut uses) = (Vec::new(), Vec::new());
     // The description of an image shows no link.
     let mut images = 0;
-    for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
+    let parser = Parser::new_ext(body, body_options());
+    let definitions = parser.reference_definitions().iter();
+    let definitions = definitions
+        .map(|(_, def)| def.span.start + offset)
+        .collect();
+    for (event, range) in parser.into_offset_iter() {
         let info = match event {
             Event::Start(Tag::Image { .. }) => {
                 images += 1;
@@ -270,7 +327,10 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
                 continue;
             }
             Event::Start(Tag::Link { id, .. }) if images == 0 && !id.is_empty() => {
-                uses.push((range.start + offset, label(&id)));
+                // Readers see no link in `[][name]`.
+                if !body[range.start + 1..].trim_start().starts_with(']') {
+                    uses.push((range.start + offset, label(&id)));
+                }
                 continue;
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => info,
@@ -290,10 +350,11 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>) {
         let closed = text.contains('\n') && last.len() > 2 && last.chars().all(|c| c == sign);
         fences.push((range.start + offset..range.end + offset, known && closed));
     }
-    (fences, uses)
+    (fences, uses, definitions)
 }
 
-/// Whether the front matter has only simple `key: value` lines. A rule at the
+/// Whether the front matter has only simple `key: value` lines, and none that
+/// keeps the page from being published. A rule at the
 /// start of the text may be the start of one that was not understood.
 fn plain_front(front: &str, body: &str) -> bool {
     let front = front.trim_end();
@@ -307,6 +368,19 @@ fn plain_front(front: &str, body: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_-\"'".contains(c))
     };
+    let unpublished = |line: &str| {
+        let line = line.to_ascii_lowercase().replace([' ', '"', '\''], "");
+        [
+            "draft:true",
+            "unlisted:true",
+            "hidden:true",
+            "private:true",
+            "published:false",
+            "publish:false",
+        ]
+        .iter()
+        .any(|setting| line.starts_with(setting))
+    };
     let lines: Vec<&str> = front.lines().map(str::trim_end).collect();
     let [first, inner @ .., last] = lines.as_slice() else {
         return false;
@@ -317,6 +391,26 @@ fn plain_front(front: &str, body: &str) -> bool {
         && inner
             .iter()
             .all(|line| line.is_empty() || line.starts_with([' ', '-', '#']) || key(line))
+        && !inner.iter().any(|line| unpublished(line))
+}
+
+/// Whether a paragraph of one line may be the start of a sample, as `[code]` or
+/// `BEGIN SAMPLE`: it is a word with a sign in it, or it has no lower case letter.
+fn is_mark(line: &str) -> bool {
+    let text = line.trim();
+    let bare = text.trim_end_matches(['.', ':', ',', '!', '?']);
+    let sign = !text.contains(' ') && bare.contains(|c: char| !c.is_ascii_alphabetic());
+    let upper = !text.contains(|c: char| c.is_ascii_lowercase());
+    // Some languages have neither spaces nor lower case.
+    text.is_ascii()
+        && (sign || upper)
+        && text.contains(|c: char| c.is_ascii_alphabetic())
+        && after_marks(text) == text
+        && heading(text).is_none()
+        && !text.starts_with("http")
+        && !text.contains(['|', '<'])
+        && !text.contains("](")
+        && !text.contains("][")
 }
 
 /// The text after the marks of quotes, lists and tasks.
@@ -414,9 +508,35 @@ fn is_plain(line: &str) -> bool {
         && !signs.iter().any(|sign| line.contains(sign))
 }
 
+/// Whether the text after an address is the end of a link: `)`, or a title and `)`.
+/// With `rows`, it has to be on the same line.
+fn closes_link(after: &str, rows: bool) -> bool {
+    let rest = after.trim_start();
+    let title = rest.len() < after.len();
+    let end = match rest.chars().next() {
+        Some(quote @ ('"' | '\'')) if title => Some(quote),
+        Some('(') if title => Some(')'),
+        _ => None,
+    };
+    let rest = match end {
+        None => rest,
+        Some(end) => match rest[1..].split_once(end) {
+            // In a table a `|` ends the cell, and the link with it.
+            Some((title, rest))
+                if !title.contains(['\\', '|']) && !(end == ')' && title.contains('(')) =>
+            {
+                rest.trim_start()
+            }
+            _ => return false,
+        },
+    };
+    let read = &after[..after.len() - rest.len()];
+    rest.starts_with(')') && !(rows && read.contains('\n'))
+}
+
 /// Whether the text before an address, from the start of its paragraph, ends in
-/// `[text](`, and not in the start of an image.
-fn is_plain_link(before: &str) -> bool {
+/// `[text](`, and not in the start of an image. With `rows`, on a single line.
+fn is_plain_link(before: &str, rows: bool) -> bool {
     let Some(text) = before.strip_suffix("](") else {
         return false;
     };
@@ -426,11 +546,38 @@ fn is_plain_link(before: &str) -> bool {
         match c {
             ']' => depth += 1,
             '[' => depth -= 1,
+            // In a table it ends the cell, and the link with it.
+            '|' => return false,
+            '\n' if rows => return false,
             _ => {}
         }
         if depth == 0 {
-            return !text[..at].ends_with('!');
+            // Readers see no link without a text.
+            return !text[..at].ends_with('!') && !text[at + 1..].trim().is_empty();
+        }
+        // With a link inside, the outer one is only text. An image may be inside.
+        if c == '[' && !text[..at].ends_with('!') {
+            return false;
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_in_an_address_may_end_a_cell() {
+        for (url, plain) in [
+            ("https://a.example/b", true),
+            ("https://a.example/b|c", false),
+        ] {
+            let source = format!("See [x](<{url}>) here.\n");
+            let at = source.find(url).unwrap();
+            let doubt =
+                Page::new(&source, false).doubt_of_place(&source, &(at..at + url.len()), false);
+            assert_eq!(doubt.is_none(), plain, "{url}: {doubt:?}");
+        }
+    }
 }

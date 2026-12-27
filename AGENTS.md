@@ -20,8 +20,9 @@ the committed lockfile. There is no npm, Python or mobile build step.
 ## Verification and handoff
 
 Run `bash scripts/check.sh` from the repository root on Linux. Run
-`bash scripts/check.sh supply-chain` separately on a local runner with
-advisory data. See [the check prerequisites and local CI policy](CONTRIBUTING.md#checks).
+`bash scripts/check.sh supply-chain` separately with advisory data. GitHub
+Actions runs both on every pull request and on `main`. See
+[the checks](CONTRIBUTING.md#checks).
 
 Report the revision, commands, outcomes and first failing step. Preserve a
 failing property input and seed if available. A timeout, missing tool or

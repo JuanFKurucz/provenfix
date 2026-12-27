@@ -1,11 +1,10 @@
 //! Applies proven fixes. Only the bytes of each link change; line endings,
 //! byte order marks and everything else stay as they were.
 
-use crate::check::still_proven;
+use crate::check::{Cache, still_proven};
 use crate::report::clean;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -77,7 +76,12 @@ pub fn diff(changes: &[Change<'_>]) -> String {
     changes
         .iter()
         .map(|c| {
-            TextDiff::from_lines(c.before, c.after.as_str())
+            // Git does not end a line at a lone carriage return.
+            let before: Vec<_> = c.before.split_inclusive('\n').collect();
+            let after: Vec<_> = c.after.split_inclusive('\n').collect();
+            TextDiff::configure()
+                .newline_terminated(true)
+                .diff_slices(&before, &after)
                 .unified_diff()
                 .header(&diff_path("a/", c.file), &diff_path("b/", c.file))
                 .to_string()
@@ -115,11 +119,11 @@ fn diff_path(prefix: &str, path: &Path) -> String {
 /// the last moment stays as it is, and the error names the files.
 pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
     let root = root.canonicalize()?;
-    let mut anchors = HashMap::new();
+    let mut cache = Cache::default();
     for change in changes {
         let path = root.join(change.file);
         for (url, new) in &change.fixes {
-            if !still_proven(&root, &path, url, new, &mut anchors) {
+            if !still_proven(&root, &path, url, new, &mut cache) {
                 return Err(changed(change.file, &format!(": the target of {url}")));
             }
         }
@@ -266,5 +270,29 @@ mod tests {
             ["new", "saved meanwhile", "new"]
         );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    }
+
+    /// `similar` ends a line at a lone carriage return and Git does not.
+    #[test]
+    fn the_patch_of_a_line_with_a_carriage_return_applies() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "a\n\nold line\rstill the same git line\n[x](old)\r\nend";
+        let after = before.replace("(old)", "(new)");
+        fs::write(dir.path().join("a.md"), before).unwrap();
+        let patch = diff(&[Change {
+            file: Path::new("a.md"),
+            before,
+            after: after.clone(),
+            fixes: Vec::new(),
+        }]);
+        fs::write(dir.path().join("p.diff"), patch).unwrap();
+        let applied = std::process::Command::new("git")
+            .args(["-c", "core.autocrlf=false", "apply", "p.diff"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(applied.status.success(), "{applied:?}");
+        let now = fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(now, after);
     }
 }

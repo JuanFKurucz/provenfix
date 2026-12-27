@@ -78,6 +78,15 @@ async fn unknown_text_before_a_link_leaves_it_alone() {
         "Costs $5, see ",
         "A \\\\ sign, see ",
         "An open ` sign, see ",
+        // A line that may be the start of a sample.
+        "BEGIN-SAMPLE\n\n",
+        "[code]\n\n",
+        "Text.\n\nSTART OF SAMPLE\n\n",
+        // Readers may not see the page, or a footnote.
+        "---\ntitle: a\ndraft: true\n---\n\n",
+        "---\nPublished: \"false\"\n---\n\n",
+        "[^1]: ",
+        "[^1]: Text.\n\n    ",
     ] {
         for name in ["a.md", "a.mdx"] {
             // One link to its own page, and one to a page that is plain.
@@ -115,10 +124,18 @@ async fn plain_pages_are_repaired() {
         "Run `x` and see ",
         "[![CI](https://a.example/b.svg)](https://a.example/)\n\n",
         "![shot](https://a.example/b.png)\n\n",
+        "[![CI][badge]][ci]\n\n",
         "Imported from\nfrom here.\n\n",
         "- costs $5\n- ",
         "\u{1f680} Start: ",
         "Texto en espa\u{f1}ol, ",
+        "---\ndraft: false\n---\n\n",
+        "\u{4f7f}\u{7528}\u{65b9}\u{6cd5}\n\n",
+        "[site](https://a.example/)\n\n",
+        "First\n\n",
+        "Example:\n\n",
+        "# API\n\nTEXT IN\ntwo lines.\n\n",
+        "[^1]: Text.\n\nMore, ",
     ] {
         for link in ["[x](#Set_up)", "[x](b.md#Set_up)", "[a\nb](#Set_up)"] {
             let page = format!("{before}{link} here.{HEADING}");
@@ -142,6 +159,44 @@ async fn plain_pages_are_repaired() {
         left.push(after.into());
     }
     assert!(left.is_empty(), "{}", left.join("\n----\n"));
+}
+
+#[tokio::test]
+async fn a_link_that_readers_do_not_see_is_not_changed() {
+    for page in [
+        "[](#Set_up)",
+        "[ ](#Set_up)",
+        "See [][y]\n\n[y]: #Set_up",
+        "Some text.[^1]\n\n[^1]: See [x][y].\n\n[y]: #Set_up",
+    ] {
+        let report = check(&[("a.md", &format!("{page}{HEADING}"))]).await;
+        assert_eq!(labels(&report), ["UNCERTAIN"], "{page}");
+    }
+}
+
+/// The anchor may be in a page that includes this one, or that this one includes.
+#[tokio::test]
+async fn a_page_that_may_be_joined_with_another_is_not_changed() {
+    let link = format!("[x](#Set_up){HEADING}");
+    for name in [
+        "includes/a.md",
+        "docs/_partials/a.md",
+        "docs/_reusables/a.md",
+        "Snippets/b/a.md",
+    ] {
+        let report = check(&[(name, &link)]).await;
+        assert_eq!(labels(&report), ["UNVERIFIED"], "{name}");
+        let other = format!("[x]({name}#Set_up)\n");
+        let report = check(&[("b.md", &other), (name, HEADING)]).await;
+        assert_eq!(labels(&report), ["UNCERTAIN"], "{name}");
+    }
+    let page = format!("[p](p.md ':type=markdown :include')\n\n{link}");
+    let report = check(&[("a.md", &page), ("p.md", "x\n")]).await;
+    assert_eq!(labels(&report), ["UNVERIFIED"]);
+    let report = check(&[("docs/includes.md", &link)]).await;
+    assert_eq!(labels(&report), ["FIX"]);
+    let code = "Uses `std::include_str!` here.\n\n[x](#gone)\n";
+    assert_eq!(labels(&check(&[("a.md", code)]).await), ["BROKEN"]);
 }
 
 /// The place is plain, but the anchor may not be the right one.
@@ -357,6 +412,91 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         ("a.md", "UNCERTAIN", "[y]: URL\n[z]: /\n\nSee [y][z].\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\n>     [x][y]\n"),
+        // Below text, a line like a definition is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\nMore text\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "FIX",
+            "See [x][y].\n\n# Links\n[z]: mailto:a \"A title\"\n[y]: URL\n",
+        ),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n=====\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n---\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n***\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n---  \n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nLinks\n--\n[y]: URL\n"),
+        ("a.md", "FIX", "See [x][y].\n\nText.\n\n* * *\n[y]: URL\n"),
+        (
+            "a.md",
+            "FIX",
+            "See [x][y].\n\nFirst\nSecond\n---\n[y]: URL\n",
+        ),
+        // Of two definitions with one name only the first counts.
+        ("a.md", "FIX", "See [x][y].\n\n[y]: URL\n\n[y]: mailto:a\n"),
+        ("a.md", "", "See [x][y].\n\n[y]: mailto:a\n\n[y]: URL\n"),
+        // A definition has a name, so the line above is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[]: /\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n***\n===\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // GitHub needs a space after an empty task, so this is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n- [ ]\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // With no text above it, `---` is text on GitHub.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[z]: mailto:a\n---\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // The lines above a table are text on GitHub.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[y]: URL\n| a | b |\n|---|---|\n\n[y]: mailto:a\n",
+        ),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[y]: URL\n:--\n\n[y]: mailto:a\n",
+        ),
+        ("a.md", "UNCERTAIN", "Head\n:--\n[x\ny](URL)\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[a\nb]: mailto:a\n---\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // The line above is text, because an address has no spaces.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n[z]: some words \"here\"\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // Without a text above it, `===` is text.
+        (
+            "a.md",
+            "UNCERTAIN",
+            "See [x][y].\n\n===\n[y]: URL\n\n[y]: mailto:a\n",
+        ),
+        // Without a `|` at the ends, each line is a row too.
+        ("a.md", "UNCERTAIN", "a | b\n--|--\n[x\ny](URL) | d\n"),
+        (
+            "a.md",
+            "UNCERTAIN",
+            "a | b\n--|--\nc | [x](URL\n\"title\") | d\n",
+        ),
+        ("a.md", "FIX", "a | b\n--|--\nc | [x](URL)\n"),
         ("a.md", "UNCERTAIN", "> See [x][y].\n>\n> [y]: URL\n"),
         ("a.md", "UNCERTAIN", "[y]: URL\n\nCosts $5, see [x][y].\n"),
         ("a.md", "FIX", "[y]: URL\n\nRun `x`, see [x][y].\n"),
@@ -423,7 +563,74 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             wrong.push(report.render());
         }
     }
+    // Many links on one line are an ordinary list.
+    let dir = tree(&[(
+        "a.md",
+        &format!("{}\n", format!("[a]({base}/a) ").repeat(40)),
+    )]);
+    let options = Options {
+        allow_loopback_for_tests: true,
+        host_interval: Duration::ZERO,
+        ..Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    assert_eq!(labels(&report), ["FIX"; 40]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n----\n"));
+}
+
+/// The first line of each address moved, but the address goes on below it. The
+/// last page has a whole address, so the repair does run.
+#[tokio::test]
+async fn half_an_address_is_never_written() {
+    let server = MockServer::start().await;
+    let half = format!("{}/a", server.uri());
+    Mock::given(wiremock::matchers::path("/a"))
+        .respond_with(ResponseTemplate::new(301).insert_header("location", format!("{half}/")))
+        .mount(&server)
+        .await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let pages: Vec<_> = [
+        ".. _x: URL\n   :8080/path:\n",
+        ".. _x: URL\n   /d\n",
+        ".. _x:\n   URL\n   /d\n",
+        ".. _x:\n   /go?to=\n   URL\n",
+        "__ URL\n   /d\n",
+        "a. __ URL\n      /d\n",
+        "a. __\n   URL\n   /d\n",
+        ".. image:: URL\n   /d.png\n",
+        ".. image :: URL\n   /d.png\n",
+        ".. |x|  image :: URL\n   /d.png\n",
+        ".. |x|\n   image:: URL\n   /d.png\n",
+        ".. figure::\n   URL\n   /d.png\n",
+        ".. subfigure::\n   URL\n   /d.png\n",
+        "\u{2022} .. image:: URL\n     /d.png\n",
+        ".. image:: x.png\n   :target: URL\n      /d\n",
+        ".. image:: x.png\n   :target:\n      URL\n      /d\n",
+        ".. _x: URL\n",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, page)| (format!("{n}.rst"), page.replace("URL", &half)))
+    .collect();
+    let files: Vec<_> = pages.iter().map(|(n, p)| (&**n, &**p)).collect();
+    let dir = tree(&files);
+    let options = Options {
+        allow_loopback_for_tests: true,
+        backoff: Duration::from_millis(1),
+        host_interval: Duration::ZERO,
+        ..Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+    let ((whole, page), halves) = pages.split_last().unwrap();
+    assert_eq!(read(whole), page.replace(&half, &format!("{half}/")));
+    for (name, page) in halves {
+        assert_eq!(&read(name), page, "{}", report.render());
+    }
 }
 
 /// A page is read once for all of its repairs.

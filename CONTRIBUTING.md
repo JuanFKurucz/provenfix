@@ -12,13 +12,14 @@
 
 Run the card verification command from the checkout root before merging.
 Use Linux with stable Rust (1.88 or newer),
-rustfmt, Clippy, Bash, Git, ShellCheck and symlink support.
+rustfmt, Clippy, Bash, Git, ShellCheck, [typos](https://github.com/crate-ci/typos)
+1.53 and symlink support.
 
 ```sh
 bash scripts/check.sh
 ```
 
-This runs formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
+This runs the spelling check, formatting, Clippy, tests, rustdoc with warnings denied, ShellCheck,
 the offline demo, real commits in a temporary repository and the Action test
 against a local Git remote. With locked crates already cached, set
 `CARGO_NET_OFFLINE=true` for this job. Give concurrent
@@ -31,11 +32,10 @@ It requires cargo-deny, cargo-audit and access to current advisory data.
 bash scripts/check.sh supply-chain
 ```
 
-The central local CI runner publishes `local/ci-pr` for eligible pull
-requests into `main` and `local/ci-main` for `main`. Before merging, verify
-the local CI result and the independent review against the current PR head.
-GitHub Actions runs no checks on its own. Keep development checks local and
-leave publication of CI statuses to the central runner. The label `try-action`
+GitHub Actions runs both commands on every pull request and on `main`. A pull
+request from outside the project waits for a maintainer, who reads it before
+allowing the run. Before merging, verify that the run and the independent review
+belong to the current head of the pull request. The label `try-action`
 on a pull request runs the Action once in preview, on a page made for the trial.
 It runs the code of that pull request, so read it first. The label does nothing
 on a pull request from a fork. To run it again, remove the label and add it back.

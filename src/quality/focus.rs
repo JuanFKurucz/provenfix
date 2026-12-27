@@ -4,7 +4,7 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
     if !is_suite(file) {
         return;
     }
-    let mut js = Tokens(&file.text);
+    let mut js = Tokens(&file.text, false, false);
     let mut previous = "";
     let mut line = 1;
     loop {
@@ -96,8 +96,11 @@ fn focused(word: &str, mut js: Tokens<'_>) -> bool {
     }
 }
 
+/// The rest of the text, and whether `/` divides there. After signs and words that
+/// need a value it opens a regular expression. Last, whether a `.` came before: in
+/// `x.in / 2` the word is a name.
 #[derive(Clone, Copy)]
-struct Tokens<'a>(&'a str);
+struct Tokens<'a>(&'a str, bool, bool);
 
 impl<'a> Tokens<'a> {
     // Return only the opening delimiter of a literal. Never inspect its contents as code.
@@ -110,6 +113,29 @@ impl<'a> Tokens<'a> {
                 self.0 = rest.split_once("*/").map_or("", |(_, tail)| tail);
             } else {
                 break;
+            }
+        }
+        let divides = std::mem::replace(&mut self.1, true);
+        let member = std::mem::replace(&mut self.2, false);
+        if self.0.starts_with('/') && !divides {
+            let (mut escaped, mut class) = (false, false);
+            let end = self.0[1..]
+                .chars()
+                .take_while(|&c| c != '\n')
+                // shortcut: a longer one is read as a division. It keeps a line of
+                // many signs fast, so raise it only a little.
+                .take(500)
+                .scan(1, |at, c| {
+                    *at += c.len_utf8();
+                    let last = c == '/' && !escaped && !class;
+                    class = !escaped && c == '[' || class && (escaped || c != ']');
+                    escaped = !escaped && c == '\\';
+                    Some((last, *at))
+                })
+                .find_map(|(last, at)| last.then_some(at));
+            if let Some(end) = end {
+                self.0 = &self.0[end..];
+                return "/";
             }
         }
         let mut chars = self.0.chars();
@@ -138,6 +164,37 @@ impl<'a> Tokens<'a> {
         };
         let (token, rest) = self.0.split_at(end);
         self.0 = rest;
+        self.2 = token == ".";
+        if member && identifier(first) {
+            return token;
+        }
+        // Others, such as `}` and `<`, also come before `/` in JSX.
+        self.1 = !matches!(
+            token,
+            "(" | ","
+                | "="
+                | ":"
+                | "["
+                | "&"
+                | "|"
+                | "?"
+                | "{"
+                | ";"
+                | "return"
+                | "typeof"
+                | "case"
+                | "in"
+                | "of"
+                | "delete"
+                | "void"
+                | "throw"
+                | "else"
+                | "do"
+                | "await"
+                | "yield"
+        ) && !(token == "!" && !divides)
+            // The end of `=>`.
+            && !(token == ">" && !divides);
         token
     }
 }
@@ -175,6 +232,34 @@ describe.only("suite", () => {
             issues.iter().map(|i| i.line).collect::<Vec<_>>(),
             [2, 3, 5, 6, 6]
         );
+    }
+
+    #[test]
+    fn a_quote_in_a_regular_expression_opens_no_string() {
+        for text in [
+            "expect(x).toMatch(/don't/);\ntest.only('x', run);",
+            "const a = s => /it's/.test(s);\ntest.only('x', run);",
+            "const a = /[/'\"]\\/`/g;\ntest.only('x', run);",
+            "const a = b / c; const d = 'e' / 2;\ntest.only('x', run);",
+            "i++ / 2; const s = \"a/b\";\ntest.only('x', run);",
+            "const a = b! / 2; const s = \"a/b\";\ntest.only('x', run);",
+            "const a = b!/2; const s = \"a/b\";\ntest.only('x', run);",
+            "const n = x.in / 2; const s = \"a/b\";\ntest.only('x', run);",
+            "if (!/don't/.test(s)) {}\ntest.only('x', run);",
+            "const a = ! /don't/.test(s);\ntest.only('x', run);",
+            "r(<Input v={v} /><Link to=\"/home\">x</Link>);\ntest.only('x', run);",
+            "r(<p>x</p> <img src=\"/a.png\" />);\ntest.only('x', run);",
+        ] {
+            assert_eq!(findings("a.test.js", text).len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_open_signs_is_read_in_linear_time() {
+        let text = format!("{}\ntest.only('x', run);", "=/[".repeat(100_000));
+        let start = std::time::Instant::now();
+        assert_eq!(findings("a.test.js", &text).len(), 1);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]
