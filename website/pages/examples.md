@@ -6,7 +6,7 @@ description: "Broken links that provenfix reports in real open source projects, 
 
 Links in real projects that provenfix reports. Under each one is what it reports for a page with only that link, without the line of totals.
 
-In these three, a person looked for the right address, and the project reviewed and merged the change.
+In these four, the new address did not come from provenfix. The project reviewed and merged the change.
 
 ## PyCryptodome
 
@@ -26,6 +26,23 @@ NOTE classic.rst:1
 A tool that only looks for errors would accept this link. provenfix says where it goes and does not rewrite it.
 
 **Merged on 26 December 2026:** [Legrandin/pycryptodome, pull request 1015](https://github.com/Legrandin/pycryptodome/pull/1015)
+
+## Redux
+
+Two links in the docs opened a 404 page. A rule of typescript-eslint moved to another file, and a podcast episode got another address.
+
+```text
+BROKEN PriorArt.md:1
+  https://changelog.com/187
+  https://changelog.com/187 -> 404
+```
+
+```diff
+-[Changelog episode 187](https://changelog.com/187)
++[Changelog episode 187](https://changelog.com/podcast/187)
+```
+
+**Merged on 27 December 2026:** [reduxjs/redux, pull request 4987](https://github.com/reduxjs/redux/pull/4987)
 
 ## react-admin
 

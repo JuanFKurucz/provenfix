@@ -14,7 +14,7 @@ NOTE classic.rst:1
   moved permanently, not rewritten: the new address is not shown to be the same page
 ```
 
-[The fix was merged on 26 December 2026.](https://github.com/Legrandin/pycryptodome/pull/1015) provenfix saw the redirect. A person saw that the page was wrong and chose the new address.
+[The fix was merged on 26 December 2026.](https://github.com/Legrandin/pycryptodome/pull/1015) provenfix saw the redirect. It did not find the new address.
 
 ## It shows the change and the reason
 
@@ -38,7 +38,7 @@ A repair can still be wrong, so read the diff before you apply it. [What it can 
 
 ## Links it reports, fixed in real projects
 
-In each one provenfix reports the link and a person found the right address. The projects reviewed and merged the change.
+In each one provenfix reports the link. The new address did not come from provenfix. The projects reviewed and merged the change.
 
 - PyCryptodome: a standard on encryption led to one on solar power. [Pull request 1015](https://github.com/Legrandin/pycryptodome/pull/1015)
 - react-admin: a space where the address has an underscore. [Pull request 11552](https://github.com/marmelab/react-admin/pull/11552)
