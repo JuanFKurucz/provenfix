@@ -126,6 +126,8 @@ pub(super) struct Index {
     // An executable-bit change counts as a staged change even with the same blob.
     files: HashMap<PathBuf, (String, bool)>,
     directories: HashSet<PathBuf>,
+    /// Symbolic links and submodules.
+    others: HashSet<PathBuf>,
     reader: RefCell<Option<Batch>>,
 }
 
@@ -153,6 +155,7 @@ impl Index {
     fn parse(entries: &[u8], committed: bool) -> Result<Self, Error> {
         let mut files = HashMap::new();
         let mut directories = HashSet::new();
+        let mut others = HashSet::new();
         for record in entries.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             let tab = record
                 .iter()
@@ -175,20 +178,26 @@ impl Index {
                 return Err("invalid Git object ID".into());
             }
             // Symlink blobs and submodules are not regular documents or targets.
-            if !matches!(mode, Some("100644" | "100755")) {
-                continue;
-            }
-            let file = path(&record[tab + 1..])?;
+            let regular = matches!(mode, Some("100644" | "100755"));
+            let file = match path(&record[tab + 1..]) {
+                Err(_) if !regular => continue,
+                file => file?,
+            };
             for parent in file.ancestors().skip(1) {
                 if !directories.insert(parent.to_owned()) {
                     break;
                 }
+            }
+            if !regular {
+                others.insert(file);
+                continue;
             }
             files.insert(file, (oid.to_owned(), mode == Some("100755")));
         }
         Ok(Self {
             files,
             directories,
+            others,
             reader: RefCell::default(),
         })
     }
@@ -219,6 +228,16 @@ impl Index {
 
     pub(super) fn contains(&self, path: &Path) -> bool {
         self.is_file(path) || self.directories.contains(path)
+    }
+
+    /// Whether the path is, or is below, an entry that is not a regular file.
+    pub(super) fn excludes(&self, path: &Path) -> bool {
+        // From the top, because a link can have any number of folders.
+        let parts: Vec<_> = path.ancestors().collect();
+        let mut parts = parts.into_iter().rev();
+        parts
+            .find(|part| !self.directories.contains(*part))
+            .is_some_and(|part| self.others.contains(part))
     }
 
     pub(super) fn is_file(&self, path: &Path) -> bool {
