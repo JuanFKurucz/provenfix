@@ -499,6 +499,47 @@ async fn a_new_address_with_an_unclear_answer_is_named() {
         let named = why.ends_with(&format!("; the new address: answered {status}"));
         assert_eq!(named, status != 404, "{why}");
     }
+    api.reset().await;
+    get("/repos/old/tool")
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .mount(&api)
+        .await;
+    let report = run(dir.path(), options()).await.unwrap();
+    assert!(
+        report
+            .render()
+            .contains("GitHub API answer names no repository")
+    );
+}
+
+#[tokio::test]
+async fn a_success_without_the_page_is_named() {
+    let s = MockServer::start().await;
+    let answer = |verb, name, status| {
+        Mock::given(method(verb))
+            .and(path(name))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&s)
+    };
+    for verb in ["HEAD", "GET"] {
+        answer(verb, "/accepted", 202).await;
+    }
+    // Only an answer to `GET` counts.
+    answer("HEAD", "/page", 202).await;
+    answer("GET", "/page", 200).await;
+    let links = format!("[x]({0}/accepted)\n[y]({0}/page)\n", s.uri());
+    let report = run(tree(&[("a.md", &links)]).path(), options())
+        .await
+        .unwrap();
+    assert_eq!(report.findings.len(), 1, "{}", report.render());
+    let Verdict::Notice(why) = &report.findings[0].verdict else {
+        panic!("{:?}", report.findings[0].verdict);
+    };
+    assert!(
+        why.starts_with("answered without showing the page: "),
+        "{why}"
+    );
+    assert!(why.ends_with("/accepted -> 202"), "{why}");
 }
 
 #[tokio::test]

@@ -227,8 +227,9 @@ if [ "$diff_status" -eq 0 ]; then
     found=0
     [ ! -s "$old" ] || safe_git grep --quiet --text --fixed-strings -f "$old" || found=$?
     # A site that is down counts as broken, but its earlier repair may be valid.
-    # So may one that needs an answer of the GitHub API, or of https.
-    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|https was not compared: |(GitHub API|the new address): (timed out|redirect loop|not requested|not checked|answered)'
+    # So may one that needs an answer of the GitHub API, or of https, or whose
+    # host shows another page for now.
+    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|https was not compared: |without showing the page|login or error page|(GitHub API|the new address): (timed out|redirect loop|not requested|not checked|answered|host resolves|address is not)'
     [ "$found" -eq 1 ] || ! grep -Eq "$no_answer" "$report" ||
       die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||

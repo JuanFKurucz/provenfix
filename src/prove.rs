@@ -218,7 +218,7 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     }
 
     match status {
-        200..=299 => match rejected {
+        200 => match rejected {
             Some(why) => Verdict::Notice(noted(format!(
                 "moved permanently, not rewritten: {why}: {}",
                 chain.trace(raw)
@@ -227,6 +227,11 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
             None if api_note.is_some() => Verdict::Notice(noted("redirects elsewhere".into())),
             None => Verdict::Ok,
         },
+        // Some hosts send a 202 to a program, without the page.
+        201..=299 => Verdict::Notice(noted(format!(
+            "answered without showing the page: {}",
+            chain.trace(raw)
+        ))),
         404 | 410 => Verdict::Broken(noted(chain.trace(raw))),
         _ => Verdict::Unverified(noted(chain.trace(raw))),
     }

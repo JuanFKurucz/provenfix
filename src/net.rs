@@ -520,14 +520,14 @@ impl Net {
         }
     }
 
-    /// `HEAD` first. Errors and permanent redirects are confirmed with `GET`.
+    /// `HEAD` first. All but a 200 is confirmed with `GET`, and so is a permanent
+    /// redirect.
     /// A host that did not answer, or is rate limiting, is not asked a second
     /// way.
     pub async fn probe(&self, url: &Url) -> Result<Chain, Failure> {
         match self.follow(Method::HEAD, url).await {
             Ok(chain)
-                if chain.status() == 429
-                    || (chain.response.status().is_success() && !chain.could_prove()) =>
+                if chain.status() == 429 || (chain.status() == 200 && !chain.could_prove()) =>
             {
                 Ok(chain)
             }

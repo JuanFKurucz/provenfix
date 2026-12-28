@@ -336,6 +336,10 @@ for reason in \
   'HTTP 404; GitHub API: not checked: the run reached its time limit' \
   'HTTP 404; the new address: not checked: the run reached its time limit' \
   'HTTP 404; the new address: answered 503' \
+  'HTTP 404; GitHub API: host resolves to a non-public address' \
+  'HTTP 404; GitHub API answer names no repository' \
+  'answered without showing the page: http://a.example/ -> 202' \
+  'moved permanently, not rewritten: it redirects to what looks like a login or error page' \
   '200, but https was not compared: timed out or connection broke off' \
   '200, but https was not compared: answered 429'; do
   : >"$GH_LOG"
