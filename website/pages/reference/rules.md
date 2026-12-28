@@ -1,3 +1,7 @@
+---
+description: "Every rule of provenfix quality, with its ID and what it finds."
+---
+
 # Quality rules
 
 *Made from `provenfix quality --list-rules` by `website/reference.py`.*
