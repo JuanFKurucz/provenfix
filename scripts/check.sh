@@ -17,6 +17,7 @@ case "${1:-test}" in
     run cargo test --locked --no-fail-fast
     RUSTDOCFLAGS="-D warnings" run cargo doc --locked --no-deps
     run shellcheck scripts/*.sh
+    run node --test website/test-webmcp.mjs
     run bash scripts/demo-offline.sh "$CARGO_TARGET_DIR/debug/provenfix"
     run bash scripts/demo-quality.sh "$CARGO_TARGET_DIR/debug/provenfix"
     run bash scripts/test-pre-commit.sh "$CARGO_TARGET_DIR/debug/provenfix"
