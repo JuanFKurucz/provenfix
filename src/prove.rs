@@ -404,7 +404,7 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
     let mut evidence = Vec::new();
     if !full_name.eq_ignore_ascii_case(&old) {
         let Some((owner, name)) = full_name.split_once('/') else {
-            return Ok(None);
+            return Err("GitHub API answer names no repository".into());
         };
         if !plain_segment(owner) || !plain_segment(name) {
             return Ok(None);
@@ -517,13 +517,17 @@ mod tests {
         page("/404", ResponseTemplate::new(404)).await;
         page("/410", ResponseTemplate::new(410)).await;
         page("/301", ResponseTemplate::new(301)).await;
+        page("/202", ResponseTemplate::new(202)).await;
         let late = ResponseTemplate::new(200).set_delay(Duration::from_secs(60));
         page("/late", late).await;
-        let net = Net::new(Options {
+        let options = Options {
             allow_loopback_for_tests: true,
             backoff: Duration::ZERO,
-            timeout: Duration::from_millis(500),
             ..Options::default()
+        };
+        let net = Net::new(Options {
+            timeout: Duration::from_millis(500),
+            ..options.clone()
         })
         .unwrap();
         let plain = Url::parse(&server.uri()).unwrap();
@@ -533,6 +537,7 @@ mod tests {
             ("/late", Err(Failure::Timeout)),
             ("/403", Err(Failure::Unclear(403))),
             ("/301", Err(Failure::BadRedirect)),
+            ("/202", Err(Failure::Unclear(202))),
             ("/404", Ok(None)),
             ("/410", Ok(None)),
         ] {
@@ -540,12 +545,14 @@ mod tests {
             assert_eq!(compare(&net, &plain, &secure).await, expected, "{name}");
         }
         // Nothing listens there. `http` answered a moment ago, so for `http` that
-        // is no answer, and for `https` it means that there is none.
+        // is no answer, and for `https` it means that there is none. Windows needs
+        // two seconds to say so, hence the usual timeout.
+        let patient = Net::new(options).unwrap();
         let gone = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
         let gone = Url::parse(&format!("http://{}", gone.unwrap())).unwrap();
-        let no_http = compare(&net, &gone, &plain).await;
+        let no_http = compare(&patient, &gone, &plain).await;
         assert_eq!(no_http, Err(Failure::Unreachable));
-        assert_eq!(compare(&net, &plain, &gone).await, Ok(None));
+        assert_eq!(compare(&patient, &plain, &gone).await, Ok(None));
         // The first answer asks for a pause, so `https` is not requested.
         let pause = ResponseTemplate::new(429).insert_header("retry-after", "3600");
         page("/pause", pause).await;

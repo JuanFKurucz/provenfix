@@ -204,11 +204,11 @@ impl Chain {
         self.response.status().as_u16()
     }
 
-    /// Refuses an answer that says nothing about the page, by the same rule as
-    /// the verdict of a link.
+    /// Refuses an answer that says nothing about the page. A 202 can be one: some
+    /// hosts send it, without the page, to a program.
     pub(crate) fn settled(self) -> Result<Self, Failure> {
         match self.status() {
-            200..=299 | 404 | 410 => Ok(self),
+            200 | 404 | 410 => Ok(self),
             status => Err(Failure::Unclear(status)),
         }
     }
