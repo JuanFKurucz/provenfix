@@ -1,0 +1,27 @@
+# provenfix
+
+> Free command-line tool that finds broken links in Markdown, MDX and reStructuredText documentation, and links that moved. It suggests repairs as a diff to review. Work in progress, no release yet. A repair can be wrong.
+
+- [Homepage as Markdown](https://juanfkurucz.com/provenfix/index.md)
+- [Source code](https://github.com/JuanFKurucz/provenfix): Rust, MIT license
+
+## Guides
+
+- [Install](https://juanfkurucz.com/provenfix/guide/install/): How to install provenfix, a broken link checker for documentation, from source with Rust and cargo on Linux or Windows.
+- [Check a folder](https://juanfkurucz.com/provenfix/guide/first-check/): How to check a folder of Markdown, MDX or reStructuredText for broken links, see the suggested repairs as a diff, and write them.
+- [Read a report](https://juanfkurucz.com/provenfix/guide/report/): What FIX, BROKEN, UNVERIFIED and NOTE mean in a provenfix report, with the file, the line and the reason for each link.
+- [Check before each commit](https://juanfkurucz.com/provenfix/guide/pre-commit/): A Git pre-commit hook that checks the local links of the documents you are about to commit. It makes no web request.
+- [GitHub Action](https://juanfkurucz.com/provenfix/guide/github-action/): How the provenfix GitHub Action is meant to check links and keep one pull request open with the repairs. Not run on GitHub yet.
+- [What a repair has to pass](https://juanfkurucz.com/provenfix/guide/checks/): The four repairs provenfix can suggest for a broken or moved link, and the checks that each one has to pass first.
+- [What it can miss](https://juanfkurucz.com/provenfix/guide/limits/): What provenfix can miss when it checks links, and when a suggested repair can be wrong.
+- [Code and documentation rules](https://juanfkurucz.com/provenfix/guide/quality/): provenfix quality finds small mistakes in documents and source files, offline: skipped heading levels, invalid JSON, conflict marks.
+- [Examples](https://juanfkurucz.com/provenfix/examples/): Broken links that provenfix reports in real open source projects, with the pull requests that repaired them.
+
+## Reference
+
+- [Commands](https://juanfkurucz.com/provenfix/reference/cli/): every command and option
+- [Exit codes](https://juanfkurucz.com/provenfix/reference/exit-codes/): for scripts and CI
+- [Quality rules](https://juanfkurucz.com/provenfix/reference/rules/): the ID of each rule and what it finds
+- [Action inputs](https://juanfkurucz.com/provenfix/reference/action/): each input with its default
+- [All limits](https://juanfkurucz.com/provenfix/reference/limits/): the full list of known limits
+- [Security model](https://juanfkurucz.com/provenfix/reference/security/): what is protected and what is not

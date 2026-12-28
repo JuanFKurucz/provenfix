@@ -5,6 +5,8 @@ far its only one, is link fixes: it finds broken links in Markdown, MDX and
 reStructuredText, and looks for proof of the new address before it rewrites one.
 It can still make a wrong edit, so read the diff before you apply it.
 
+Guides and real examples: <https://juanfkurucz.com/provenfix/>
+
 There is also a GitHub Action that keeps one pull request with the fixes open. It
 has not been run on GitHub yet
 ([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
