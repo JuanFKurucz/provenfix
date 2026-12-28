@@ -986,7 +986,7 @@
 
 <h1 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h1>
 <p><em>Made from the <code>--help</code> of the program by <code>website/reference.py</code>.</em></p>
-<p>Version 0.1.0. In <code>provenfix fix --help</code>, the words about <code>--staged</code> are a mistake: <code>fix</code> has no such option.</p>
+<p>Version 0.1.0.</p>
 <div class="language-text highlight"><pre><span></span><code>Code and documentation quality tool.
 
 Its first feature finds broken documentation links, shows the fixes that it has evidence for, and applies them only when asked.
@@ -1013,12 +1013,12 @@ Options:
 Usage: provenfix check [OPTIONS] [ROOT]
 
 Arguments:
-  [ROOT]  Directory to scan (default: current directory). Omit with --staged
+  [ROOT]  Directory to scan (default: current directory)
 
 Options:
       --allow &lt;PREFIX&gt;        Leave links starting with this prefix alone. Repeatable
       --time-limit &lt;MINUTES&gt;  Start no new request after this many minutes. The report is still printed, with the rest as UNVERIFIED [default: 15]
-      --staged                Check local links in staged documents against the Git index, offline
+      --staged                Check local links in staged documents against the Git index, offline. Takes no directory
       --incoming              Also check newly broken links from unchanged Markdown to staged targets
       --explain               Explain staged coverage on stderr, even when there is no report
       --strict                Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
@@ -1079,7 +1079,7 @@ Options:
 Usage: provenfix fix [OPTIONS] [ROOT]
 
 Arguments:
-  [ROOT]  Directory to scan (default: current directory). Omit with --staged
+  [ROOT]  Directory to scan (default: current directory)
 
 Options:
       --allow &lt;PREFIX&gt;        Leave links starting with this prefix alone. Repeatable
