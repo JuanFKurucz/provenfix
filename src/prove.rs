@@ -152,6 +152,8 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
             "not requested: a host without a dot is a name of a local network".into(),
         );
     }
+    // Each failure is named, so that a new one does not compile until its verdict
+    // is decided. The same in `not_compared`.
     let chain = match net.probe(&url).await {
         Ok(chain) => chain,
         Err(f @ Failure::Blocked(_)) => return Verdict::Blocked(f.to_string()),
@@ -161,11 +163,12 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
             | Failure::RateLimited
             | Failure::Silent
             | Failure::OutOfTime
-            | Failure::BadRedirect),
+            | Failure::BadRedirect
+            | Failure::Unclear(_)),
         ) => {
             return Verdict::Unverified(f.to_string());
         }
-        Err(f) => return Verdict::Broken(f.to_string()),
+        Err(f @ Failure::Unreachable) => return Verdict::Broken(f.to_string()),
     };
     let (status, moved) = (chain.status(), !chain.hops.is_empty());
     let permanently_moved =
@@ -260,7 +263,12 @@ fn not_compared(seen: &str, why: &Failure) -> Verdict {
     match why {
         Failure::RateLimited | Failure::OutOfTime => Verdict::Unverified(text),
         // Often the host has no https, and then no run could end complete.
-        _ => Verdict::Notice(text),
+        Failure::Blocked(_)
+        | Failure::Unreachable
+        | Failure::Timeout
+        | Failure::BadRedirect
+        | Failure::Silent
+        | Failure::Unclear(_) => Verdict::Notice(text),
     }
 }
 
