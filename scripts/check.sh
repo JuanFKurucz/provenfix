@@ -26,6 +26,11 @@ case "${1:-test}" in
     run cargo deny --locked check
     run cargo audit --deny warnings
     ;;
+  release)
+    # Ordinary tests allow known benchmark mistakes. A release allows none.
+    run cargo test --locked
+    run cargo test --locked --test benchmark -- --gate
+    ;;
   staged)
     # A pre-commit hook can call this without running another build.
     git diff --cached --check
@@ -35,7 +40,7 @@ case "${1:-test}" in
       done
     ;;
   *)
-    echo 'usage: bash scripts/check.sh [test|supply-chain|staged]' >&2
+    echo 'usage: bash scripts/check.sh [test|supply-chain|release|staged]' >&2
     exit 2
     ;;
 esac
