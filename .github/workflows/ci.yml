@@ -87,6 +87,7 @@ jobs:
           key: release-ubuntu-24.04-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - run: cargo build --locked --release
       # The program of `main`, for trials. It is no release and is not signed.
+      # It can come from a `main` whose tests fail, because they run in the other job.
       - if: github.event_name != 'pull_request'
         run: sha256sum provenfix | tee provenfix.sha256
         working-directory: target/release
