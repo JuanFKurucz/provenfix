@@ -1,7 +1,9 @@
 site_name: provenfix
 site_url: https://juanfkurucz.com/provenfix/
-site_description: Checks the links in Markdown, MDX and reStructuredText, and shows a repair when the new address passes its checks.
+site_description: Command-line tool that finds broken links in Markdown, MDX and reStructuredText docs, and links that moved. It suggests repairs as a diff you review.
 docs_dir: pages
+hooks:
+  - hooks.py
 strict: true
 # No repo_url: Material would ask api.github.com for the stars and keep them in sessionStorage.
 theme:
@@ -23,6 +25,7 @@ extra_css:
   - assets/fonts.css
   - assets/docs.css
 extra:
+  title: "provenfix: broken link checker for Markdown and docs"
   generator: false
 copyright: Made by <a href="https://juanfkurucz.com/">Francisco Kurucz</a>. MIT license.
 validation:
@@ -31,7 +34,8 @@ validation:
 markdown_extensions:
   - admonition
   - attr_list
-  - pymdownx.highlight
+  - pymdownx.highlight:
+      pygments_lang_class: true
   - pymdownx.superfences
   - toc:
       permalink: true

@@ -60,6 +60,8 @@
 .highlight .gi { color: #2bb39a; background: none; font-weight: 600; }
 /* A long report wraps, so nobody has to scroll to read the reason. */
 .md-typeset .language-text pre > code, .md-typeset .language-diff pre > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Keeps the sign of a line next to a long address. */
+.md-typeset .language-diff pre > code { word-break: break-all; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }

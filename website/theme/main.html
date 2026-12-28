@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block extrahead %}
+{% set title = page.title ~ " - provenfix" if page else "provenfix" %}
+{% set description = page.meta.description if page and page.meta.description else config.site_description %}
+{% set url = page.canonical_url if page else config.site_url %}
+{% include "social.html" %}
+{% endblock %}

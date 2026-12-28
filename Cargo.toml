@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 description = "Code and documentation quality tool. Its first feature fixes broken documentation links it can prove."
+homepage = "https://juanfkurucz.com/provenfix/"
 readme = "README.md"
 keywords = ["links", "markdown", "documentation", "ci"]
 categories = ["command-line-utilities", "development-tools"]
