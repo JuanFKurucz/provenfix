@@ -496,20 +496,32 @@ async fn a_new_address_with_an_unclear_answer_is_named() {
             panic!("{:?}", report.findings[0].verdict);
         };
         // A 404 is an answer: the new address does not work.
-        let named = why.ends_with(&format!("; the new address: answered {status}"));
+        let note = "; GitHub lookup without a result: the new address: answered";
+        let named = why.ends_with(&format!("{note} {status}"));
         assert_eq!(named, status != 404, "{why}");
     }
-    api.reset().await;
-    get("/repos/old/tool")
-        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
-        .mount(&api)
-        .await;
-    let report = run(dir.path(), options()).await.unwrap();
-    assert!(
-        report
-            .render()
-            .contains("GitHub API answer names no repository")
-    );
+    // An address that provenfix does not ask.
+    for location in ["ftp://a.example/kit", "http://user@a.example/kit"] {
+        web.reset().await;
+        get("/new/kit")
+            .respond_with(ResponseTemplate::new(301).insert_header("location", location))
+            .mount(&web)
+            .await;
+        let report = run(dir.path(), options()).await.unwrap().render();
+        let named = report.contains("; GitHub lookup without a result: the new address: ");
+        assert!(named, "{location}: {report}");
+    }
+    let unnamed = r#"{"full_name":"new/","default_branch":"main"}"#;
+    for answer in ["{}", unnamed] {
+        api.reset().await;
+        get("/repos/old/tool")
+            .respond_with(ResponseTemplate::new(200).set_body_string(answer))
+            .mount(&api)
+            .await;
+        let report = run(dir.path(), options()).await.unwrap().render();
+        let note = "; GitHub lookup without a result: GitHub API answer names no repository";
+        assert!(report.contains(note), "{answer}: {report}");
+    }
 }
 
 #[tokio::test]

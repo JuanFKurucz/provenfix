@@ -217,7 +217,7 @@ if [ "$diff_status" -eq 0 ]; then
     # A site that is down counts as broken, but its earlier repair may be valid.
     # So may one that needs an answer of the GitHub API, or of https, or whose
     # host shows another page for now.
-    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|https was not compared: |without showing the page|login or error page|(GitHub API|the new address): (timed out|redirect loop|not requested|not checked|answered|host resolves|address is not)'
+    no_answer='cannot connect \(DNS|GitHub lookup without a result: |https was not compared: |without showing the page|login or error page'
     ! grep -Eq "$no_answer" "$report" ||
       die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||

@@ -188,7 +188,8 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         match github(net, raw, &url).await {
             Ok(Some(fix)) => return fix,
             Ok(None) => {}
-            Err(note) => api_note = Some(note),
+            // `open-pr.sh` looks for these words: an earlier repair may be valid.
+            Err(note) => api_note = Some(format!("GitHub lookup without a result: {note}")),
         }
     }
 
@@ -408,12 +409,12 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
     };
     let mut evidence = Vec::new();
     if !full_name.eq_ignore_ascii_case(&old) {
-        let Some((owner, name)) = full_name.split_once('/') else {
+        let Some((owner, name)) = full_name
+            .split_once('/')
+            .filter(|(owner, name)| plain_segment(owner) && plain_segment(name))
+        else {
             return Err("GitHub API answer names no repository".into());
         };
-        if !plain_segment(owner) || !plain_segment(name) {
-            return Ok(None);
-        }
         (parts[0], parts[1]) = (owner, name);
         evidence.push(format!("GitHub API: repository {old} is now {full_name}"));
     }
@@ -452,7 +453,6 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
             }))
         }
         Ok(_) => Ok(None),
-        // `open-pr.sh` looks for these words: an earlier repair may be valid.
         Err(why) => Err(format!("the new address: {why}")),
     }
 }

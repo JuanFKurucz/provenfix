@@ -328,14 +328,7 @@ EOF
 chmod +x "$work/bin/unreachable-report"
 for reason in \
   'cannot connect (DNS, TCP or TLS failure)' \
-  'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
-  'HTTP 404; GitHub API: timed out or connection broke off' \
-  'HTTP 404; GitHub API answered 403 (rate limit or access)' \
-  'HTTP 404; GitHub API: not checked: the run reached its time limit' \
-  'HTTP 404; the new address: not checked: the run reached its time limit' \
-  'HTTP 404; the new address: answered 503' \
-  'HTTP 404; GitHub API: host resolves to a non-public address' \
-  'HTTP 404; GitHub API answer names no repository' \
+  'HTTP 404; GitHub lookup without a result: a reason that nobody has written yet' \
   'answered without showing the page: http://a.example/ -> 202' \
   'moved permanently, not rewritten: it redirects to what looks like a login or error page' \
   '200, but https was not compared: timed out or connection broke off' \
