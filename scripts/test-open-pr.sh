@@ -377,6 +377,23 @@ REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachab
   fail "kept a PR without repairs open for a site that is down: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "a PR without repairs is still open"
 printf '%s\n' "$matching_pr" >"$GH_STATE"
+# The link is still there when only the punctuation around it changed.
+git checkout --quiet --detach
+printf "<a href='http://down.example/x'>x</a>, http://down.example/y.\n" >docs/b.md
+git add docs/b.md && git -c user.email= commit --quiet --message "two links"
+printf "<a href='https://up.example/x'>x</a>, https://up.example/y.\n" >docs/b.md
+git -c user.email= commit --quiet --all --message "$(git log -1 --format=%B "$remote_head")"
+git push --quiet --force "$work/remote.git" HEAD:refs/heads/provenfix/fixes
+git checkout --quiet main
+for text in '<a href="http://down.example/x">x</a>' '**http://down.example/y**'; do
+  printf '%s\n' "$text" >docs/b.md
+  git add docs/b.md && git -c user.email= commit --quiet --message "other punctuation"
+  REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachable-report" run &&
+    fail "closed a PR that still repairs: $text"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "changed the PR: $text"
+done
+git rm --quiet docs/b.md && git -c user.email= commit --quiet --message "remove both links"
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
 echo "ok - incomplete scans, sites that are down and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
 GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"
