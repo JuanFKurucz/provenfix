@@ -1,3 +1,7 @@
+---
+description: "The full list of known limits of provenfix, a link checker for documentation."
+---
+
 # All limits
 
 *Made from the README by `website/reference.py`.*

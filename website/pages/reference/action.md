@@ -1,3 +1,7 @@
+---
+description: "Every input of the provenfix GitHub Action, with its default."
+---
+
 # Action inputs
 
 *Made from `action.yml` by `website/reference.py`.*

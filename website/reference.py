@@ -32,9 +32,9 @@ def section(title):
     return re.sub(r"\]\(([\w./-]+\.md(?:#[\w-]+)?)\)", rf"]({BLOB}\1)", text[1].strip())
 
 
-def page(name, title, source, body):
+def page(name, title, source, body, description):
     note = f"*Made from {source} by `website/reference.py`.*"
-    (OUT / name).write_text(f"# {title}\n\n{note}\n\n{body}\n", encoding="utf-8", newline="\n")
+    (OUT / name).write_text(f'---\ndescription: "{description}"\n---\n\n# {title}\n\n{note}\n\n{body}\n', encoding="utf-8", newline="\n")
 
 
 def table(head, rows):
@@ -51,19 +51,24 @@ def main():
     for name in names:
         if name != "help":
             body.append(f"## provenfix {name}\n\n```text\n{run(name, '--help')}\n```")
-    page("cli.md", "Commands", "the `--help` of the program", "\n\n".join(body))
+    page("cli.md", "Commands", "the `--help` of the program", "\n\n".join(body),
+         "Every command and option of provenfix, as the program prints them.")
 
     rules = [line.split(maxsplit=1) for line in run("quality", "--list-rules").splitlines()]
     page("rules.md", "Quality rules", "`provenfix quality --list-rules`",
-         table(["ID", "What it finds"], [[f"`{i}`", text] for i, text in rules]))
+         table(["ID", "What it finds"], [[f"`{i}`", text] for i, text in rules]),
+         "Every rule of provenfix quality, with its ID and what it finds.")
 
     inputs = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))["inputs"]
     rows = [[f"`{n}`", f"`{i['default']}`" if i["default"] else "empty", i["description"]]
             for n, i in inputs.items()]
-    page("action.md", "Action inputs", "`action.yml`", table(["Input", "Default", "Meaning"], rows))
+    page("action.md", "Action inputs", "`action.yml`", table(["Input", "Default", "Meaning"], rows),
+         "Every input of the provenfix GitHub Action, with its default.")
 
-    page("limits.md", "All limits", "the README", section("Limits"))
-    page("security.md", "Security model", "the README", section("Security model"))
+    page("limits.md", "All limits", "the README", section("Limits"),
+         "The full list of known limits of provenfix, a link checker for documentation.")
+    page("security.md", "Security model", "the README", section("Security model"),
+         "What provenfix protects when it reads documents and asks web servers, and what it does not.")
 
 
 main()
