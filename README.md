@@ -388,11 +388,12 @@ Behaviour:
   a run fails.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
-  run stops before pushing. Narrow `path` and rerun. For truncated job output,
-  run `provenfix fix` locally with the same path and allow list.
-- GitHub does not start other workflows for pull requests opened with
-  `github.token`. If required checks must run, close and reopen the pull request
-  or pass a token of your own.
+  run stops before pushing. Review and merge or close any open repair PR
+  before narrowing `path`. For truncated job output, run `provenfix fix`
+  locally with the same path and allow list.
+- When the default token opens or updates a pull request, GitHub can hold
+  its checks for approval. After reviewing the changes, someone with write
+  access can select **Approve workflows to run** on the pull request.
 - The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
   github.com. On `pull_request` it only previews, and it
   stops if `dry-run` is `false`. To maintain a pull request,

@@ -54,7 +54,7 @@ Review the pinned development commit. Save the workflow as `.github/workflows/pr
 
 There is at most one pull request, from the branch `provenfix/fixes`. Its text lists each changed link with the reason. Do not commit to that branch: the Action builds it again from the base.
 
-When nothing is left to repair, the Action closes the pull request and keeps the branch. If some links could not be checked, it leaves the pull request open and the run fails.
+When a complete scan finds nothing to repair, the Action closes the pull request and keeps the branch. An incomplete scan can stop it from closing the pull request. A temporary change on a linked site can still make a repair disappear from a later run. See [known cases](https://github.com/JuanFKurucz/provenfix/issues/111).
 
 **Read the pull request before you merge it.** The owner of a site that you link to decides where its address redirects.
 
@@ -64,11 +64,11 @@ When nothing is left to repair, the Action closes the pull request and keeps the
 | --- | --- |
 | The time limit was reached while the pull request is open | Raise `time-limit`, which is 15 minutes by default. Keep `timeout-minutes` of the job well above it. |
 | The open pull request has another base, `path` or `allow` | Go back to the old values, or review and close that pull request first. |
-| The list of repairs is too long for one pull request | Choose a smaller `path`. |
+| The list of repairs is too long for one pull request | Review and merge or close any open repair pull request before choosing a smaller `path`. |
 | A repaired file uses Git LFS or another Git filter | Repair that file yourself. |
 
 If the summary of the job holds only a part of the report, run `provenfix fix` on your computer with the same folder and `--allow` list.
 
-GitHub does not start your other workflows for a pull request that was made with the default token. Close it and open it again, or give the Action a token of your own.
+When the default token opens or updates a pull request, GitHub can hold its checks for approval. After reviewing the changes, someone with write access can select **Approve workflows to run** on the pull request.
 
 [All inputs](../reference/action.md) and [everything it does](https://github.com/JuanFKurucz/provenfix#github-action)
