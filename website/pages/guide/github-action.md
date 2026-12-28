@@ -53,7 +53,7 @@ Replace `<full commit SHA>` with a commit of provenfix that you have read.
 
 There is at most one pull request, from the branch `provenfix/fixes`. Its text lists each changed link with the reason. Do not commit to that branch: the Action builds it again from the base.
 
-When nothing is left to repair, the Action closes the pull request and keeps the branch. If some links could not be checked, it leaves the pull request open and the run fails. There is one exception: a site that provenfix cannot connect to does not matter when the documents have none of the links that the pull request replaces.
+When nothing is left to repair, the Action closes the pull request and keeps the branch. If some links could not be checked, it leaves the pull request open and the run fails. There is one exception. When no file has the text of the replaced links any more, a site that provenfix cannot connect to, or a temporary error of GitHub, does not keep the pull request open.
 
 **Read the pull request before you merge it.** The owner of a site that you link to decides where its address redirects.
 

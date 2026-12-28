@@ -262,7 +262,7 @@ fn not_compared(seen: &str, why: &Failure) -> Verdict {
 /// the answer may be another one later. A host that refuses the connection has
 /// no `https`, so there is no repair.
 async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
-    let asked = |answer: Result<Chain, Failure>| match answer.and_then(Chain::settled) {
+    let asked = |answer| match answer {
         Ok(chain) => Ok(Some(chain)),
         Err(Failure::Blocked(_) | Failure::Unreachable | Failure::BadRedirect) => Ok(None),
         Err(why) => Err(why),
@@ -273,7 +273,8 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
     let Some(tls) = asked(net.follow(Method::GET, secure).await)? else {
         return Ok(None);
     };
-    Ok(same_page(plain, tls).await)
+    // Only now: a pause of the host must show in the second request.
+    Ok(same_page(plain.settled()?, tls.settled()?).await)
 }
 
 /// Evidence that two followed requests show one page: both end at the same

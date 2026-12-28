@@ -355,7 +355,7 @@ Behaviour:
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
   unverified links other than replacements that did not pass all checks, blocked requests
-  and missing totals. While the documents still have a link that the PR replaces, it also
+  and missing totals. While a file still has the text of a link that the PR replaces, it also
   checks for sites that it could not connect to, and for temporary errors of GitHub, of the new
   address and of `https`. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
