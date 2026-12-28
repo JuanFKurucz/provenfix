@@ -24,6 +24,9 @@ theme:
 extra_css:
   - assets/fonts.css
   - assets/docs.css
+extra_javascript:
+  - path: assets/webmcp.js
+    defer: true
 extra:
   title: "provenfix: broken link checker for Markdown and docs"
   generator: false
