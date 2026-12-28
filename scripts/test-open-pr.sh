@@ -326,8 +326,6 @@ printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
 printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
-printf '# One Two\r\n\r\n[x](#One_Two) @someone\r\n' >docs/a.md
-git -c user.email= commit --quiet --all --message "break the link again"
 for reason in \
   'cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
@@ -373,31 +371,6 @@ REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edite
   PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"
 [ ! -e "$GH_STATE" ] || fail "kept the PR open although the API answered"
 printf '%s\n' "$matching_pr" >"$GH_STATE"
-# Without the old link there is nothing to repair, and another site that is
-# down for ever does not keep the PR open.
-printf '# One Two\r\n\r\n[x](#one-two) @someone\r\n' >docs/a.md
-git -c user.email= commit --quiet --all --message "fix the link again"
-REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachable-report" run ||
-  fail "kept a PR without repairs open for a site that is down: $(cat "$work/out.log")"
-[ ! -e "$GH_STATE" ] || fail "a PR without repairs is still open"
-printf '%s\n' "$matching_pr" >"$GH_STATE"
-# The link is still there when only the punctuation around it changed.
-git checkout --quiet --detach
-printf "<a href='http://down.example/x'>x</a>, http://down.example/y.\n" >docs/b.md
-git add docs/b.md && git -c user.email= commit --quiet --message "two links"
-printf "<a href='https://up.example/x'>x</a>, https://up.example/y.\n" >docs/b.md
-git -c user.email= commit --quiet --all --message "$(git log -1 --format=%B "$remote_head")"
-git push --quiet --force "$work/remote.git" HEAD:refs/heads/provenfix/fixes
-git checkout --quiet main
-for text in '<a href="http://down.example/x">x</a>' '**http://down.example/y**'; do
-  printf '%s\n' "$text" >docs/b.md
-  git add docs/b.md && git -c user.email= commit --quiet --message "other punctuation"
-  REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachable-report" run &&
-    fail "closed a PR that still repairs: $text"
-  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "changed the PR: $text"
-done
-git rm --quiet docs/b.md && git -c user.email= commit --quiet --message "remove both links"
-git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
 echo "ok - incomplete scans, sites that are down and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
 GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"

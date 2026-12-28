@@ -354,11 +354,10 @@ Behaviour:
   changing files or the remote. When a complete scan finds no fixes left,
   it closes the PR for the current base and leaves the branch in place.
   Before closing an existing PR, the Action checks for skipped documents,
-  unverified links other than replacements that did not pass all checks, blocked requests
-  and missing totals. While a file still has the text of a link that the PR replaces, it also
-  checks for sites that it could not connect to, for answers of the link, of GitHub, of the new
-  address and of `https` that do not tell if the page is there, and for a permanent redirect to
-  what looks like a login or error page. Any of these makes the run fail and leaves the PR open. Review the job summary and
+  unverified links other than replacements that did not pass all checks, blocked requests,
+  missing totals, sites that it could not connect to, answers of the link, of GitHub, of the new
+  address and of `https` that do not tell if the page is there, and permanent redirects to what
+  looks like a login or error page, unless the query changes or an address has a fragment. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
