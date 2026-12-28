@@ -1,5 +1,6 @@
 """Dates for the sitemap, texts for programs that read no HTML, and three corrections of the theme."""
 
+import html
 import re
 import shutil
 import subprocess
@@ -26,6 +27,10 @@ def replace(file, old, new):
     file.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
 
+def plain(markup):
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", markup)).split())
+
+
 def on_post_build(config):
     site = Path(config.site_dir)
     # Three faults of the theme: a dialog without a name, a navigation landmark
@@ -40,9 +45,16 @@ def on_post_build(config):
     replace(bundle, table + "}", table + ',tabindex:"0",role:"group","aria-label":"Table"}')
     text = (HERE / "home.md").read_text(encoding="utf-8")
     page = (site / "index.html").read_text(encoding="utf-8")
-    # home.md says the same as the homepage, so its headings must be there.
+    # home.md says the same as the homepage: the same headings, and the same
+    # answers under the questions.
+    headings = [plain(h) for h in re.findall(r"<h[1-3][ >].*?</h[1-3]>", page, re.S)]
     for title in re.findall(r"^#+ (.+)$", text, re.M):
-        if title not in page:
+        if not any(title in heading for heading in headings):
             raise SystemExit(f"home.md has a heading that the homepage has not: {title}")
+    answers = re.findall(r"^### (.+)\n\n(.+)$", text, re.M)
+    shown = [(plain(h), plain(p)) for h, p in re.findall(r"(<h3.*?</h3>)\s*(<p.*?</p>)", page, re.S)]
+    for question, answer in answers:
+        if (question, answer.replace("`", "")) not in shown:
+            raise SystemExit(f"home.md and the homepage answer this differently: {question}")
     shutil.copy(HERE / "home.md", site / "index.md")
     shutil.copy(HERE / "llms.txt", site / "llms.txt")

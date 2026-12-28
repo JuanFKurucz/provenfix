@@ -29,6 +29,7 @@ enum Command {
         #[command(flatten)]
         scope: Scope,
         /// Check local links in staged documents against the Git index, offline.
+        /// Takes no directory.
         #[arg(long, conflicts_with = "root")]
         staged: bool,
         /// Also check newly broken links from unchanged Markdown to staged targets.
@@ -69,7 +70,7 @@ enum Command {
 
 #[derive(Args)]
 struct Scope {
-    /// Directory to scan (default: current directory). Omit with --staged.
+    /// Directory to scan (default: current directory).
     root: Option<PathBuf>,
     /// Leave links starting with this prefix alone. Repeatable.
     #[arg(long, value_name = "PREFIX", value_parser = clap::builder::NonEmptyStringValueParser::new())]

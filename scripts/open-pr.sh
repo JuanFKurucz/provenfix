@@ -215,8 +215,10 @@ if [ "$diff_status" -eq 0 ]; then
     [[ $(tail -n 1 "$report") =~ $complete && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] ||
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
     # A site that is down counts as broken, but its earlier repair may be valid.
-    # So may one that needs an answer of the GitHub API.
-    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|(GitHub API|the new address): (timed out|redirect loop|not requested|not checked)'
+    # So may one that needs an answer of the GitHub API, or of https, or whose
+    # host shows another page for now. A document can contain these words too, and
+    # that only keeps the pull request open.
+    no_answer='cannot connect \(DNS|GitHub lookup without a result: |https was not compared: |without showing the page|login or error page'
     ! grep -Eq "$no_answer" "$report" ||
       die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||

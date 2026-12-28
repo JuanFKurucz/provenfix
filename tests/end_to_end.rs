@@ -341,7 +341,8 @@ async fn a_host_that_keeps_limiting_is_paused() {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
     }
     let asked = s.received_requests().await.unwrap().len();
-    assert!(asked < 25, "{asked} requests");
+    // Ten without a useful answer, and seven more that were already on their way.
+    assert!(asked <= 17, "{asked} requests");
 }
 
 #[tokio::test]
@@ -366,7 +367,8 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
     }
     let asked = s.received_requests().await.unwrap().len();
-    assert!(asked < 25, "{asked} requests");
+    // Ten without a useful answer, and seven more that were already on their way.
+    assert!(asked <= 17, "{asked} requests");
 
     // An answer in between starts the count again.
     let net = Net::new(options()).unwrap();
@@ -448,6 +450,108 @@ async fn a_run_out_of_time_still_reports() {
     let dir = tree(&[("a.md", "[x](b.md)\n")]);
     let report = run(dir.path(), options()).await.unwrap();
     assert!(!report.render().contains("CUT SHORT"));
+}
+
+#[tokio::test]
+async fn a_redirect_without_a_usable_target_is_unverified() {
+    let s = MockServer::start().await;
+    reply(&s, "/none", ResponseTemplate::new(301)).await;
+    reply(&s, "/bad", moved(301, "http://[")).await;
+    let net = Net::new(options()).unwrap();
+    for path in ["/none", "/bad"] {
+        let link = format!("{}{path}", s.uri());
+        let failure = net.probe(&Url::parse(&link).unwrap()).await.unwrap_err();
+        assert_eq!(failure, Failure::BadRedirect, "{path}");
+        let dir = tree(&[("a.md", &format!("[x]({link})\n"))]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let expected = Verdict::Unverified(failure.to_string());
+        assert_eq!(report.findings[0].verdict, expected, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_address_with_an_unclear_answer_is_named() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let renamed = r#"{"full_name":"new/kit","default_branch":"main"}"#;
+    let renamed = ResponseTemplate::new(200).set_body_string(renamed);
+    let get = |name| Mock::given(method("GET")).and(path(name));
+    get("/repos/old/tool")
+        .respond_with(renamed)
+        .mount(&api)
+        .await;
+    let options = || Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        ..options()
+    };
+    let dir = tree(&[("a.md", &format!("[x]({}/old/tool)\n", web.uri()))]);
+    for status in [403, 429, 503, 404] {
+        web.reset().await;
+        get("/new/kit")
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&web)
+            .await;
+        let report = run(dir.path(), options()).await.unwrap();
+        let Verdict::Broken(why) = &report.findings[0].verdict else {
+            panic!("{:?}", report.findings[0].verdict);
+        };
+        // A 404 is an answer: the new address does not work.
+        let note = "; GitHub lookup without a result: the new address: answered";
+        let named = why.ends_with(&format!("{note} {status}"));
+        assert_eq!(named, status != 404, "{why}");
+    }
+    // An address that provenfix does not ask.
+    for location in ["ftp://a.example/kit", "http://user@a.example/kit"] {
+        web.reset().await;
+        get("/new/kit")
+            .respond_with(ResponseTemplate::new(301).insert_header("location", location))
+            .mount(&web)
+            .await;
+        let report = run(dir.path(), options()).await.unwrap().render();
+        let named = report.contains("; GitHub lookup without a result: the new address: ");
+        assert!(named, "{location}: {report}");
+    }
+    let unnamed = r#"{"full_name":"new/","default_branch":"main"}"#;
+    for answer in ["{}", unnamed] {
+        api.reset().await;
+        get("/repos/old/tool")
+            .respond_with(ResponseTemplate::new(200).set_body_string(answer))
+            .mount(&api)
+            .await;
+        let report = run(dir.path(), options()).await.unwrap().render();
+        let note = "; GitHub lookup without a result: GitHub API answer names no repository";
+        assert!(report.contains(note), "{answer}: {report}");
+    }
+}
+
+#[tokio::test]
+async fn a_success_without_the_page_is_named() {
+    let s = MockServer::start().await;
+    let answer = |verb, name, status| {
+        Mock::given(method(verb))
+            .and(path(name))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&s)
+    };
+    for verb in ["HEAD", "GET"] {
+        answer(verb, "/accepted", 202).await;
+    }
+    // Only an answer to `GET` counts.
+    answer("HEAD", "/page", 202).await;
+    answer("GET", "/page", 200).await;
+    let links = format!("[x]({0}/accepted)\n[y]({0}/page)\n", s.uri());
+    let report = run(tree(&[("a.md", &links)]).path(), options())
+        .await
+        .unwrap();
+    assert_eq!(report.findings.len(), 1, "{}", report.render());
+    let Verdict::Notice(why) = &report.findings[0].verdict else {
+        panic!("{:?}", report.findings[0].verdict);
+    };
+    assert!(
+        why.starts_with("answered without showing the page: "),
+        "{why}"
+    );
+    assert!(why.ends_with("/accepted -> 202"), "{why}");
 }
 
 #[tokio::test]
@@ -699,15 +803,31 @@ async fn same_page_needs_identical_direct_answers() {
         let url = Url::parse(&format!("{}{p}", s.uri())).unwrap();
         net.follow(reqwest::Method::GET, &url).await.unwrap()
     };
-    assert!(same_page(get("/a").await, get("/b").await).await.is_some());
-    assert!(same_page(get("/a").await, get("/c").await).await.is_none());
+    assert!(
+        same_page(get("/a").await, get("/b").await)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        same_page(get("/a").await, get("/c").await)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(
         same_page(get("/empty").await, get("/empty").await)
             .await
+            .unwrap()
             .is_none()
     );
     // Two requests ending at one plain-http address prove nothing about https.
-    assert!(same_page(get("/a").await, get("/a").await).await.is_none());
+    assert!(
+        same_page(get("/a").await, get("/a").await)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 // Use a private trust root for this one request. The production client and
@@ -772,6 +892,7 @@ async fn http_to_https_needs_identical_nonempty_bodies() {
     };
     let evidence = same_page(get("/doc").await, tls_page("page").await)
         .await
+        .unwrap()
         .expect("matching bodies prove the upgrade");
     assert!(
         evidence.contains("identical bodies (4 bytes)"),
@@ -780,11 +901,13 @@ async fn http_to_https_needs_identical_nonempty_bodies() {
     assert!(
         same_page(get("/doc").await, tls_page("diff").await)
             .await
+            .unwrap()
             .is_none()
     );
     assert!(
         same_page(get("/empty").await, tls_page("").await)
             .await
+            .unwrap()
             .is_none()
     );
 }

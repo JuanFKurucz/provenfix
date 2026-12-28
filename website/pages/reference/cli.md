@@ -6,7 +6,7 @@ description: "Every command and option of provenfix, as the program prints them.
 
 *Made from the `--help` of the program by `website/reference.py`.*
 
-Version 0.1.0. In `provenfix fix --help`, the words about `--staged` are a mistake: `fix` has no such option.
+Version 0.1.0.
 
 ```text
 Code and documentation quality tool.
@@ -38,12 +38,12 @@ Report broken and fixable links. Exits 1 if there are any
 Usage: provenfix check [OPTIONS] [ROOT]
 
 Arguments:
-  [ROOT]  Directory to scan (default: current directory). Omit with --staged
+  [ROOT]  Directory to scan (default: current directory)
 
 Options:
       --allow <PREFIX>        Leave links starting with this prefix alone. Repeatable
       --time-limit <MINUTES>  Start no new request after this many minutes. The report is still printed, with the rest as UNVERIFIED [default: 15]
-      --staged                Check local links in staged documents against the Git index, offline
+      --staged                Check local links in staged documents against the Git index, offline. Takes no directory
       --incoming              Also check newly broken links from unchanged Markdown to staged targets
       --explain               Explain staged coverage on stderr, even when there is no report
       --strict                Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
@@ -113,7 +113,7 @@ Show the suggested repairs: links whose replacement passes the checks. Only `--w
 Usage: provenfix fix [OPTIONS] [ROOT]
 
 Arguments:
-  [ROOT]  Directory to scan (default: current directory). Omit with --staged
+  [ROOT]  Directory to scan (default: current directory)
 
 Options:
       --allow <PREFIX>        Leave links starting with this prefix alone. Repeatable
