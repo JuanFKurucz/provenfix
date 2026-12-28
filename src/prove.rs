@@ -535,6 +535,11 @@ mod tests {
             let secure = plain.join(name).unwrap();
             assert_eq!(compare(&net, &plain, &secure).await, expected, "{name}");
         }
+        // The first answer asks for a pause, so `https` is not requested.
+        let pause = ResponseTemplate::new(429).insert_header("retry-after", "3600");
+        page("/pause", pause).await;
+        let paused = compare(&net, &plain.join("/pause").unwrap(), &plain).await;
+        assert_eq!(paused, Err(Failure::RateLimited));
     }
 
     #[test]
