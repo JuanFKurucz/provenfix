@@ -1,3 +1,7 @@
+---
+description: "Every command and option of provenfix, as the program prints them."
+---
+
 # Commands
 
 *Made from the `--help` of the program by `website/reference.py`.*

@@ -1,3 +1,7 @@
+---
+description: "What FIX, BROKEN, UNVERIFIED and NOTE mean in a provenfix report, with the file, the line and the reason for each link."
+---
+
 # Read a report
 
 Each finding has a label, the file and line, the link, and the reason.
