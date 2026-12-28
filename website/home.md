@@ -86,7 +86,7 @@ Yes. A Git hook checks the local links of the documents you are about to commit,
 
 ### Is there a GitHub Action?
 
-Yes, but it has not been run on GitHub yet. It is meant to show the repairs, and to keep one pull request open with them when you allow it to write.
+Yes. It previews repairs in the run summary. Keeping the repairs in one pull request is optional and still awaits an end-to-end test on GitHub.
 
 ### What does it cost?
 

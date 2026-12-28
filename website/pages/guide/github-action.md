@@ -1,16 +1,18 @@
 ---
-description: "How the provenfix GitHub Action is meant to check links and keep one pull request open with the repairs. Not run on GitHub yet."
+description: "Preview documentation link repairs with the provenfix GitHub Action and review the permissions for an optional pull request."
 ---
 
 # GitHub Action
 
-!!! warning "Not run on GitHub yet"
+!!! warning "Pull request trial pending"
 
-    The Action has been tested on a local repository only. Follow [issue 1](https://github.com/JuanFKurucz/provenfix/issues/1) to know when that changes. This page says how it is meant to work.
+    Tests cover a local Git remote with a stand-in for `gh`. [Issue 1](https://github.com/JuanFKurucz/provenfix/issues/1) tracks creating and updating a real pull request on GitHub.
 
 ## Preview
 
 By default the Action only shows the report and the diff in the summary of the run. It needs read access and nothing more.
+
+Even a preview visits linked sites and can include full URLs and nearby text in the summary. Read the [privacy policy](https://github.com/JuanFKurucz/provenfix/blob/main/PRIVACY.md) before scanning private documents.
 
 A broken link does not make this run fail. To stop a change with a broken link, run `provenfix check` in your own workflow.
 
@@ -35,19 +37,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JuanFKurucz/provenfix@<full commit SHA> # the commit you reviewed
+      - uses: JuanFKurucz/provenfix@7bf11472a9799e597589680b1524d0df703b6db2 # development snapshot
         with:
           dry-run: "true"
 ```
 
-Replace `<full commit SHA>` with a commit of provenfix that you have read.
+Review the pinned development commit. Save the workflow as `.github/workflows/provenfix.yml` on your default branch. Choose **Actions → provenfix → Run workflow** and open the run summary.
 
 ## One pull request with the repairs
 
 1. Set `dry-run: "false"`.
 2. Under `permissions`, change `contents` to `write` and add `pull-requests: write`.
 3. In **Settings → Actions → General**, turn on **Allow GitHub Actions to create and approve pull requests**.
-
 4. Check out a branch, not a tag or a commit.
 5. Use the same `concurrency` group in every workflow that uses this Action.
 
