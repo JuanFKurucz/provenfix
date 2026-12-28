@@ -122,7 +122,7 @@ characters that cannot be shown, so pipe the diff or save it to apply it.
 | `BROKEN` | 404 or 410, no connection, missing file or missing anchor, and no replacement that can be applied safely. |
 | `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
-| `NOTE` | Works, but deserves a look, for example a permanent redirect that was refused. |
+| `NOTE` | Answers, but deserves a look, for example a permanent redirect that was refused, or a 202 without the page. |
 
 ### Offline example
 
@@ -356,8 +356,9 @@ Behaviour:
   Before closing an existing PR, the Action checks for skipped documents,
   unverified links other than replacements that did not pass all checks, blocked requests
   and missing totals. While a file still has the text of a link that the PR replaces, it also
-  checks for sites that it could not connect to, and for answers of GitHub, of the new
-  address and of `https` that do not tell if the page is there. Any of these makes the run fail and leaves the PR open. Review the job summary and
+  checks for sites that it could not connect to, for answers of the link, of GitHub, of the new
+  address and of `https` that do not tell if the page is there, and for a permanent redirect to
+  what looks like a login or error page. Any of these makes the run fail and leaves the PR open. Review the job summary and
   retry after resolving the incomplete checks. With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
