@@ -470,20 +470,27 @@ async fn a_redirect_without_a_usable_target_is_unverified() {
 }
 
 #[tokio::test]
-async fn a_new_address_with_a_temporary_answer_is_named() {
+async fn a_new_address_with_an_unclear_answer_is_named() {
     let (web, api) = (MockServer::start().await, MockServer::start().await);
     let renamed = r#"{"full_name":"new/kit","default_branch":"main"}"#;
     let renamed = ResponseTemplate::new(200).set_body_string(renamed);
-    reply(&api, "/repos/old/tool", renamed).await;
+    let get = |name| Mock::given(method("GET")).and(path(name));
+    get("/repos/old/tool")
+        .respond_with(renamed)
+        .mount(&api)
+        .await;
     let options = || Options {
         github_web: Url::parse(&web.uri()).unwrap(),
         github_api: Url::parse(&api.uri()).unwrap(),
         ..options()
     };
     let dir = tree(&[("a.md", &format!("[x]({}/old/tool)\n", web.uri()))]);
-    for status in [429, 503, 404] {
+    for status in [403, 429, 503, 404] {
         web.reset().await;
-        reply(&web, "/new/kit", ResponseTemplate::new(status)).await;
+        get("/new/kit")
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&web)
+            .await;
         let report = run(dir.path(), options()).await.unwrap();
         let Verdict::Broken(why) = &report.findings[0].verdict else {
             panic!("{:?}", report.findings[0].verdict);
@@ -743,15 +750,31 @@ async fn same_page_needs_identical_direct_answers() {
         let url = Url::parse(&format!("{}{p}", s.uri())).unwrap();
         net.follow(reqwest::Method::GET, &url).await.unwrap()
     };
-    assert!(same_page(get("/a").await, get("/b").await).await.is_some());
-    assert!(same_page(get("/a").await, get("/c").await).await.is_none());
+    assert!(
+        same_page(get("/a").await, get("/b").await)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        same_page(get("/a").await, get("/c").await)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(
         same_page(get("/empty").await, get("/empty").await)
             .await
+            .unwrap()
             .is_none()
     );
     // Two requests ending at one plain-http address prove nothing about https.
-    assert!(same_page(get("/a").await, get("/a").await).await.is_none());
+    assert!(
+        same_page(get("/a").await, get("/a").await)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 // Use a private trust root for this one request. The production client and
@@ -816,6 +839,7 @@ async fn http_to_https_needs_identical_nonempty_bodies() {
     };
     let evidence = same_page(get("/doc").await, tls_page("page").await)
         .await
+        .unwrap()
         .expect("matching bodies prove the upgrade");
     assert!(
         evidence.contains("identical bodies (4 bytes)"),
@@ -824,11 +848,13 @@ async fn http_to_https_needs_identical_nonempty_bodies() {
     assert!(
         same_page(get("/doc").await, tls_page("diff").await)
             .await
+            .unwrap()
             .is_none()
     );
     assert!(
         same_page(get("/empty").await, tls_page("").await)
             .await
+            .unwrap()
             .is_none()
     );
 }

@@ -252,36 +252,30 @@ async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdic
 fn not_compared(seen: &str, why: &Failure) -> Verdict {
     let text = format!("{seen}, but https was not compared: {why}");
     match why {
+        Failure::RateLimited | Failure::OutOfTime => Verdict::Unverified(text),
         // Often the host has no https, and then no run could end complete.
-        Failure::Silent | Failure::Timeout | Failure::Busy(_) => Verdict::Notice(text),
-        _ => Verdict::Unverified(text),
+        _ => Verdict::Notice(text),
     }
 }
 
-/// Asks for both addresses. An error means that provenfix did not ask, or that
-/// the answer may be another one later. A host that refuses the connection has
-/// no `https`, so there is no repair.
+/// Asks for both addresses. `None` means that the answers show no repair, and an
+/// error that they do not tell. Only an `https` that cannot be reached counts as
+/// an answer: most of these hosts have none, and each would get a note.
 async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
-    let asked = |answer| match answer {
-        Ok(chain) => Ok(Some(chain)),
-        Err(Failure::Blocked(_) | Failure::Unreachable | Failure::BadRedirect) => Ok(None),
-        Err(why) => Err(why),
-    };
-    let Some(plain) = asked(net.follow(Method::GET, plain).await)? else {
-        return Ok(None);
-    };
-    let Some(tls) = asked(net.follow(Method::GET, secure).await)? else {
-        return Ok(None);
+    let plain = net.follow(Method::GET, plain).await?;
+    let tls = match net.follow(Method::GET, secure).await {
+        Err(Failure::Unreachable) => return Ok(None),
+        answer => answer?,
     };
     // Only now: a pause of the host must show in the second request.
-    Ok(same_page(plain.settled()?, tls.settled()?).await)
+    same_page(plain.settled()?, tls.settled()?).await
 }
 
 /// Evidence that two followed requests show one page: both end at the same
 /// `https` address, or both answer directly with identical bodies.
-pub async fn same_page(plain: Chain, tls: Chain) -> Option<String> {
+pub async fn same_page(plain: Chain, tls: Chain) -> Result<Option<String>, Failure> {
     if plain.status() != 200 || tls.status() != 200 {
-        return None;
+        return Ok(None);
     }
     // Matching final request URLs cannot prove that the browser lands at
     // the same section when either redirect chain introduces a fragment.
@@ -291,22 +285,24 @@ pub async fn same_page(plain: Chain, tls: Chain) -> Option<String> {
         .chain(&tls.hops)
         .any(|hop| hop.to.fragment().is_some())
     {
-        return None;
+        return Ok(None);
     }
     if plain.url == tls.url {
-        return (tls.url.scheme() == "https")
-            .then(|| format!("both schemes end at {} with 200", tls.url));
+        return Ok((tls.url.scheme() == "https")
+            .then(|| format!("both schemes end at {} with 200", tls.url)));
     }
     if !plain.hops.is_empty() || !tls.hops.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let (a, b) = (plain.body().await?, tls.body().await?);
-    (!a.is_empty() && a == b).then(|| {
+    let (Some(a), Some(b)) = (plain.body().await?, tls.body().await?) else {
+        return Ok(None);
+    };
+    Ok((!a.is_empty() && a == b).then(|| {
         format!(
             "http and https both return 200 with identical bodies ({} bytes)",
             a.len()
         )
-    })
+    }))
 }
 
 /// The parts of a GitHub link a rename would change: owner, repository and,
@@ -363,7 +359,8 @@ async fn ask(net: &Net, path: &str) -> ApiAnswer {
         return Err("GitHub API redirected elsewhere".into());
     }
     let redirected = !chain.hops.is_empty();
-    let body = chain.body().await.ok_or("GitHub API answer unreadable")?;
+    let body = chain.body().await.ok().flatten();
+    let body = body.ok_or("GitHub API answer unreadable")?;
     let json = serde_json::from_slice(&body).map_err(|_| "GitHub API answer is not JSON")?;
     Ok(Some((redirected, json)))
 }
@@ -402,7 +399,7 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
     let (Some(full_name), Some(default_branch)) =
         (repo["full_name"].as_str(), repo["default_branch"].as_str())
     else {
-        return Ok(None);
+        return Err("GitHub API answer names no repository".into());
     };
     let mut evidence = Vec::new();
     if !full_name.eq_ignore_ascii_case(&old) {
@@ -505,17 +502,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_comparison_with_a_temporary_answer_is_not_an_answer() {
+    async fn a_comparison_with_an_unclear_answer_is_not_an_answer() {
         let server = MockServer::start().await;
         let page = |name: &str, answer| {
-            Mock::given(wiremock::matchers::path(name))
+            Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path(name))
                 .respond_with(answer)
                 .mount(&server)
         };
         page("/", ResponseTemplate::new(200)).await;
         page("/429", ResponseTemplate::new(429)).await;
         page("/503", ResponseTemplate::new(503)).await;
+        page("/403", ResponseTemplate::new(403)).await;
         page("/404", ResponseTemplate::new(404)).await;
+        page("/410", ResponseTemplate::new(410)).await;
+        page("/301", ResponseTemplate::new(301)).await;
         let late = ResponseTemplate::new(200).set_delay(Duration::from_secs(60));
         page("/late", late).await;
         let net = Net::new(Options {
@@ -527,19 +528,79 @@ mod tests {
         .unwrap();
         let plain = Url::parse(&server.uri()).unwrap();
         for (name, expected) in [
-            ("/429", Err(Failure::Busy(429))),
-            ("/503", Err(Failure::Busy(503))),
+            ("/429", Err(Failure::Unclear(429))),
+            ("/503", Err(Failure::Unclear(503))),
             ("/late", Err(Failure::Timeout)),
+            ("/403", Err(Failure::Unclear(403))),
+            ("/301", Err(Failure::BadRedirect)),
             ("/404", Ok(None)),
+            ("/410", Ok(None)),
         ] {
             let secure = plain.join(name).unwrap();
             assert_eq!(compare(&net, &plain, &secure).await, expected, "{name}");
         }
+        // Nothing listens there. `http` answered a moment ago, so for `http` that
+        // is no answer, and for `https` it means that there is none.
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+        let gone = Url::parse(&format!("http://{}", gone.unwrap())).unwrap();
+        let no_http = compare(&net, &gone, &plain).await;
+        assert_eq!(no_http, Err(Failure::Unreachable));
+        assert_eq!(compare(&net, &plain, &gone).await, Ok(None));
         // The first answer asks for a pause, so `https` is not requested.
         let pause = ResponseTemplate::new(429).insert_header("retry-after", "3600");
         page("/pause", pause).await;
         let paused = compare(&net, &plain.join("/pause").unwrap(), &plain).await;
         assert_eq!(paused, Err(Failure::RateLimited));
+    }
+
+    #[tokio::test]
+    async fn a_page_that_does_not_arrive_whole_is_not_an_answer() {
+        use std::io::{Read, Write};
+        // The start of a page. Then nothing for `/late`, or the end of the connection.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let part = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for stream in listener.incoming() {
+                let (mut stream, mut request) = (stream.unwrap(), [0; 1024]);
+                let read = stream.read(&mut request).unwrap_or(0);
+                let start = b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\npa";
+                stream.write_all(start).unwrap();
+                if request[..read].starts_with(b"GET /late") {
+                    open.push(stream);
+                }
+            }
+        });
+        let server = MockServer::start().await;
+        let page = |name: &str, body: Vec<u8>| {
+            Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path(name))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&server)
+        };
+        page("/whole", b"page".to_vec()).await;
+        page("/large", vec![b'a'; 2 * 1024 * 1024 + 1]).await;
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            timeout: Duration::from_secs(2),
+            ..Options::default()
+        })
+        .unwrap();
+        let url = |base: &str, name: &str| Url::parse(&format!("{base}{name}")).unwrap();
+        let whole = url(&server.uri(), "/whole");
+        for (other, expected) in [
+            (url(&part, "/late"), Err(Failure::Timeout)),
+            (url(&part, "/broken"), Err(Failure::Timeout)),
+            // Larger than the limit is an answer: there is no repair.
+            (url(&server.uri(), "/large"), Ok(None)),
+        ] {
+            let sides = [(&whole, &other), (&other, &whole)];
+            for (plain, secure) in sides {
+                let found = compare(&net, plain, secure).await;
+                assert_eq!(found, expected, "{plain} {secure}");
+            }
+        }
     }
 
     #[test]
@@ -548,7 +609,12 @@ mod tests {
             let expected = format!("trace, but https was not compared: {why}");
             assert_eq!(not_compared("trace", &why), Verdict::Unverified(expected));
         }
-        for why in [Failure::Silent, Failure::Timeout, Failure::Busy(503)] {
+        for why in [
+            Failure::Silent,
+            Failure::Timeout,
+            Failure::Unclear(503),
+            Failure::BadRedirect,
+        ] {
             let expected = format!("trace, but https was not compared: {why}");
             assert_eq!(not_compared("trace", &why), Verdict::Notice(expected));
         }
