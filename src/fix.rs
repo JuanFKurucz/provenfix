@@ -274,6 +274,32 @@ mod tests {
         assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
     }
 
+    /// The text is the same, and the link stays in the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_document_that_became_a_link_is_not_written() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("docs")).unwrap();
+        fs::write(root.join("docs/a.md"), "old").unwrap();
+        symlink("docs/a.md", root.join("link.md")).unwrap();
+        symlink("docs", root.join("same")).unwrap();
+        for (file, expected) in [
+            ("docs/a.md", true),
+            ("link.md", false),
+            ("same/a.md", false),
+        ] {
+            let change = Change {
+                file: Path::new(file),
+                before: "old",
+                after: "new".into(),
+                fixes: Vec::new(),
+            };
+            assert_eq!(unchanged(&root, &change), expected, "{file}");
+        }
+    }
+
     /// `similar` ends a line at a lone carriage return and Git does not.
     #[test]
     fn the_patch_of_a_line_with_a_carriage_return_applies() {

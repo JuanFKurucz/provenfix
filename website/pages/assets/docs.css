@@ -1,0 +1,68 @@
+:root { --md-text-font: "Figtree"; --md-code-font: "JetBrains Mono"; }
+[data-md-color-scheme="provenfix"] {
+  color-scheme: dark;
+  --md-default-fg-color: #e6edf5;
+  --md-default-fg-color--light: #a3b0c2;
+  --md-default-fg-color--lighter: #56677f;
+  --md-default-fg-color--lightest: #2c3a4e;
+  --md-default-bg-color: #07090f;
+  --md-default-bg-color--light: #07090fb3;
+  --md-default-bg-color--lighter: #07090f4d;
+  --md-default-bg-color--lightest: #07090f1f;
+  --md-primary-fg-color: #111824;
+  --md-primary-bg-color: #e6edf5;
+  --md-primary-bg-color--light: #a3b0c2;
+  --md-accent-fg-color: #dda02a;
+  --md-accent-fg-color--transparent: #dda02a1a;
+  --md-typeset-color: #e6edf5;
+  --md-typeset-a-color: #379fe8;
+  --md-typeset-mark-color: #379fe84d;
+  --md-typeset-table-color: #2c3a4e;
+  --md-typeset-table-color--light: #111824;
+  --md-code-bg-color: #111824;
+  --md-code-bg-color--light: #111824b3;
+  --md-code-bg-color--lighter: #1118244d;
+  --md-code-fg-color: #e6edf5;
+  --md-code-hl-color: #379fe8;
+  --md-code-hl-color--light: #379fe81a;
+  --md-code-hl-number-color: #dda02a;
+  --md-code-hl-special-color: #dda02a;
+  --md-code-hl-function-color: #379fe8;
+  --md-code-hl-constant-color: #379fe8;
+  --md-code-hl-keyword-color: #379fe8;
+  --md-code-hl-string-color: #2bb39a;
+  --md-code-hl-name-color: #e6edf5;
+  --md-code-hl-operator-color: #a3b0c2;
+  --md-code-hl-punctuation-color: #a3b0c2;
+  --md-code-hl-comment-color: #a3b0c2;
+  --md-code-hl-generic-color: #a3b0c2;
+  --md-code-hl-variable-color: #e6edf5;
+  --md-admonition-fg-color: #e6edf5;
+  --md-admonition-bg-color: #111824;
+  --md-footer-fg-color: #e6edf5;
+  --md-footer-fg-color--light: #a3b0c2;
+  --md-footer-fg-color--lighter: #a3b0c2;
+  --md-footer-bg-color: #111824;
+  --md-footer-bg-color--dark: #07090f;
+}
+.md-header { box-shadow: none; border-bottom: 1px solid #2c3a4e; }
+.md-typeset { font-size: 0.8rem; }
+.md-typeset h1, .md-typeset h2, .md-typeset h3 { font-family: "Unbounded", sans-serif; letter-spacing: -0.02em; }
+.md-typeset h1 { color: #e6edf5; font-size: 1.4rem; font-weight: 700; }
+.md-typeset h2 { font-size: 0.95rem; font-weight: 600; }
+.md-typeset h3 { font-size: 0.8rem; font-weight: 600; }
+.md-typeset a:not(.md-button, .headerlink) { text-decoration: underline; text-underline-offset: 0.16em; }
+.md-typeset pre > code { border: 1px solid #2c3a4e; }
+.md-typeset table:not([class]) { font-size: 0.72rem; }
+.md-typeset td:first-child code { white-space: nowrap; }
+/* The two sides of a diff, told apart by their signs too. */
+.highlight .gd { color: #dda02a; background: none; }
+.highlight .gi { color: #2bb39a; background: none; font-weight: 600; }
+/* A long report wraps, so nobody has to scroll to read the reason. */
+.md-typeset .language-text pre > code, .md-typeset .language-diff pre > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+/* "--" must read as two signs. */
+pre, code, kbd { font-variant-ligatures: none; }
