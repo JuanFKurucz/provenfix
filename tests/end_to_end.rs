@@ -341,7 +341,8 @@ async fn a_host_that_keeps_limiting_is_paused() {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
     }
     let asked = s.received_requests().await.unwrap().len();
-    assert!(asked < 25, "{asked} requests");
+    // Ten without a useful answer, and seven more that were already on their way.
+    assert!(asked <= 17, "{asked} requests");
 }
 
 #[tokio::test]
@@ -366,7 +367,8 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
     }
     let asked = s.received_requests().await.unwrap().len();
-    assert!(asked < 25, "{asked} requests");
+    // Ten without a useful answer, and seven more that were already on their way.
+    assert!(asked <= 17, "{asked} requests");
 
     // An answer in between starts the count again.
     let net = Net::new(options()).unwrap();
@@ -448,6 +450,48 @@ async fn a_run_out_of_time_still_reports() {
     let dir = tree(&[("a.md", "[x](b.md)\n")]);
     let report = run(dir.path(), options()).await.unwrap();
     assert!(!report.render().contains("CUT SHORT"));
+}
+
+#[tokio::test]
+async fn a_redirect_without_a_usable_target_is_unverified() {
+    let s = MockServer::start().await;
+    reply(&s, "/none", ResponseTemplate::new(301)).await;
+    reply(&s, "/bad", moved(301, "http://[")).await;
+    let net = Net::new(options()).unwrap();
+    for path in ["/none", "/bad"] {
+        let link = format!("{}{path}", s.uri());
+        let failure = net.probe(&Url::parse(&link).unwrap()).await.unwrap_err();
+        assert_eq!(failure, Failure::BadRedirect, "{path}");
+        let dir = tree(&[("a.md", &format!("[x]({link})\n"))]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let expected = Verdict::Unverified(failure.to_string());
+        assert_eq!(report.findings[0].verdict, expected, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_address_with_a_temporary_answer_is_named() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let renamed = r#"{"full_name":"new/kit","default_branch":"main"}"#;
+    let renamed = ResponseTemplate::new(200).set_body_string(renamed);
+    reply(&api, "/repos/old/tool", renamed).await;
+    let options = || Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        ..options()
+    };
+    let dir = tree(&[("a.md", &format!("[x]({}/old/tool)\n", web.uri()))]);
+    for status in [429, 503, 404] {
+        web.reset().await;
+        reply(&web, "/new/kit", ResponseTemplate::new(status)).await;
+        let report = run(dir.path(), options()).await.unwrap();
+        let Verdict::Broken(why) = &report.findings[0].verdict else {
+            panic!("{:?}", report.findings[0].verdict);
+        };
+        // A 404 is an answer: the new address does not work.
+        let named = why.ends_with(&format!("; the new address: answered {status}"));
+        assert_eq!(named, status != 404, "{why}");
+    }
 }
 
 #[tokio::test]

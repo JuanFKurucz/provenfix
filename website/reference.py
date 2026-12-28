@@ -47,7 +47,7 @@ def main():
     help_text = run("--help")
     listed = help_text.split("Commands:\n")[1].split("\n\n")[0]
     names = [line.split()[0] for line in listed.splitlines()]
-    body = [f"Version {version}. In `provenfix fix --help`, the words about `--staged` are a mistake: `fix` has no such option.", f"```text\n{help_text}\n```"]
+    body = [f"Version {version}.", f"```text\n{help_text}\n```"]
     for name in names:
         if name != "help":
             body.append(f"## provenfix {name}\n\n```text\n{run(name, '--help')}\n```")

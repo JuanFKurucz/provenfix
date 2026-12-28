@@ -183,7 +183,8 @@ scope=$(
 scope="v1-${scope%% *}"
 prior_scope=
 if [ -n "$expected" ]; then
-  authed_git fetch --quiet --depth=1 "$remote" "$branch"
+  # With its parent, to see which links it replaces.
+  authed_git fetch --quiet --depth=2 "$remote" "$branch"
   [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
     die "managed branch changed during the run; retry"
   prior_scope=$(safe_git log -1 --format='%(trailers:key=Provenfix-Scope,valueonly)' "$expected")
@@ -214,10 +215,18 @@ if [ "$diff_status" -eq 0 ]; then
     # A replacement that did not pass all checks was looked at; any other unverified link was not.
     [[ $(tail -n 1 "$report") =~ $complete && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] ||
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
+    # The words that the pull request replaces. If the documents have none of
+    # them, it repairs nothing any more, and a site that is down says nothing.
+    old="$RUNNER_TEMP/provenfix-old-words"
+    safe_git diff --word-diff=porcelain --word-diff-regex='[^][:space:]()<>"[]+' --text --no-color \
+      --no-ext-diff --no-textconv "$expected^" "$expected" |
+      sed -n '/^--- /d; s/^-//p' | tr -s '][:space:]()<>"[' '\n' | grep . >"$old" || : >"$old"
+    found=0
+    [ ! -s "$old" ] || safe_git grep --quiet --text --fixed-strings -f "$old" || found=$?
     # A site that is down counts as broken, but its earlier repair may be valid.
-    # So may one that needs an answer of the GitHub API.
-    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|(GitHub API|the new address): (timed out|redirect loop|not requested|not checked)'
-    ! grep -Eq "$no_answer" "$report" ||
+    # So may one that needs an answer of the GitHub API, or of https.
+    no_answer='cannot connect \(DNS|GitHub API (answer|redirected)|https was not compared: |(GitHub API|the new address): (timed out|redirect loop|not requested|not checked|answered)'
+    [ "$found" -eq 1 ] || ! grep -Eq "$no_answer" "$report" ||
       die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"

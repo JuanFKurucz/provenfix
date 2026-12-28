@@ -192,12 +192,16 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         }
     }
 
+    let noted = |why: String| match &api_note {
+        Some(note) => format!("{why}; {note}"),
+        None => why,
+    };
     let mut rejected = None;
     if permanently_moved {
         match permanent_target(&url, &chain) {
             Ok(target) if is_safe_url(target.as_str()) => {
                 return Verdict::Fix {
-                    evidence: format!("permanent redirect: GET {}", chain.trace(raw)),
+                    evidence: noted(format!("permanent redirect: GET {}", chain.trace(raw))),
                     new: target.into(),
                 };
             }
@@ -206,10 +210,6 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         }
     }
 
-    let noted = |why: String| match &api_note {
-        Some(note) => format!("{why}; {note}"),
-        None => why,
-    };
     if status == 200
         && url.scheme() == "http"
         && let Some(verdict) = upgrade(net, raw, &url, noted(chain.trace(raw))).await
@@ -253,18 +253,19 @@ fn not_compared(seen: &str, why: &Failure) -> Verdict {
     let text = format!("{seen}, but https was not compared: {why}");
     match why {
         // Often the host has no https, and then no run could end complete.
-        Failure::Silent => Verdict::Notice(text),
+        Failure::Silent | Failure::Timeout | Failure::Busy(_) => Verdict::Notice(text),
         _ => Verdict::Unverified(text),
     }
 }
 
-/// Asks for both addresses. An error means that provenfix did not ask, which
-/// says nothing. No answer from `https` only means that there is no repair.
+/// Asks for both addresses. An error means that provenfix did not ask, or that
+/// the answer may be another one later. A host that refuses the connection has
+/// no `https`, so there is no repair.
 async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
-    let asked = |answer| match answer {
+    let asked = |answer: Result<Chain, Failure>| match answer.and_then(Chain::settled) {
         Ok(chain) => Ok(Some(chain)),
-        Err(why @ (Failure::RateLimited | Failure::Silent | Failure::OutOfTime)) => Err(why),
-        Err(_) => Ok(None),
+        Err(Failure::Blocked(_) | Failure::Unreachable | Failure::BadRedirect) => Ok(None),
+        Err(why) => Err(why),
     };
     let Some(plain) = asked(net.follow(Method::GET, plain).await)? else {
         return Ok(None);
@@ -438,7 +439,8 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
         return Ok(None);
     }
     let target = Url::parse(&new).map_err(|e| e.to_string())?;
-    match net.follow(Method::GET, &target).await {
+    let answer = net.follow(Method::GET, &target).await;
+    match answer.and_then(Chain::settled) {
         Ok(chain) if chain.hops.is_empty() && chain.status() == 200 => {
             evidence.push("the new link returns 200".into());
             Ok(Some(Verdict::Fix {
@@ -501,14 +503,49 @@ mod tests {
         assert_eq!(quiet, Err(Failure::Silent));
     }
 
+    #[tokio::test]
+    async fn a_comparison_with_a_temporary_answer_is_not_an_answer() {
+        let server = MockServer::start().await;
+        let page = |name: &str, answer| {
+            Mock::given(wiremock::matchers::path(name))
+                .respond_with(answer)
+                .mount(&server)
+        };
+        page("/", ResponseTemplate::new(200)).await;
+        page("/429", ResponseTemplate::new(429)).await;
+        page("/503", ResponseTemplate::new(503)).await;
+        page("/404", ResponseTemplate::new(404)).await;
+        let late = ResponseTemplate::new(200).set_delay(Duration::from_secs(60));
+        page("/late", late).await;
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            timeout: Duration::from_millis(500),
+            ..Options::default()
+        })
+        .unwrap();
+        let plain = Url::parse(&server.uri()).unwrap();
+        for (name, expected) in [
+            ("/429", Err(Failure::Busy(429))),
+            ("/503", Err(Failure::Busy(503))),
+            ("/late", Err(Failure::Timeout)),
+            ("/404", Ok(None)),
+        ] {
+            let secure = plain.join(name).unwrap();
+            assert_eq!(compare(&net, &plain, &secure).await, expected, "{name}");
+        }
+    }
+
     #[test]
     fn a_comparison_that_was_not_made_is_named() {
         for why in [Failure::RateLimited, Failure::OutOfTime] {
             let expected = format!("trace, but https was not compared: {why}");
             assert_eq!(not_compared("trace", &why), Verdict::Unverified(expected));
         }
-        let verdict = not_compared("trace", &Failure::Silent);
-        assert!(matches!(verdict, Verdict::Notice(_)));
+        for why in [Failure::Silent, Failure::Timeout, Failure::Busy(503)] {
+            let expected = format!("trace, but https was not compared: {why}");
+            assert_eq!(not_compared("trace", &why), Verdict::Notice(expected));
+        }
     }
 
     #[tokio::test]

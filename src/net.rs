@@ -158,6 +158,8 @@ pub enum Failure {
     Silent,
     /// The run reached its time limit.
     OutOfTime,
+    /// An answer that may be another one later: 429 or a server error.
+    Busy(u16),
 }
 
 impl std::fmt::Display for Failure {
@@ -170,6 +172,7 @@ impl std::fmt::Display for Failure {
             Self::RateLimited => "not requested: the host is rate limiting",
             Self::Silent => "not checked: the host did not answer earlier requests",
             Self::OutOfTime => "not checked: the run reached its time limit",
+            Self::Busy(status) => return write!(f, "answered {status}"),
         })
     }
 }
@@ -198,6 +201,14 @@ impl Chain {
     /// Final status code.
     pub fn status(&self) -> u16 {
         self.response.status().as_u16()
+    }
+
+    /// Refuses an answer that says nothing about the page.
+    pub(crate) fn settled(self) -> Result<Self, Failure> {
+        match self.status() {
+            status @ (429 | 500..=599) => Err(Failure::Busy(status)),
+            _ => Ok(self),
+        }
     }
 
     /// Whether every step is a permanent redirect, so the chain may justify a

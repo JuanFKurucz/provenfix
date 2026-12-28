@@ -326,13 +326,18 @@ printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
 printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
+printf '# One Two\r\n\r\n[x](#One_Two) @someone\r\n' >docs/a.md
+git -c user.email= commit --quiet --all --message "break the link again"
 for reason in \
   'cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub API: timed out or connection broke off' \
   'HTTP 404; GitHub API answered 403 (rate limit or access)' \
   'HTTP 404; GitHub API: not checked: the run reached its time limit' \
-  'HTTP 404; the new address: not checked: the run reached its time limit'; do
+  'HTTP 404; the new address: not checked: the run reached its time limit' \
+  'HTTP 404; the new address: answered 503' \
+  '200, but https was not compared: timed out or connection broke off' \
+  '200, but https was not compared: answered 429'; do
   : >"$GH_LOG"
   REASON="$reason" PROVENFIX="$work/bin/unreachable-report" run && fail "accepted as proof: $reason"
   grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
@@ -363,6 +368,14 @@ reset
 REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edited safely; edit by hand' \
   PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"
 [ ! -e "$GH_STATE" ] || fail "kept the PR open although the API answered"
+printf '%s\n' "$matching_pr" >"$GH_STATE"
+# Without the old link there is nothing to repair, and another site that is
+# down for ever does not keep the PR open.
+printf '# One Two\r\n\r\n[x](#one-two) @someone\r\n' >docs/a.md
+git -c user.email= commit --quiet --all --message "fix the link again"
+REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachable-report" run ||
+  fail "kept a PR without repairs open for a site that is down: $(cat "$work/out.log")"
+[ ! -e "$GH_STATE" ] || fail "a PR without repairs is still open"
 printf '%s\n' "$matching_pr" >"$GH_STATE"
 echo "ok - incomplete scans, sites that are down and missing final totals preserve the open PR and branch"
 : >"$GH_LOG"
