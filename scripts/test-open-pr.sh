@@ -284,7 +284,10 @@ only_lookup || fail "attempted to change a pull request targeting a different ba
 
 printf '1\tmain\tprovenfix/fixes\to/r\n' >"$GH_STATE"
 matching_pr=$(cat "$GH_STATE")
-# A clean diff is inconclusive when the scanner could not check everything.
+# The same repairs with only the scope trailer, as written by older versions.
+scope=$(git log -1 --format='%(trailers:key=Provenfix-Scope,valueonly)' "$remote_head")
+legacy_head=$(git -C "$work/remote.git" -c user.email= commit-tree "$remote_head^{tree}" \
+  -p "$competitor" -m "docs: fix broken links" -m "Provenfix-Scope: $scope")
 for kind in skipped unverified blocked; do
   case "$kind" in
     skipped) printf '\377\n' >docs/incomplete.md ;;
@@ -293,6 +296,14 @@ for kind in skipped unverified blocked; do
   esac
   git add docs/incomplete.md
   git -c user.email= commit --quiet --message "incomplete scan: $kind"
+  checked_head=$remote_head
+  if [ "$kind" = unverified ]; then
+    run || fail "unrelated unverified link prevented closure"
+    [ ! -e "$GH_STATE" ] || fail "kept a repair already made on main"
+    printf '%s\n' "$matching_pr" >"$GH_STATE"
+    checked_head=$legacy_head
+    git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$checked_head"
+  fi
   : >"$GH_LOG"
   : >"$GITHUB_STEP_SUMMARY"
   GIT_TRACE="$work/trace.log" run && fail "treated $kind scan as proof that no repairs remain"
@@ -300,8 +311,9 @@ for kind in skipped unverified blocked; do
   grep -q "^    ${kind^^} " "$GITHUB_STEP_SUMMARY" || fail "missing $kind evidence"
   only_lookup || fail "$kind scan attempted to change a PR"
   [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "$kind scan changed the PR"
-  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$checked_head" ] ||
     fail "$kind scan changed the remote branch"
+  git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
   grep -q 'built-in: git push' "$work/trace.log" && fail "$kind scan attempted a push"
   [[ -z $(git status --porcelain) ]] || fail "$kind scan changed the checkout"
 done
@@ -319,13 +331,18 @@ chmod +x "$work/bin/incomplete-report"
 PROVENFIX="$work/bin/incomplete-report" run && fail "accepted missing final totals"
 only_lookup || fail "changed a PR with missing final totals"
 [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
-# The totals are complete, but a site that is down proves nothing.
+# With the anchor fixed by hand, only the legacy branch needs a site to answer.
 cat >"$work/bin/unreachable-report" <<'EOF'
 #!/usr/bin/env bash
 printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
 printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
+REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachable-report" run ||
+  fail "an outage prevented closure after manual repair"
+[ ! -e "$GH_STATE" ] || fail "kept a PR during an unrelated outage"
+printf '%s\n' "$matching_pr" >"$GH_STATE"
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$legacy_head"
 for reason in \
   'cannot connect (DNS, TCP or TLS failure)' \
   'HTTP 404; GitHub lookup without a result: a reason that nobody has written yet' \
@@ -340,6 +357,7 @@ for reason in \
   only_lookup || fail "changed a PR: $reason"
   [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR: $reason"
 done
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
 # A run that was cut may miss earlier repairs, also when it found another one.
 cat >"$work/bin/cut-report" <<'EOF'
 #!/usr/bin/env bash
@@ -360,11 +378,13 @@ only_lookup || fail "changed a PR after a cut run"
   fail "changed the branch after a cut run"
 reset
 # An answer of the API is evidence, so the PR closes.
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$legacy_head"
 REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edited safely; edit by hand' \
   PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"
 [ ! -e "$GH_STATE" ] || fail "kept the PR open although the API answered"
 printf '%s\n' "$matching_pr" >"$GH_STATE"
-echo "ok - incomplete scans, sites that are down and missing final totals preserve the open PR and branch"
+echo "ok - branches with only a scope still require answers before closing"
+git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
 : >"$GH_LOG"
 GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "managed pull request is still open"
@@ -519,5 +539,115 @@ for value in true false; do
 done
 grep -Fq 'quoted!name' "$RUNNER_TEMP/provenfix-git.txt" || fail "fixture made no Git message"
 echo "ok - Git messages stay out of the log"
+
+# Keep the replies independent of the documents. Only the first two modes
+# make repairs. The old addresses must survive the trip through the remote.
+rm "$GH_STATE"
+export INPUT_PATH='pages[1]' PROVENFIX="$work/bin/replies"
+mkdir "$INPUT_PATH"
+page="$INPUT_PATH/page.MDX"
+export OLD=https://x.invalid/doc
+cat >"$PROVENFIX" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+page="$INPUT_PATH/page.MDX"
+case "$REPLY_KIND" in
+  both|one)
+    printf '[a](new)\n' >"$page"
+    printf 'FIX page.MDX:1\n  - %s\n  + new\n  first proof\n' "$OLD"
+    if [ "$REPLY_KIND" = both ]; then
+      printf '[b](other)\n' >>"$page"
+      printf 'FIX page.MDX:2\n  - %s\n  + other\n  second proof\n' "$PRINTED"
+      fixes=2
+    else
+      printf '[b](%s)\n' "$SECOND" >>"$page"
+      fixes=1
+    fi ;;
+  *) fixes=0 ;;
+esac
+broken=0
+if [ "$REPLY_KIND" = broken ]; then
+  printf 'BROKEN page.MDX:1\n  %s\n  %s\n' "$OLD" "$REASON"
+  broken=1
+fi
+printf '1 files, 2 links, 2 distinct external URLs: %s fixable, %s broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n' "$fixes" "$broken"
+EOF
+chmod +x "$PROVENFIX"
+save_page() {
+  git add --all
+  git -c user.email= commit --quiet --message "change links"
+}
+kept() {
+  : >"$GH_LOG"
+  : >"$GITHUB_STEP_SUMMARY"
+  run && fail "lost an earlier repair: $1"
+  grep -Fq "$2" "$work/out.log" || fail "missing explanation: $1"
+  only_lookup || fail "changed the PR: $1"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+    fail "changed the branch: $1"
+}
+for SECOND in 'https://x.invalid/a[.*]^$\1&=+%:Provenfix-Scope: fake' 'https://x.invalid/?id=1' \
+  'https://x.invalid/a`b' $'https://x.invalid/a\342\200\256b'; do
+  export SECOND PRINTED="$SECOND"
+  case "$SECOND" in
+    *'`'*) PRINTED="https://x.invalid/a'b" ;;
+    *$'\342\200\256'*) PRINTED='https://x.invalid/a?b' ;;
+  esac
+  printf '[a](%s)\n[b](%s)\n' "$OLD" "$SECOND" >"$page"
+  save_page
+  REPLY_KIND=both run || fail "could not publish both repairs"
+  remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+  reset
+  REPLY_KIND=one kept "partial repair" "could not confirm 1 earlier repair"
+  grep -Fq 'could not confirm 1 earlier repair' "$GITHUB_STEP_SUMMARY" || fail "missing count in summary"
+  reset
+  printf '[b](%s)\n' "$SECOND" >"$page"
+  save_page
+  REPLY_KIND=ok kept "second address alone" "still in a tracked document"
+  printf '[a](%s/) and [again](%s)\n' "$OLD" "$OLD" >"$page"
+  save_page
+  REPLY_KIND=ok kept "temporary 200" "still in a tracked document"
+  for reason in 'HTTP 404' 'a completely different explanation'; do
+    REPLY_KIND=broken REASON="$reason" kept "$reason" "still in a tracked document"
+  done
+  printf '[a](%s/) and [again](%s-2)\n' "$OLD" "$OLD" >"$page"
+  printf '%s\n' "$OLD" >outside.md
+  printf '%s\n' "$OLD" >"$INPUT_PATH/notes.txt"
+  save_page
+  REPLY_KIND=broken REASON='cannot connect (DNS, TCP or TLS failure)' run ||
+    fail "longer addresses or an outage prevented closure"
+  [ ! -e "$GH_STATE" ] || fail "PR open after both addresses disappeared"
+done
+echo "ok - only old addresses still in tracked documents keep the repairs open"
+
+export INPUT_PATH=guides PROVENFIX="$binary"
+mkdir guides
+printf '# One Two\n\n[x](#One_Two)\n' >guides/a.md
+save_page
+run || fail "could not publish the repair in a.md"
+remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+reset
+printf 'a.md\n' >guides/.ignore
+cp guides/a.md guides/b.md
+save_page
+kept "same address repaired only in b.md" "could not confirm 1 earlier repair"
+grep -Fq '[x](#one-two)' guides/b.md || fail "b.md was not repaired"
+reset
+git rm --quiet guides/.ignore guides/b.md
+git mv guides/a.md guides/renamed.md
+save_page
+run || fail "a repair in a renamed document was refused"
+grep -Fq '[x](#one-two)' guides/renamed.md || fail "renamed link was not repaired"
+echo "ok - a repair in another document cannot hide an ignored link, but a rename works"
+
+remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+reset
+printf 'guides/renamed.md working-tree-encoding=UTF-16LE\n' >.gitattributes
+rm guides/renamed.md
+git checkout -- guides/renamed.md
+save_page
+grep -aFq '#One_Two' guides/renamed.md && fail "expected a UTF-16LE checkout"
+kept "UTF-16LE checkout" "still in a tracked document"
+echo "ok - an old address in a UTF-16LE checkout keeps the PR open"
 
 echo "open-pr.sh: all checks passed"
