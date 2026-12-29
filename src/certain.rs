@@ -280,7 +280,11 @@ impl Page {
             let url = &source[range.clone()];
             // Anonymous references and targets match by order. Protect every match.
             if matches!(line.trim_end(), ".. __:" | "__")
-                && self.shown.labels.iter().any(|text| shows_address(text, url))
+                && self
+                    .shown
+                    .labels
+                    .iter()
+                    .any(|text| shows_address(text, url))
             {
                 return Some(OLD_ADDRESS);
             }
