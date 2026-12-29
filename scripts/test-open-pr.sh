@@ -620,4 +620,34 @@ for SECOND in 'https://x.invalid/a[.*]^$\1&=+%:Provenfix-Scope: fake' 'https://x
 done
 echo "ok - only old addresses still in tracked documents keep the repairs open"
 
+export INPUT_PATH=guides PROVENFIX="$binary"
+mkdir guides
+printf '# One Two\n\n[x](#One_Two)\n' >guides/a.md
+save_page
+run || fail "could not publish the repair in a.md"
+remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+reset
+printf 'a.md\n' >guides/.ignore
+cp guides/a.md guides/b.md
+save_page
+kept "same address repaired only in b.md" "could not confirm 1 earlier repair"
+grep -Fq '[x](#one-two)' guides/b.md || fail "b.md was not repaired"
+reset
+git rm --quiet guides/.ignore guides/b.md
+git mv guides/a.md guides/renamed.md
+save_page
+run || fail "a repair in a renamed document was refused"
+grep -Fq '[x](#one-two)' guides/renamed.md || fail "renamed link was not repaired"
+echo "ok - a repair in another document cannot hide an ignored link, but a rename works"
+
+remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+reset
+printf 'guides/renamed.md working-tree-encoding=UTF-16LE\n' >.gitattributes
+rm guides/renamed.md
+git checkout -- guides/renamed.md
+save_page
+grep -aFq '#One_Two' guides/renamed.md && fail "expected a UTF-16LE checkout"
+kept "UTF-16LE checkout" "still in a tracked document"
+echo "ok - an old address in a UTF-16LE checkout keeps the PR open"
+
 echo "open-pr.sh: all checks passed"

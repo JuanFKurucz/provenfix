@@ -216,14 +216,16 @@ diff_status=0
 safe_git diff --quiet || diff_status=$?
 [ "$diff_status" -le 1 ] || die "cannot compare the checkout"
 
-# Only the line immediately after FIX is an old address. Keep duplicates,
-# and encode the whole list so no address can introduce another trailer.
+# The report escapes tabs. Keep each document and old address together,
+# including duplicates, but drop the line number because it can move.
 current="$RUNNER_TEMP/provenfix-old.txt"
 LC_ALL=C awk '
   /^FIX / {
+    file = substr($0, 5)
+    if (!sub(/:[0-9]+$/, "", file) || !length(file)) exit 1
     if ((getline) != 1 || !/^  - ./) exit 1
-    print substr($0, 5)
-  }' "$report" >"$current" || die "missing old address in the repair report"
+    print file "\t" substr($0, 5)
+  }' "$report" >"$current" || die "missing document or old address in the repair report"
 if [ "$diff_status" -eq 0 ] && [ -s "$current" ]; then
   die "the report lists repairs but the checkout has no changes"
 fi
@@ -251,14 +253,28 @@ documents() {
 unconfirmed() {
   # Match like report::clean, including backticks, controls and direction
   # signs. A literal question mark in a query is still just a byte.
-  documents | LC_ALL=C awk '
+  # Git may have checked out a document as UTF-16LE.
+  documents | tr -d '\000' | LC_ALL=C awk '
     function clean(s) {
       gsub(/`/, "\047", s)
       gsub(/[[:cntrl:]]|\302[\200-\237]|\330\234|\342\200[\216\217\250-\256]|\342\201[\246-\251]/, "?", s)
       return s
     }
-    FILENAME == ARGV[1] { if (!length($0)) exit 1; pending[clean($0)]++; next }
-    FILENAME == ARGV[2] { key = clean($0); if (--pending[key] <= 0) delete pending[key]; next }
+    FILENAME == ARGV[1] {
+      old = clean(substr($0, index($0, "\t") + 1))
+      if (!length(old)) exit 1
+      pairs[$0]++
+      pending[old]++
+      next
+    }
+    FILENAME == ARGV[2] {
+      if (pairs[$0] > 0) {
+        pairs[$0]--
+        old = clean(substr($0, index($0, "\t") + 1))
+        if (--pending[old] == 0) delete pending[old]
+      }
+      next
+    }
     {
       line = clean($0)
       # A longer address can precede an exact match on the same line.
