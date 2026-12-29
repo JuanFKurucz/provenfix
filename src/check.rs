@@ -517,7 +517,14 @@ fn is_placeholder(url: &str) -> bool {
         return true;
     }
     let host = match Url::parse(url) {
-        Ok(url) => url.host_str().unwrap_or_default().to_owned(),
+        Ok(url) => {
+            if url.path().split('/').any(|part| {
+                part == "VERSION" || part.starts_with("YOUR_") || part.starts_with("YOUR-")
+            }) {
+                return true;
+            }
+            url.host_str().unwrap_or_default().to_owned()
+        }
         Err(_) => {
             let rest = encoded.split_once("://").map_or("", |(_, rest)| rest);
             let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();

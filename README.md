@@ -433,6 +433,10 @@ redirect. **Read the pull request before merging it.**
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
   never edited, such as `<a href=#name>`, stays `BROKEN`, unless the link itself
   may work, for example on a site that may use Hexo.
+- A link that shows its own address is left alone, even if the text omits
+  the scheme or the final slash. This also protects a shared definition.
+- If the link uses other words, a redirect may change it even in a sentence about the old address.
+- A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a
   comment, only the repair is in doubt, and the link is `UNVERIFIED`. A link
@@ -529,7 +533,8 @@ redirect. **Read the pull request before merging it.**
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
 - Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
-  query, are templates, and `localhost`,
+  query, are templates. So are addresses with a path segment equal to `VERSION`
+  or starting with `YOUR_` or `YOUR-` in upper case. `localhost`,
   `example.com`, `example.net`, `example.org` and names under them or ending in
   `.test`, `.example` or `.invalid` are examples. They are neither requested,
   reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are

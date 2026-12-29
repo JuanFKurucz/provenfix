@@ -11,6 +11,16 @@ use std::ops::Range;
 
 type Doubt = Option<&'static str>;
 
+const OLD_ADDRESS: &str = "the text of the link shows the old address";
+
+/// Links that show their destination, in source order, and the definitions
+/// that even one such link uses.
+#[derive(Debug, Default)]
+struct Shown {
+    links: Vec<Range<usize>>,
+    labels: HashSet<String>,
+}
+
 /// GitHub allows this many open `(` in an address, and the parser one more.
 const MAX_BRACKETS: usize = 32;
 
@@ -37,6 +47,7 @@ pub(crate) struct Page {
     labels: HashSet<String>,
     /// Where the definitions start. Of two with one name only the first counts.
     definitions: HashSet<usize>,
+    shown: Shown,
 }
 
 impl Page {
@@ -51,7 +62,8 @@ impl Page {
     fn markdown(source: &str) -> Self {
         let bom = strip_bom(source).0;
         let (front, body) = strip_front(source);
-        let (fences, uses, definitions) = parse(body, front);
+        let mut shown = Shown::default();
+        let (fences, uses, definitions) = parse(body, front, &mut shown);
         let mut page = Self {
             blocks: Vec::new(),
             unknown: (!plain_front(&source[bom..front], body)).then_some(0),
@@ -59,6 +71,7 @@ impl Page {
             words: HashSet::new(),
             labels: HashSet::new(),
             definitions,
+            shown,
         };
         let mut at = front;
         let mut previous = "";
@@ -149,7 +162,17 @@ impl Page {
             words: HashSet::new(),
             labels: HashSet::new(),
             definitions: HashSet::new(),
+            shown: Shown::default(),
         };
+        // The extractor can find both URLs in `URL <URL>`_. Protect both.
+        for (end, _) in source.match_indices(">`_") {
+            if let Some((_, link)) = source[..end].rsplit_once('`')
+                && let Some((text, url)) = link.rsplit_once('<')
+                && shows_address(text, url)
+            {
+                page.shown.links.push(end - link.len()..end);
+            }
+        }
         let mut at = bom;
         // After `::`, lines that all start with the same sign are code too.
         let mut literal = false;
@@ -226,6 +249,11 @@ impl Page {
     /// Why the text at `range` may not be a link that a reader follows. Nothing
     /// from the start of the document to the end of its paragraph may be unknown.
     pub(crate) fn doubt_of_place(&self, source: &str, range: &Range<usize>, rst: bool) -> Doubt {
+        let links = &self.shown.links;
+        let next = links.partition_point(|link| link.end <= range.start);
+        if links.get(next).is_some_and(|r| r.start <= range.start) {
+            return Some(OLD_ADDRESS);
+        }
         let Some(block) = self.block_at(range.start) else {
             return Some("its place in the document is not clear");
         };
@@ -257,8 +285,14 @@ impl Page {
                 Some((_, at)) if !self.definitions.contains(&(block.range.start + at)) => {
                     Some("it is text there, or another definition has the same name")
                 }
-                Some((name, _)) => (!self.labels.contains(&label(name)))
-                    .then_some("no link in plain text uses the definition"),
+                Some((name, _)) => {
+                    let name = label(name);
+                    if self.shown.labels.contains(&name) {
+                        return Some(OLD_ADDRESS);
+                    }
+                    (!self.labels.contains(&name))
+                        .then_some("no link in plain text uses the definition")
+                }
             };
         }
         // Some sites end a cell at a `|` in the address too.
@@ -301,14 +335,45 @@ fn letters(text: &str) -> String {
     kept.flat_map(char::to_lowercase).collect()
 }
 
+fn shows_address(text: &str, url: &str) -> bool {
+    let text = text.trim();
+    if text == url {
+        return true;
+    }
+    let Some((scheme, address)) = url.split_once("://") else {
+        return false;
+    };
+    let text = match text.split_once("://") {
+        Some((other, rest)) if scheme.eq_ignore_ascii_case(other) => rest,
+        _ => text,
+    };
+    // Paths, queries and fragments are case-sensitive.
+    fn parts(address: &str) -> (&str, &str, &str) {
+        let end = address.find(['?', '#']).unwrap_or(address.len());
+        let (path, suffix) = address.split_at(end);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        let (host, path) = path.split_at(path.find('/').unwrap_or(path.len()));
+        (host, path, suffix)
+    }
+    let (host, path, suffix) = parts(address);
+    let (shown, rest, tail) = parts(text);
+    host.eq_ignore_ascii_case(shown) && path == rest && suffix == tail
+}
+
 type Fences = Vec<(Range<usize>, bool)>;
 
 /// The fenced code blocks, the names of the definitions that links use, with the
 /// place of the link, and where the definitions start. A block is known if it is
 /// surely only code: its first word is a plain name, and this reading finds the
 /// same end as the parser.
-fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>, HashSet<usize>) {
+fn parse(
+    body: &str,
+    offset: usize,
+    shown: &mut Shown,
+) -> (Fences, Vec<(usize, String)>, HashSet<usize>) {
     let (mut fences, mut uses) = (Vec::new(), Vec::new());
+    let mut open = None;
+    let mut text = String::new();
     // The description of an image shows no link.
     let mut images = 0;
     let parser = Parser::new_ext(body, body_options());
@@ -326,10 +391,32 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>, HashSet<us
                 images -= 1;
                 continue;
             }
-            Event::Start(Tag::Link { id, .. }) if images == 0 && !id.is_empty() => {
+            Event::Start(Tag::Link { id, dest_url, .. }) if images == 0 => {
                 // Readers see no link in `[][name]`.
-                if !body[range.start + 1..].trim_start().starts_with(']') {
+                if !id.is_empty() && !body[range.start + 1..].trim_start().starts_with(']') {
                     uses.push((range.start + offset, label(&id)));
+                }
+                open = Some((range, id, dest_url));
+                text.clear();
+                continue;
+            }
+            Event::Text(part) | Event::Code(part) if open.is_some() && images == 0 => {
+                text.push_str(&part);
+                continue;
+            }
+            Event::SoftBreak | Event::HardBreak if open.is_some() => {
+                text.push(' ');
+                continue;
+            }
+            Event::End(TagEnd::Link) if images == 0 => {
+                if let Some((range, id, url)) = open.take()
+                    && shows_address(&text, &url)
+                {
+                    if id.is_empty() {
+                        shown.links.push(range.start + offset..range.end + offset);
+                    } else {
+                        shown.labels.insert(label(&id));
+                    }
                 }
                 continue;
             }
@@ -566,6 +653,15 @@ fn is_plain_link(before: &str, rows: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_can_change_case_but_the_path_cannot() {
+        let url = "https://Docs.example/Guide/";
+        assert!(shows_address("docs.example/Guide", url));
+        assert!(shows_address("https://DOCS.example/Guide", url));
+        assert!(!shows_address("docs.example/guide", url));
+        assert!(!shows_address("docs.example/Guide?other", url));
+    }
 
     #[test]
     fn a_pipe_in_an_address_may_end_a_cell() {

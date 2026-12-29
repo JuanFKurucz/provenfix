@@ -1078,10 +1078,6 @@ async fn a_site_may_give_a_link_another_meaning() {
                 ),
             ],
         ),
-        (
-            "unmarked generated page",
-            vec![("generated/api.md", plain.as_str())],
-        ),
     ] {
         let report = scan(&files).await;
         if !fix::diff(&fix::changes(&report)).is_empty() {
@@ -1104,6 +1100,8 @@ async fn old_addresses_and_examples_are_left_alone() {
         ("old link", "old", "This page used to be at [URL](URL)\n"),
         ("version address", "VERSION/guide", "URL\n"),
         ("version link", "VERSION/guide", "Example: [guide](URL)\n"),
+        ("account", "users/YOUR_NAME", "[profile](URL)\n"),
+        ("project", "org/YOUR-PROJECT/docs", "[docs](URL)\n"),
     ] {
         let server = redirect_server().await;
         let url = format!("{}/{path}", server.uri());
@@ -1119,9 +1117,11 @@ async fn old_addresses_and_examples_are_left_alone() {
         if !fix::diff(&fix::changes(&report)).is_empty() {
             edited.push(name);
         }
-        if path.starts_with("VERSION/") && !server.received_requests().await.unwrap().is_empty() {
+        if path != "old" && !server.received_requests().await.unwrap().is_empty() {
             requested.push(name);
         }
+        // The same old address with other words, or a real lower-case path.
+        let url = url.to_ascii_lowercase();
         fs::write(&file, format!("[guide]({url})\n")).unwrap();
         let control = run(dir.path(), options()).await.unwrap();
         if !control
@@ -1136,4 +1136,42 @@ async fn old_addresses_and_examples_are_left_alone() {
         edited.is_empty() && requested.is_empty() && missing.is_empty(),
         "edited: {edited:?}, requested: {requested:?}, missing FIX: {missing:?}"
     );
+}
+
+#[tokio::test]
+async fn a_link_that_shows_the_old_address_keeps_its_destination() {
+    let server = redirect_server().await;
+    let url = format!("{}/old", server.uri());
+    let short = url.strip_prefix("http://").unwrap();
+    for (name, page) in [
+        ("a.md", "[**URL**](URL) [guide](URL)\n"),
+        ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n"),
+        (
+            "a.md",
+            "[guide][r] [*SHORT*][r] [guide][s]\n\n[r]: URL\n[s]: URL\n",
+        ),
+        ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let source = page.replace("URL", &url).replace("SHORT", short);
+        fs::write(dir.path().join(name), source).unwrap();
+        let options = provenfix::Options {
+            allow_loopback_for_tests: true,
+            host_interval: std::time::Duration::ZERO,
+            ..provenfix::Options::default()
+        };
+        let report = run(dir.path(), options).await.unwrap();
+        let (control, refused) = report.findings.split_last().unwrap();
+        assert!(matches!(control.verdict, Verdict::Fix { .. }), "{page}");
+        assert!(!refused.is_empty(), "{page}");
+        for finding in refused {
+            assert!(
+                matches!(&finding.verdict, Verdict::Uncertain(why)
+                    if why.contains("the text of the link shows the old address")),
+                "{page}{}",
+                report.render()
+            );
+        }
+        assert!(report.render().contains("UNVERIFIED"), "{page}");
+    }
 }
