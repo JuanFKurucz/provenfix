@@ -685,7 +685,8 @@ async fn redirect_server() -> MockServer {
             if path.ends_with('/') {
                 ResponseTemplate::new(200)
             } else {
-                ResponseTemplate::new(301).insert_header("location", format!("{path}/"))
+                let query = &request.url[url::Position::AfterPath..];
+                ResponseTemplate::new(301).insert_header("location", format!("{path}/{query}"))
             }
         })
         .mount(&server)
@@ -1200,6 +1201,18 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
             1,
         ),
         ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 3, 0),
+        (
+            "a.rst",
+            "See `URL?url=https://data.example/a <URL?url=https://data.example/a>`_.\n",
+            2,
+            0,
+        ),
+        (
+            "a.rst",
+            "See `SHORT\\_v1 <guide_>`_.\n\n.. _guide: URL_v1\n",
+            1,
+            0,
+        ),
         (
             "a.rst",
             "See `URL`_.\n\n.. _`URL`: URL\n\n.. _guide: URL\n",

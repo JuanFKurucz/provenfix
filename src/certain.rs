@@ -8,6 +8,7 @@ use crate::extract::{body_options, label, strip_bom, strip_front};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 type Doubt = Option<&'static str>;
 
@@ -50,6 +51,7 @@ pub(crate) struct Page {
     shown: Shown,
     /// Text to search for a displayed address, regardless of which target it names.
     rst_text: String,
+    rst_shown: Mutex<HashMap<String, bool>>,
 }
 
 impl Page {
@@ -169,15 +171,19 @@ impl Page {
             }
             // A scheme outside backquotes marks an address we can edit independently.
             let literal = source[..start].ends_with("``") && after.starts_with("``");
+            let text = text.replace('\\', "").to_ascii_lowercase();
             if name || literal || i % 2 == 1 {
-                page.rst_text.push_str(&text.replace("://", " "));
+                for word in text.split_inclusive(char::is_whitespace) {
+                    let start = word.find(char::is_alphanumeric).unwrap_or(0);
+                    page.rst_text.push_str(&word[..start]);
+                    page.rst_text.push_str(rst_address(&word[start..]));
+                }
             } else {
-                page.rst_text.push_str(text);
+                page.rst_text.push_str(&text);
             }
             page.rst_text.push(' ');
             start = end + 1;
         }
-        page.rst_text.make_ascii_lowercase();
         // After `::`, lines that all start with the same sign are code too.
         let mut literal = false;
         for whole in body.split_inclusive('\n') {
@@ -317,9 +323,19 @@ impl Page {
     }
 
     fn rst_shows(&self, url: &str) -> bool {
-        let address = url.split_once("://").map_or(url, |(_, rest)| rest);
-        let address = address.trim_end_matches('/').to_ascii_lowercase();
-        self.rst_text.match_indices(&address).any(|(at, found)| {
+        let url = url.replace('\\', "").to_ascii_lowercase();
+        let address = rst_address(&url).trim_end_matches('/');
+        let mut shown = self
+            .rst_shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *shown
+            .entry(address.to_owned())
+            .or_insert_with(|| self.rst_contains(address))
+    }
+
+    fn rst_contains(&self, address: &str) -> bool {
+        self.rst_text.match_indices(address).any(|(at, found)| {
             let before = &self.rst_text[..at];
             let rest = &self.rst_text[at + found.len()..];
             let rest = rest.strip_prefix('/').unwrap_or(rest);
@@ -355,6 +371,13 @@ impl Page {
         (!plain || text.to_ascii_lowercase().replace(' ', "-") != new)
             .then_some("the heading has more than plain words")
     }
+}
+
+/// A second scheme can be part of the path or query.
+fn rst_address(word: &str) -> &str {
+    word.strip_prefix("https://")
+        .or_else(|| word.strip_prefix("http://"))
+        .unwrap_or(word)
 }
 
 fn rst_target(before: &str) -> bool {
@@ -700,6 +723,20 @@ mod tests {
         assert!(!shows_address("guide.md", "Guide.md"));
         assert!(!shows_address("guide.md", "guide.md"));
         assert!(!shows_address("ftp://docs.example", "ftp://docs.example"));
+    }
+
+    #[test]
+    fn repeated_rst_targets_share_one_search() {
+        let url = "https://docs.example/old";
+        let source = format!("See x__.\n\n.. __: {url}\n\n").repeat(20_000);
+        let page = Page::new(&source, true);
+        for (at, _) in source.match_indices(url) {
+            assert_eq!(
+                page.doubt_of_place(&source, &(at..at + url.len()), true),
+                None
+            );
+        }
+        assert_eq!(page.rst_shown.lock().unwrap().len(), 1);
     }
 
     #[test]
