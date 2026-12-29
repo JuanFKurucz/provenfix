@@ -260,13 +260,29 @@ impl Page {
         if self.unknown.is_some_and(|at| at < block.range.end) {
             return Some("the page has something before it that may not be plain Markdown");
         }
+        let before = &source[block.range.start..range.start];
+        if rst {
+            let line = before.rsplit('\n').next().unwrap_or_default();
+            let after = &source[range.end..];
+            // With a scheme, the name itself can be read as a bare URL.
+            if (line.ends_with('`') && after.starts_with("`_"))
+                || (line == ".. _`" && after.starts_with("`:"))
+            {
+                return Some(OLD_ADDRESS);
+            }
+            if let Some(name) = line.strip_prefix(".. _")
+                && let Some(name) = name.trim_end().strip_suffix(':')
+                && shows_address(name.trim_matches('`'), &source[range.clone()])
+            {
+                return Some(OLD_ADDRESS);
+            }
+        }
         if block.doubt.is_some() || rst {
             return block.doubt;
         }
         if source[range.clone()].matches('(').count() > MAX_BRACKETS {
             return Some("GitHub may not read an address with so many brackets");
         }
-        let before = &source[block.range.start..range.start];
         let after = &source[range.end..block.range.end];
         let (before, after) = match before.strip_suffix('<') {
             Some(before) => (before, after.strip_prefix('>')),
@@ -336,13 +352,13 @@ fn letters(text: &str) -> String {
 }
 
 fn shows_address(text: &str, url: &str) -> bool {
-    let text = text.trim();
-    if text == url {
-        return true;
-    }
     let Some((scheme, address)) = url.split_once("://") else {
         return false;
     };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let text = text.trim();
     let text = match text.split_once("://") {
         Some((other, rest)) if scheme.eq_ignore_ascii_case(other) => rest,
         _ => text,
@@ -661,6 +677,13 @@ mod tests {
         assert!(shows_address("https://DOCS.example/Guide", url));
         assert!(!shows_address("docs.example/guide", url));
         assert!(!shows_address("docs.example/Guide?other", url));
+    }
+
+    #[test]
+    fn only_web_addresses_count() {
+        assert!(!shows_address("guide.md", "Guide.md"));
+        assert!(!shows_address("guide.md", "guide.md"));
+        assert!(!shows_address("ftp://docs.example", "ftp://docs.example"));
     }
 
     #[test]

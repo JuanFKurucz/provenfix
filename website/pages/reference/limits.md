@@ -19,9 +19,12 @@ description: "The full list of known limits of provenfix, a link checker for doc
   listed as `UNVERIFIED`, with the replacement and the reason. A link that is
   never edited, such as `<a href=#name>`, stays `BROKEN`, unless the link itself
   may work, for example on a site that may use Hexo.
-- A link that shows its own address is left alone, even if the text omits
-  the scheme or the final slash. This also protects a shared definition.
-- If the link uses other words, a redirect may change it even in a sentence about the old address.
+- If the link text shows its own web address, provenfix leaves the link
+  alone. The text can omit the scheme or the final slash. This also
+  protects a shared Markdown definition or a reST target whose name
+  shows the address. Local links are checked as usual.
+- A redirect can change a link with other text or a bare address in reST,
+  even in a sentence about the old address.
 - A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a
@@ -119,12 +122,13 @@ description: "The full list of known limits of provenfix, a link checker for doc
   never rewritten: a longer URL could break the table, and a changed one moves
   the anchor of the heading.
 - Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
-  query, are templates. So are addresses with a path segment equal to `VERSION`
-  or starting with `YOUR_` or `YOUR-` in upper case. `localhost`,
-  `example.com`, `example.net`, `example.org` and names under them or ending in
-  `.test`, `.example` or `.invalid` are examples. They are neither requested,
-  reported nor changed. Other forms, such as `/users/:id` or `/users/$ID`, are
-  checked like any address.
+  query, are templates. So are addresses with a path segment starting
+  with `YOUR_` or `YOUR-`. A segment named `VERSION` counts only if another
+  non-empty segment follows it. A file named `VERSION` is checked.
+  `localhost`, `example.com`, `example.net`, `example.org` and names under
+  them or ending in `.test`, `.example` or `.invalid` are examples.
+  Templates and examples are never requested, reported or changed.
+  Other forms, such as `/users/:id` or `/users/$ID`, are checked as usual.
 - A host without a dot, as in `http://jenkins/`, is a name of a local network. A
   link to one is not requested, and it is listed as `UNVERIFIED`. `www`, and the `https` of
   `https://https://`, are taken for mistakes and are checked.

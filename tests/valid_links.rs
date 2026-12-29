@@ -1091,6 +1091,41 @@ async fn a_site_may_give_a_link_another_meaning() {
 }
 
 #[tokio::test]
+async fn local_links_that_show_their_destination_still_fail_the_check() {
+    for path in ["", "Guide.md"] {
+        let url = format!("{path}#Getting_Started");
+        let page = format!("{HEADING}[{url}]({url})\n");
+        let report = scan(&[("a.md", &page), ("Guide.md", HEADING)]).await;
+        assert!(report.has_problems(), "{page}");
+        assert!(matches!(
+            &report.findings[0].verdict,
+            Verdict::Fix { new, .. } if *new == format!("{path}#getting-started")
+        ));
+    }
+    let report = scan(&[("a.md", "[guide.md](Guide.md)\n")]).await;
+    assert!(report.has_problems());
+    assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+}
+
+#[tokio::test]
+async fn a_file_named_version_is_checked() {
+    let server = redirect_server().await;
+    let url = format!("{}/org/repo/v1/VERSION", server.uri());
+    let dir = TempDir::new().unwrap();
+    let page = format!("[file]({url}) [folder]({url}//) [example]({url}//guide)\n");
+    fs::write(dir.path().join("a.md"), page).unwrap();
+    let options = provenfix::Options {
+        allow_loopback_for_tests: true,
+        host_interval: std::time::Duration::ZERO,
+        ..provenfix::Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    assert_eq!(report.external, 2);
+    assert_eq!(report.findings[0].url, url);
+    assert!(matches!(report.findings[0].verdict, Verdict::Fix { .. }));
+}
+
+#[tokio::test]
 async fn old_addresses_and_examples_are_left_alone() {
     let mut edited = Vec::new();
     let mut requested = Vec::new();
@@ -1114,6 +1149,11 @@ async fn old_addresses_and_examples_are_left_alone() {
         };
         fs::write(&file, page.replace("URL", &url)).unwrap();
         let report = run(dir.path(), options()).await.unwrap();
+        if name == "old link" {
+            assert_eq!(report.findings.len(), 1);
+            assert_eq!(report.findings[0].url, url);
+            assert!(matches!(report.findings[0].verdict, Verdict::Uncertain(_)));
+        }
         if !fix::diff(&fix::changes(&report)).is_empty() {
             edited.push(name);
         }
@@ -1151,6 +1191,11 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
             "[guide][r] [*SHORT*][r] [guide][s]\n\n[r]: URL\n[s]: URL\n",
         ),
         ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n"),
+        ("a.rst", "See `URL`_.\n\n.. _`URL`: URL\n\n.. _guide: URL\n"),
+        (
+            "a.rst",
+            "See `SHORT`_.\n\n.. _`SHORT`: URL\n\nThis page used to be at URL.\n",
+        ),
     ] {
         let dir = TempDir::new().unwrap();
         let source = page.replace("URL", &url).replace("SHORT", short);

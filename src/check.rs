@@ -518,10 +518,14 @@ fn is_placeholder(url: &str) -> bool {
     }
     let host = match Url::parse(url) {
         Ok(url) => {
-            if url.path().split('/').any(|part| {
-                part == "VERSION" || part.starts_with("YOUR_") || part.starts_with("YOUR-")
-            }) {
-                return true;
+            let mut parts = url.path().split('/').filter(|s| !s.is_empty()).peekable();
+            while let Some(part) = parts.next() {
+                if (part == "VERSION" && parts.peek().is_some())
+                    || part.starts_with("YOUR_")
+                    || part.starts_with("YOUR-")
+                {
+                    return true;
+                }
             }
             url.host_str().unwrap_or_default().to_owned()
         }
