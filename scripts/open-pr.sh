@@ -182,11 +182,13 @@ scope=$(
 )
 scope="v1-${scope%% *}"
 prior_scope=
+prior_old=
 if [ -n "$expected" ]; then
   authed_git fetch --quiet --depth=1 "$remote" "$branch"
   [ "$(safe_git rev-parse FETCH_HEAD)" = "$expected" ] ||
     die "managed branch changed during the run; retry"
   prior_scope=$(safe_git log -1 --format='%(trailers:key=Provenfix-Scope,valueonly)' "$expected")
+  prior_old=$(safe_git log -1 --format='%(trailers:key=Provenfix-Old)' "$expected")
 fi
 if [[ -n "$number" && "$scope" != "$prior_scope" ]]; then
   die "repair scope differs or is unknown. Restore the original path and allow list or review and close the existing PR first."
@@ -199,28 +201,114 @@ GITHUB_TOKEN="$GH_TOKEN" "$PROVENFIX" fix --write "$time_limit" "${args[@]}" >"$
   quote "$report" 800000
 } >>"$GITHUB_STEP_SUMMARY"
 [ "$status" -eq 0 ] || die "repair failed with exit code $status; see the job summary"
+report_has() {
+  local result=0
+  LC_ALL=C grep -E "$1" "$report" >/dev/null || result=$?
+  [ "$result" -le 1 ] || die "cannot read the repair report"
+  [ "$result" -eq 0 ]
+}
 # The branch is rebuilt, so a repair that was not checked again would be lost.
-if [ -n "$number" ] && grep -q '^CUT SHORT: ' "$report"; then
+if [ -n "$number" ] && report_has '^CUT SHORT: '; then
   die "the run reached its time limit, so the pull request stays as it is. Raise time-limit, and the limit of the job with it."
 fi
 
 diff_status=0
 safe_git diff --quiet || diff_status=$?
+[ "$diff_status" -le 1 ] || die "cannot compare the checkout"
+
+# Only the line immediately after FIX is an old address. Keep duplicates,
+# and encode the whole list so no address can introduce another trailer.
+current="$RUNNER_TEMP/provenfix-old.txt"
+LC_ALL=C awk '
+  /^FIX / {
+    if ((getline) != 1 || !/^  - ./) exit 1
+    print substr($0, 5)
+  }' "$report" >"$current" || die "missing old address in the repair report"
+if [ "$diff_status" -eq 0 ] && [ -s "$current" ]; then
+  die "the report lists repairs but the checkout has no changes"
+fi
+record=$(base64 -w 0 <"$current")
+record="Provenfix-Old: $record"
+
+# Read regular tracked documents after --write. A confirmed repair may
+# itself have removed an earlier address (for example a local fragment).
+documents() {
+  local entry file LC_ALL=C
+  safe_git -C "$root" ls-files --stage -z -- . |
+    while IFS= read -r -d '' entry; do
+      [[ $entry == 100* ]] || continue
+      file=$root/${entry#*$'\t'}
+      case "${file,,}" in
+        *.md|*.mdx|*.markdown|*.rst) ;;
+        *) continue ;;
+      esac
+      [[ -f "$file" && ! -L "$file" ]] || return 1
+      cat -- "$file" 2>>"$git_log" || return 1
+      printf '\n'
+    done
+}
+
+unconfirmed() {
+  # Match like report::clean, including backticks, controls and direction
+  # signs. A literal question mark in a query is still just a byte.
+  documents | LC_ALL=C awk '
+    function clean(s) {
+      gsub(/`/, "\047", s)
+      gsub(/[[:cntrl:]]|\302[\200-\237]|\330\234|\342\200[\216\217\250-\256]|\342\201[\246-\251]/, "?", s)
+      return s
+    }
+    FILENAME == ARGV[1] { if (!length($0)) exit 1; pending[clean($0)]++; next }
+    FILENAME == ARGV[2] { key = clean($0); if (--pending[key] <= 0) delete pending[key]; next }
+    {
+      line = clean($0)
+      # A longer address can precede an exact match on the same line.
+      for (old in pending) {
+        rest = line
+        while ((at = index(rest, old))) {
+          if (substr(rest, at + length(old), 2) !~ /^([a-zA-Z0-9\/]|-[a-zA-Z0-9])/) {
+            count += pending[old]
+            delete pending[old]
+            break
+          }
+          rest = substr(rest, at + 1)
+        }
+      }
+    }
+    END { print count + 0 }' "$previous" "$current" -
+}
+
+if [[ -n "$number" && -n "$prior_old" && "$prior_old" != "$record" ]]; then
+  previous="$RUNNER_TEMP/provenfix-previous.txt"
+  printf '%s' "${prior_old#Provenfix-Old: }" | base64 --decode >"$previous" ||
+    die "cannot read the earlier repairs"
+  [ -s "$previous" ] || die "empty record of earlier repairs"
+  missing=$(unconfirmed) || die "cannot check the tracked documents for earlier repairs"
+  if [ "$missing" -gt 0 ]; then
+    if [ "$diff_status" -eq 0 ]; then
+      die "an earlier address is still in a tracked document, so the pull request stays open."
+    fi
+    message="This run could not confirm $missing earlier repair"
+    if [ "$missing" -ne 1 ]; then message+=s; fi
+    message+=", so the pull request stays as it is."
+    printf '\n%s\n' "$message" >>"$GITHUB_STEP_SUMMARY"
+    die "$message"
+  fi
+fi
+
 if [ "$diff_status" -eq 0 ]; then
   if [ -n "$number" ]; then
     # An empty diff alone is not evidence that earlier repairs are obsolete.
     # Require the CLI's final totals, even if the rendered summary was truncated.
     complete='^[0-9]+ files, [0-9]+ links, [0-9]+ distinct external URLs: 0 fixable, [0-9]+ broken, ([0-9]+) unverified \(([0-9]+) uncertain repairs\), 0 blocked, [0-9]+ notes, 0 files skipped; unverified links fail only with check --strict$'
-    # A replacement that did not pass all checks was looked at; any other unverified link was not.
-    [[ $(tail -n 1 "$report") =~ $complete && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] ||
+    [[ $(tail -n 1 "$report") =~ $complete && ( -n "$prior_old" || ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ) ]] ||
       die "incomplete scan or missing totals, keeping the pull request open. Review the job summary and retry."
-    # A site that is down counts as broken, but its earlier repair may be valid.
-    # So may one that needs an answer of the GitHub API, or of https, or whose
-    # host shows another page for now. A document can contain these words too, and
-    # that only keeps the pull request open.
-    no_answer='cannot connect \(DNS|GitHub lookup without a result: |https was not compared: |without showing the page|login or error page'
-    ! grep -Eq "$no_answer" "$report" ||
-      die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
+    # Only commits predating the address record need the old message checks.
+    if [ -z "$prior_old" ]; then
+      no_answer='cannot connect \(DNS|GitHub lookup without a result: |https was not compared: |without showing the page|login or error page'
+      if report_has "$no_answer"; then
+        die "a site could not be reached, keeping the pull request open. Review the job summary and retry, or close it by hand."
+      fi
+    fi
     [[ -n "$expected" && $(remote_head) == "$expected" ]] ||
       die "managed branch changed during the run; retry"
     gh pr close "$number" --repo "$GITHUB_REPOSITORY" >>"$git_log" 2>&1
@@ -228,7 +316,6 @@ if [ "$diff_status" -eq 0 ]; then
   echo "provenfix: nothing to fix"
   exit 0
 fi
-[ "$diff_status" -eq 1 ] || die "cannot compare the checkout"
 
 # Report::render groups each FIX with its indented evidence. Reserve room for
 # the introduction and truncation marker. Reject any loss of repair evidence
@@ -274,10 +361,18 @@ endings=$(staged --unified=0 |
   LC_ALL=C awk '/^-/ { n += gsub(/\r/, "") } /^\+/ { n -= gsub(/\r/, "") } END { print n + 0 }')
 [ "$endings" -eq 0 ] ||
   die "the commit would change line endings. Commit that change first, for example with git add --renormalize."
+[ -s "$current" ] || die "no old addresses for the repairs"
 safe_git -c user.name=provenfix -c user.email= -c commit.gpgsign=false \
-  commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope" >>"$git_log"
+  commit --quiet --message "docs: fix broken links" --message "Provenfix-Scope: $scope
+$record" >>"$git_log"
 
-if [[ "$scope" == "$prior_scope" ]] && safe_git diff --quiet "$expected" HEAD; then
+diff_status=1
+if [[ "$scope" == "$prior_scope" && "$prior_old" == "$record" ]]; then
+  diff_status=0
+  safe_git diff --quiet "$expected" HEAD || diff_status=$?
+  [ "$diff_status" -le 1 ] || die "cannot compare the managed branch"
+fi
+if [ "$diff_status" -eq 0 ]; then
   echo "provenfix: $branch is already up to date"
 else
   authed_git push --quiet "--force-with-lease=refs/heads/$branch:$expected" \

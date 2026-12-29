@@ -351,14 +351,16 @@ Behaviour:
   body lists each changed link with the evidence, followed by the other
   findings. The Action rebuilds the branch from the base. Avoid committing
   to it by hand. If the open PR targets another base, the run stops before
-  changing files or the remote. When a complete scan finds no fixes left,
-  it closes the PR for the current base and leaves the branch in place.
-  Before closing an existing PR, the Action checks for skipped documents,
-  unverified links other than replacements that did not pass all checks, blocked requests,
-  missing totals, sites that it could not connect to, answers of the link, of GitHub, of the new
-  address and of `https` that do not tell if the page is there, and permanent redirects to what
-  looks like a login or error page, unless the query changes or an address has a fragment. Any of these makes the run fail and leaves the PR open. Review the job summary and
-  retry after resolving the incomplete checks. With no open PR and no
+  changing files or the remote. The repair commit records the old addresses.
+  When a run finds no fixes, it closes the PR and leaves the branch in place
+  if all those addresses have disappeared from tracked documents under
+  `path`, even if a site is down. Skipped files, blocked requests, missing
+  totals or a time limit reached still prevent closure. If an earlier
+  address remains without a fix, the run fails and leaves the PR and branch
+  unchanged. Even an example in a document can keep the PR open.
+  For older commits without recorded addresses, missing answers and
+  unverified links other than uncertain repairs still prevent closure.
+  With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
   When the CLI fails during preview, the Action preserves its exit code
