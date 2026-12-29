@@ -971,6 +971,17 @@ async fn links_in_mdx_expressions_are_not_edited() {
         "{show(\"[go](#Getting_Started)\")}\n",
         "<Tip text={\"[go](#Getting_Started)\"} />\n",
         "Text {show(\"[go](#Getting_Started)\")} text.\n",
+        "import '[go](#Getting_Started)'\n",
+        "{show('![icon](#Getting_Started)')}\n",
+        "{show(`first\n\n[r]: #Getting_Started\n\nlast`)}\n\n[go][r]\n",
+        "{open && <a href=\"#Getting_Started\">go</a>}\n",
+        "{open && <Tip>[go](#Getting_Started)</Tip>}\n",
+        "{show({s: '}', tip: '[go](#Getting_Started)'})}\n",
+        "{x /* } */ && '[go](#Getting_Started)'}\n",
+        "{x // }\n && '[go](#Getting_Started)'}\n",
+        "{/[}]/.test(x) && '[go](#Getting_Started)'}\n",
+        "{show(`${`}`}\n\n[go](#Getting_Started)\n`)}\n",
+        "{open &&\n\n[go](#Getting_Started)\n",
     ] {
         let (_, diff) = outcome("a.mdx", &format!("{heading}{code}")).await;
         if !diff.is_empty() {
