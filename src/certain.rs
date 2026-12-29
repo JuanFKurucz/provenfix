@@ -163,7 +163,13 @@ impl Page {
             let after = &source[end..];
             let name = i > 0 && (after.starts_with("`_") || after.starts_with("`:"));
             let text = match part.rsplit_once('<') {
-                Some((label, url)) if url.ends_with('>') && after.starts_with("`_") => label,
+                Some((label, url))
+                    if !label.trim().is_empty()
+                        && url.ends_with('>')
+                        && after.starts_with("`_") =>
+                {
+                    label
+                }
                 _ => part,
             };
             if name {
@@ -349,7 +355,11 @@ impl Page {
                 return false;
             };
             let tail = rest.trim_start_matches(|c| "_.,:;!?*".contains(c));
-            let end = tail.starts_with(|c: char| c.is_whitespace() || ")]}<>|'\"".contains(c));
+            let end = tail.starts_with(|c: char| {
+                c.is_whitespace()
+                    || ")]}<>|'\"".contains(c)
+                    || !c.is_ascii() && !c.is_alphanumeric()
+            });
             end && !before.ends_with("://") && !rst_target(before)
         })
     }
@@ -390,7 +400,12 @@ fn rst_address(word: &str) -> &str {
 }
 
 fn rst_target(before: &str) -> bool {
-    let line = before.rsplit('\n').next().unwrap_or_default().trim_end();
+    let before = before.trim_end_matches([' ', '\t']);
+    // A line can be very long, so look at its start only if its end fits.
+    if !before.ends_with(['_', ':']) {
+        return false;
+    }
+    let line = before.rsplit('\n').next().unwrap_or_default();
     line == "__" || line.starts_with(".. _") && line.ends_with(':')
 }
 
