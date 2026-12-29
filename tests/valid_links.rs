@@ -1259,6 +1259,10 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
         for control in controls {
             assert!(matches!(control.verdict, Verdict::Fix { .. }), "{page}");
         }
-        assert_eq!(report.render().contains("UNVERIFIED"), refused > 0, "{page}");
+        assert_eq!(
+            report.render().contains("UNVERIFIED"),
+            refused > 0,
+            "{page}"
+        );
     }
 }
