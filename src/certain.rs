@@ -367,8 +367,14 @@ impl Page {
 
     fn rst_contains(&self, address: &str) -> bool {
         let (path, suffix) = path_and_suffix(address);
+        // Where the line of the last match starts: a line can hold many.
+        let (mut line, mut last) = (0, 0);
         self.rst_text.match_indices(path).any(|(at, found)| {
-            let before = &self.rst_text[..at];
+            if let Some(end) = self.rst_text[last..at].rfind('\n') {
+                line = last + end + 1;
+            }
+            last = at;
+            let before = &self.rst_text[line..at];
             let rest = &self.rst_text[at + found.len()..];
             let rest = rest.strip_prefix('/').unwrap_or(rest);
             let Some(rest) = rest.strip_prefix(suffix) else {
@@ -419,8 +425,9 @@ fn rst_address(word: &str) -> &str {
         .unwrap_or(word)
 }
 
-fn rst_target(before: &str) -> bool {
-    let line = before.rsplit('\n').next().unwrap_or_default().trim_end();
+/// Whether only the destination of a target can follow this start of a line.
+fn rst_target(line: &str) -> bool {
+    let line = line.trim_end();
     line == "__" || line.starts_with(".. _") && line.ends_with(':')
 }
 
@@ -443,6 +450,10 @@ fn shows_address(text: &str, url: &str) -> bool {
         return false;
     }
     let text = text.trim();
+    // Only the scheme, `://` and a slash can be missing. Many links can share a long address.
+    if text.len() + scheme.len() + 4 < url.len() {
+        return false;
+    }
     let text = match text.split_once("://") {
         Some((other, rest)) if scheme.eq_ignore_ascii_case(other) => rest,
         _ => text,
