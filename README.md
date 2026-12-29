@@ -436,7 +436,8 @@ redirect. **Read the pull request before merging it.**
 - If the link text shows its own web address, provenfix leaves the link
   alone. The text can omit the scheme or the final slash. This also
   protects a shared Markdown definition or a reST target whose name
-  shows the address. Local links are checked as usual.
+  shows the address. Such a link is `UNVERIFIED`, even if the old address
+  is gone. Local links are checked as usual.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
 - A generated page with no mark to identify it may be edited.

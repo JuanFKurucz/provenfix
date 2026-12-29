@@ -52,6 +52,8 @@ pub(crate) struct Page {
     /// Text to search for a displayed address, regardless of which target it names.
     rst_text: String,
     rst_shown: Mutex<HashMap<String, bool>>,
+    /// The lines of reST targets, and where the destination of each one starts.
+    rst_targets: Vec<(Range<usize>, usize)>,
 }
 
 impl Page {
@@ -210,6 +212,16 @@ impl Page {
             let doubt = (!text && !target || quoted)
                 .then_some("only text at the margin is sure to be prose");
             page.add_line(start..at, doubt, false);
+            if line.starts_with(".. _") || line.starts_with("__ ") {
+                let end = match line {
+                    _ if line.starts_with("__ ") => "__ ",
+                    _ if line.starts_with(".. _`") => "`: ",
+                    _ => ": ",
+                };
+                let rest = line.split_once(end).map_or("", |(_, rest)| rest);
+                let url = start + line.len() - rest.trim_start().len();
+                page.rst_targets.push((start..at, url));
+            }
             literal = line.trim_end().ends_with("::") || quoted;
         }
         page
@@ -285,11 +297,19 @@ impl Page {
         };
         if rst {
             let embedded = before.ends_with('<') && after.starts_with(">`_");
-            let target = !embedded && rst_target(before);
-            if target && !after.lines().next().unwrap_or_default().trim().is_empty() {
+            let targets = &self.rst_targets;
+            let next = targets.partition_point(|(line, _)| line.end <= range.start);
+            let target = targets
+                .get(next)
+                .filter(|(line, _)| line.start <= range.start);
+            // The name of a target can be an address too.
+            if let Some((_, url)) = target
+                && (*url != range.start
+                    || !after.lines().next().unwrap_or_default().trim().is_empty())
+            {
                 return Some("the address is only part of the target");
             }
-            if (target || embedded) && self.rst_shows(url) {
+            if (target.is_some() || embedded) && self.rst_shows(url) {
                 return Some(OLD_ADDRESS);
             }
         }
@@ -400,12 +420,7 @@ fn rst_address(word: &str) -> &str {
 }
 
 fn rst_target(before: &str) -> bool {
-    let before = before.trim_end_matches([' ', '\t']);
-    // A line can be very long, so look at its start only if its end fits.
-    if !before.ends_with(['_', ':']) {
-        return false;
-    }
-    let line = before.rsplit('\n').next().unwrap_or_default();
+    let line = before.rsplit('\n').next().unwrap_or_default().trim_end();
     line == "__" || line.starts_with(".. _") && line.ends_with(':')
 }
 
