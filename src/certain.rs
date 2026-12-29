@@ -164,14 +164,28 @@ impl Page {
             definitions: HashSet::new(),
             shown: Shown::default(),
         };
-        // The extractor can find both URLs in `URL <URL>`_. Protect both.
-        for (end, _) in source.match_indices(">`_") {
-            if let Some((_, link)) = source[..end].rsplit_once('`')
-                && let Some((text, url)) = link.rsplit_once('<')
-                && shows_address(text, url)
-            {
-                page.shown.links.push(end - link.len()..end);
+        // Protect the whole name, even if the extractor trimmed punctuation.
+        for (end, _) in source.match_indices('`') {
+            let after = &source[end + 1..];
+            if !after.starts_with(['_', ':']) {
+                continue;
             }
+            let Some((before, name)) = source[..end].rsplit_once('`') else {
+                continue;
+            };
+            let start = before.len() + 1;
+            let mut protected = name.len();
+            if after.starts_with('_')
+                && let Some((text, url)) = name.strip_suffix('>').and_then(|s| s.rsplit_once('<'))
+            {
+                // In `URL <URL>`_ the destination needs protection too.
+                if !shows_address(text, url) {
+                    protected = text.len();
+                }
+            } else if after.starts_with("__") {
+                page.shown.labels.insert(name.to_owned());
+            }
+            page.shown.links.push(start..start + protected);
         }
         let mut at = bom;
         // After `::`, lines that all start with the same sign are code too.
@@ -263,16 +277,16 @@ impl Page {
         let before = &source[block.range.start..range.start];
         if rst {
             let line = before.rsplit('\n').next().unwrap_or_default();
-            let after = &source[range.end..];
-            // With a scheme, the name itself can be read as a bare URL.
-            if (line.ends_with('`') && after.starts_with("`_"))
-                || (line == ".. _`" && after.starts_with("`:"))
+            let url = &source[range.clone()];
+            // Anonymous references and targets match by order. Protect every match.
+            if matches!(line.trim_end(), ".. __:" | "__")
+                && self.shown.labels.iter().any(|text| shows_address(text, url))
             {
                 return Some(OLD_ADDRESS);
             }
             if let Some(name) = line.strip_prefix(".. _")
                 && let Some(name) = name.trim_end().strip_suffix(':')
-                && shows_address(name.trim_matches('`'), &source[range.clone()])
+                && shows_address(name.trim_matches('`'), url)
             {
                 return Some(OLD_ADDRESS);
             }

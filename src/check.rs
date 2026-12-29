@@ -518,7 +518,7 @@ fn is_placeholder(url: &str) -> bool {
     }
     let host = match Url::parse(url) {
         Ok(url) => {
-            let mut parts = url.path().split('/').filter(|s| !s.is_empty()).peekable();
+            let mut parts = url.path().split('/').peekable();
             while let Some(part) = parts.next() {
                 if (part == "VERSION" && parts.peek().is_some())
                     || part.starts_with("YOUR_")

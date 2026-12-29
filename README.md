@@ -537,8 +537,8 @@ redirect. **Read the pull request before merging it.**
   the anchor of the heading.
 - Web addresses with `{`, `}`, `<` or `>`, or with `%7B` or `%7D` before the
   query, are templates. So are addresses with a path segment starting
-  with `YOUR_` or `YOUR-`. A segment named `VERSION` counts only if another
-  non-empty segment follows it. A file named `VERSION` is checked.
+  with `YOUR_` or `YOUR-`. A segment named `VERSION` counts only if followed
+  by `/`. A file named `VERSION` is checked.
   `localhost`, `example.com`, `example.net`, `example.org` and names under
   them or ending in `.test`, `.example` or `.invalid` are examples.
   Templates and examples are never requested, reported or changed.

@@ -1112,7 +1112,7 @@ async fn a_file_named_version_is_checked() {
     let server = redirect_server().await;
     let url = format!("{}/org/repo/v1/VERSION", server.uri());
     let dir = TempDir::new().unwrap();
-    let page = format!("[file]({url}) [folder]({url}//) [example]({url}//guide)\n");
+    let page = format!("[file]({url}) [folder]({url}/) [example]({url}/guide)\n");
     fs::write(dir.path().join("a.md"), page).unwrap();
     let options = provenfix::Options {
         allow_loopback_for_tests: true,
@@ -1120,7 +1120,7 @@ async fn a_file_named_version_is_checked() {
         ..provenfix::Options::default()
     };
     let report = run(dir.path(), options).await.unwrap();
-    assert_eq!(report.external, 2);
+    assert_eq!(report.external, 1);
     assert_eq!(report.findings[0].url, url);
     assert!(matches!(report.findings[0].verdict, Verdict::Fix { .. }));
 }
@@ -1183,18 +1183,30 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
     let server = redirect_server().await;
     let url = format!("{}/old", server.uri());
     let short = url.strip_prefix("http://").unwrap();
-    for (name, page) in [
-        ("a.md", "[**URL**](URL) [guide](URL)\n"),
-        ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n"),
+    for (name, page, expected) in [
+        ("a.md", "[**URL**](URL) [guide](URL)\n", 1),
+        ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n", 1),
         (
             "a.md",
             "[guide][r] [*SHORT*][r] [guide][s]\n\n[r]: URL\n[s]: URL\n",
+            1,
         ),
-        ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n"),
-        ("a.rst", "See `URL`_.\n\n.. _`URL`: URL\n\n.. _guide: URL\n"),
+        ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 2),
+        (
+            "a.rst",
+            "See `URL`_.\n\n.. _`URL`: URL\n\n.. _guide: URL\n",
+            3,
+        ),
+        ("a.rst", "See `URL!`_.\n\n.. _`URL!`: URL/guide\n", 2),
+        (
+            "a.rst",
+            "See `guide`__ and `SHORT`__.\n\n.. __: URL\n\n__ URL\n\n.. _guide: URL\n",
+            2,
+        ),
         (
             "a.rst",
             "See `SHORT`_.\n\n.. _`SHORT`: URL\n\nThis page used to be at URL.\n",
+            1,
         ),
     ] {
         let dir = TempDir::new().unwrap();
@@ -1208,7 +1220,7 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
         let report = run(dir.path(), options).await.unwrap();
         let (control, refused) = report.findings.split_last().unwrap();
         assert!(matches!(control.verdict, Verdict::Fix { .. }), "{page}");
-        assert!(!refused.is_empty(), "{page}");
+        assert_eq!(refused.len(), expected, "{page}");
         for finding in refused {
             assert!(
                 matches!(&finding.verdict, Verdict::Uncertain(why)
