@@ -1225,7 +1225,7 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
         ("a.rst", "See “HOST__”.\n\n.. __: SITE/\n", 1, 0),
         ("a.rst", "See `<URL>`__.\n", 1, 0),
         ("a.rst", "See `URL`_.\n\n.. _URL: URL\n", 3, 0),
-        ("a.rst", ".. _`guide: one`:  URL\n", 0, 1),
+        ("a.rst", ".. _`guide: one`: URL\n", 0, 1),
         ("a.rst", "See `SHORT`_.\n\n.. _`UPPER`: URL\n", 1, 0),
         ("a.rst", "See `SHORT <guide_>`_.\n\n.. _guide: URL\n", 1, 0),
         ("a.rst", "See UPPER/.\n\n.. _guide: URL\n", 1, 0),
