@@ -1201,6 +1201,7 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
             1,
         ),
         ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 3, 0),
+        ("a.rst", "See `SHORT/?lang=en <URL?lang=en>`_.\n", 1, 0),
         (
             "a.rst",
             "See `URL?url=https://data.example/a <URL?url=https://data.example/a>`_.\n",

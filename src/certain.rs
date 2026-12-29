@@ -270,22 +270,27 @@ impl Page {
         if self.unknown.is_some_and(|at| at < block.range.end) {
             return Some("the page has something before it that may not be plain Markdown");
         }
-        let before = &source[block.range.start..range.start];
-        let after = &source[range.end..block.range.end];
+        let (Some(before), Some(url), Some(after)) = (
+            source.get(block.range.start..range.start),
+            source.get(range.clone()),
+            source.get(range.end..block.range.end),
+        ) else {
+            return Some("its place in the document is not clear");
+        };
         if rst {
-            let target = rst_target(before);
+            let embedded = before.ends_with('<') && after.starts_with(">`_");
+            let target = !embedded && rst_target(before);
             if target && !after.lines().next().unwrap_or_default().trim().is_empty() {
                 return Some("the address is only part of the target");
             }
-            let embedded = before.ends_with('<') && after.starts_with(">`_");
-            if (target || embedded) && self.rst_shows(&source[range.clone()]) {
+            if (target || embedded) && self.rst_shows(url) {
                 return Some(OLD_ADDRESS);
             }
         }
         if block.doubt.is_some() || rst {
             return block.doubt;
         }
-        if source[range.clone()].matches('(').count() > MAX_BRACKETS {
+        if url.matches('(').count() > MAX_BRACKETS {
             return Some("GitHub may not read an address with so many brackets");
         }
         let (before, after) = match before.strip_suffix('<') {
@@ -316,7 +321,7 @@ impl Page {
             };
         }
         // Some sites end a cell at a `|` in the address too.
-        let plain = !source[range.clone()].contains('|')
+        let plain = !url.contains('|')
             && is_plain_link(before, block.rows)
             && after.is_some_and(|after| closes_link(after, block.rows));
         (!plain).then_some("it is not written as a plain Markdown link")
@@ -324,7 +329,7 @@ impl Page {
 
     fn rst_shows(&self, url: &str) -> bool {
         let url = url.replace('\\', "").to_ascii_lowercase();
-        let address = rst_address(&url).trim_end_matches('/');
+        let address = rst_address(&url);
         let mut shown = self
             .rst_shown
             .lock()
@@ -335,10 +340,14 @@ impl Page {
     }
 
     fn rst_contains(&self, address: &str) -> bool {
-        self.rst_text.match_indices(address).any(|(at, found)| {
+        let (path, suffix) = path_and_suffix(address);
+        self.rst_text.match_indices(path).any(|(at, found)| {
             let before = &self.rst_text[..at];
             let rest = &self.rst_text[at + found.len()..];
             let rest = rest.strip_prefix('/').unwrap_or(rest);
+            let Some(rest) = rest.strip_prefix(suffix) else {
+                return false;
+            };
             let tail = rest.trim_start_matches(|c| "_.,:;!?*".contains(c));
             let end = tail.starts_with(|c: char| c.is_whitespace() || ")]}<>|'\"".contains(c));
             end && !before.ends_with("://") && !rst_target(before)
@@ -390,6 +399,12 @@ fn letters(text: &str) -> String {
     kept.flat_map(char::to_lowercase).collect()
 }
 
+fn path_and_suffix(address: &str) -> (&str, &str) {
+    let end = address.find(['?', '#']).unwrap_or(address.len());
+    let (path, suffix) = address.split_at(end);
+    (path.strip_suffix('/').unwrap_or(path), suffix)
+}
+
 fn shows_address(text: &str, url: &str) -> bool {
     let Some((scheme, address)) = url.split_once("://") else {
         return false;
@@ -404,9 +419,7 @@ fn shows_address(text: &str, url: &str) -> bool {
     };
     // Paths, queries and fragments are case-sensitive.
     fn parts(address: &str) -> (&str, &str, &str) {
-        let end = address.find(['?', '#']).unwrap_or(address.len());
-        let (path, suffix) = address.split_at(end);
-        let path = path.strip_suffix('/').unwrap_or(path);
+        let (path, suffix) = path_and_suffix(address);
         let (host, path) = path.split_at(path.find('/').unwrap_or(path.len()));
         (host, path, suffix)
     }

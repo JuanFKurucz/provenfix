@@ -480,6 +480,29 @@ fn push(
     });
 }
 
+#[test]
+fn a_raw_rst_attribute_across_blocks_keeps_its_finding_without_an_edit() {
+    let source = ".. raw:: html\n\n   <a href=\"https://docs.acme.org/old\n\n   \">guide</a>\n";
+    let link = extract::rst(source).pop().unwrap();
+    let doubt = Page::new(source, true).doubt_of_place(source, &link.range, true);
+    assert!(doubt.is_some());
+    let verdict = Verdict::Fix {
+        new: "https://docs.acme.org/old/".to_owned(),
+        evidence: "301 to /old/ then 200".to_owned(),
+    };
+    let mut report = Report::default();
+    let file = Path::new("a.rst");
+    report.originals.insert(file.to_owned(), source.to_owned());
+    push(&mut report, file, 3, link, verdict, doubt);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(
+        report.findings[0].url.trim_end(),
+        "https://docs.acme.org/old"
+    );
+    assert!(matches!(report.findings[0].verdict, Verdict::Notice(_)));
+    assert_eq!(crate::fix::changes(&report)[0].after, source);
+}
+
 fn has_extension(path: &Path, wanted: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
