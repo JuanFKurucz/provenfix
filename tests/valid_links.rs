@@ -1183,34 +1183,58 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
     let server = redirect_server().await;
     let url = format!("{}/old", server.uri());
     let short = url.strip_prefix("http://").unwrap();
-    for (name, page, expected) in [
-        ("a.md", "[**URL**](URL) [guide](URL)\n", 1),
-        ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n", 1),
+    let root = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(301).insert_header("location", server.uri()))
+        .mount(&root)
+        .await;
+    let site = root.uri();
+    let host = site.strip_prefix("http://").unwrap();
+    for (name, page, refused, repairs) in [
+        ("a.md", "[**URL**](URL) [guide](URL)\n", 1, 1),
+        ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n", 1, 1),
         (
             "a.md",
             "[guide][r] [*SHORT*][r] [guide][s]\n\n[r]: URL\n[s]: URL\n",
             1,
+            1,
         ),
-        ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 2),
+        ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 3, 0),
         (
             "a.rst",
             "See `URL`_.\n\n.. _`URL`: URL\n\n.. _guide: URL\n",
-            3,
+            4,
+            0,
         ),
-        ("a.rst", "See `URL!`_.\n\n.. _`URL!`: URL/guide\n", 2),
+        ("a.rst", "See `URL!`_.\n\n.. _`URL!`: URL!\n", 3, 0),
+        ("a.rst", "See HOST__.\n\n.. __: SITE/\n", 1, 0),
+        ("a.rst", "See `SHORT`_.\n\n.. _`UPPER`: URL\n", 1, 0),
+        ("a.rst", "See `SHORT <guide_>`_.\n\n.. _guide: URL\n", 1, 0),
+        ("a.rst", "See UPPER/.\n\n.. _guide: URL\n", 1, 0),
         (
             "a.rst",
             "See `guide`__ and `SHORT`__.\n\n.. __: URL\n\n__ URL\n\n.. _guide: URL\n",
-            2,
+            3,
+            0,
         ),
         (
             "a.rst",
             "See `SHORT`_.\n\n.. _`SHORT`: URL\n\nThis page used to be at URL.\n",
             1,
+            1,
         ),
+        ("a.rst", "See SHORT-guide.\n\n.. _guide: URL\n", 0, 1),
+        ("a.rst", ".. _guide: URL\n", 0, 1),
+        ("a.rst", "See `x <URL>`_.\n\n.. _guide: URL\n", 0, 2),
+        ("a.rst", "See URL.\n\n.. _guide: URL\n", 0, 2),
     ] {
         let dir = TempDir::new().unwrap();
-        let source = page.replace("URL", &url).replace("SHORT", short);
+        let source = page
+            .replace("URL", &url)
+            .replace("SHORT", short)
+            .replace("UPPER", &short.to_ascii_uppercase())
+            .replace("HOST", host)
+            .replace("SITE", &site);
         fs::write(dir.path().join(name), source).unwrap();
         let options = provenfix::Options {
             allow_loopback_for_tests: true,
@@ -1218,17 +1242,23 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
             ..provenfix::Options::default()
         };
         let report = run(dir.path(), options).await.unwrap();
-        let (control, refused) = report.findings.split_last().unwrap();
-        assert!(matches!(control.verdict, Verdict::Fix { .. }), "{page}");
-        assert_eq!(refused.len(), expected, "{page}");
-        for finding in refused {
+        assert_eq!(report.findings.len(), refused + repairs, "{page}");
+        let (protected, controls) = report.findings.split_at(refused);
+        for (i, finding) in protected.iter().enumerate() {
+            let reason = if page.ends_with("URL!\n") && i == 2 {
+                "the address is only part of the target"
+            } else {
+                "the text of the link shows the old address"
+            };
             assert!(
-                matches!(&finding.verdict, Verdict::Uncertain(why)
-                    if why.contains("the text of the link shows the old address")),
+                matches!(&finding.verdict, Verdict::Uncertain(why) if why.contains(reason)),
                 "{page}{}",
                 report.render()
             );
         }
-        assert!(report.render().contains("UNVERIFIED"), "{page}");
+        for control in controls {
+            assert!(matches!(control.verdict, Verdict::Fix { .. }), "{page}");
+        }
+        assert_eq!(report.render().contains("UNVERIFIED"), refused > 0, "{page}");
     }
 }

@@ -34,7 +34,7 @@ struct Block {
 }
 
 /// What one reading of a document says about all repairs that touch it.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Page {
     blocks: Vec<Block>,
     /// Where the first line starts that may not be plain Markdown.
@@ -48,6 +48,8 @@ pub(crate) struct Page {
     /// Where the definitions start. Of two with one name only the first counts.
     definitions: HashSet<usize>,
     shown: Shown,
+    /// Text to search for a displayed address, regardless of which target it names.
+    rst_text: String,
 }
 
 impl Page {
@@ -65,13 +67,10 @@ impl Page {
         let mut shown = Shown::default();
         let (fences, uses, definitions) = parse(body, front, &mut shown);
         let mut page = Self {
-            blocks: Vec::new(),
             unknown: (!plain_front(&source[bom..front], body)).then_some(0),
-            headings: HashMap::new(),
-            words: HashSet::new(),
-            labels: HashSet::new(),
             definitions,
             shown,
+            ..Self::default()
         };
         let mut at = front;
         let mut previous = "";
@@ -154,43 +153,34 @@ impl Page {
     /// In reST, what a directive holds is indented. So only text at the margin
     /// is certain, and lines that hold nothing but a target.
     fn rst(source: &str) -> Self {
-        let bom = strip_bom(source).0;
-        let mut page = Self {
-            blocks: Vec::new(),
-            unknown: None,
-            headings: HashMap::new(),
-            words: HashSet::new(),
-            labels: HashSet::new(),
-            definitions: HashSet::new(),
-            shown: Shown::default(),
-        };
-        // Protect the whole name, even if the extractor trimmed punctuation.
-        for (end, _) in source.match_indices('`') {
-            let after = &source[end + 1..];
-            if !after.starts_with(['_', ':']) {
-                continue;
-            }
-            let Some((before, name)) = source[..end].rsplit_once('`') else {
-                continue;
+        let (mut at, body) = strip_bom(source);
+        let mut page = Self::default();
+        let mut start = 0;
+        for (i, part) in source.split('`').enumerate() {
+            let end = start + part.len();
+            let after = &source[end..];
+            let name = i > 0 && (after.starts_with("`_") || after.starts_with("`:"));
+            let text = match part.rsplit_once('<') {
+                Some((label, url)) if url.ends_with('>') && after.starts_with("`_") => label,
+                _ => part,
             };
-            let start = before.len() + 1;
-            let mut protected = name.len();
-            if after.starts_with('_')
-                && let Some((text, url)) = name.strip_suffix('>').and_then(|s| s.rsplit_once('<'))
-            {
-                // In `URL <URL>`_ the destination needs protection too.
-                if !shows_address(text, url) {
-                    protected = text.len();
-                }
-            } else if after.starts_with("__") {
-                page.shown.labels.insert(name.to_owned());
+            if name {
+                page.shown.links.push(start..start + text.len());
             }
-            page.shown.links.push(start..start + protected);
+            // A scheme outside backquotes marks an address we can edit independently.
+            let literal = source[..start].ends_with("``") && after.starts_with("``");
+            if name || literal || i % 2 == 1 {
+                page.rst_text.push_str(&text.replace("://", " "));
+            } else {
+                page.rst_text.push_str(text);
+            }
+            page.rst_text.push(' ');
+            start = end + 1;
         }
-        let mut at = bom;
+        page.rst_text.make_ascii_lowercase();
         // After `::`, lines that all start with the same sign are code too.
         let mut literal = false;
-        for whole in source[bom..].split_inclusive('\n') {
+        for whole in body.split_inclusive('\n') {
             let line = whole.trim_end_matches(['\n', '\r']);
             let start = at;
             at += whole.len();
@@ -275,23 +265,14 @@ impl Page {
             return Some("the page has something before it that may not be plain Markdown");
         }
         let before = &source[block.range.start..range.start];
+        let after = &source[range.end..block.range.end];
         if rst {
-            let line = before.rsplit('\n').next().unwrap_or_default();
-            let url = &source[range.clone()];
-            // Anonymous references and targets match by order. Protect every match.
-            if matches!(line.trim_end(), ".. __:" | "__")
-                && self
-                    .shown
-                    .labels
-                    .iter()
-                    .any(|text| shows_address(text, url))
-            {
-                return Some(OLD_ADDRESS);
+            let target = rst_target(before);
+            if target && !after.lines().next().unwrap_or_default().trim().is_empty() {
+                return Some("the address is only part of the target");
             }
-            if let Some(name) = line.strip_prefix(".. _")
-                && let Some(name) = name.trim_end().strip_suffix(':')
-                && shows_address(name.trim_matches('`'), url)
-            {
+            let embedded = before.ends_with('<') && after.starts_with(">`_");
+            if (target || embedded) && self.rst_shows(&source[range.clone()]) {
                 return Some(OLD_ADDRESS);
             }
         }
@@ -301,7 +282,6 @@ impl Page {
         if source[range.clone()].matches('(').count() > MAX_BRACKETS {
             return Some("GitHub may not read an address with so many brackets");
         }
-        let after = &source[range.end..block.range.end];
         let (before, after) = match before.strip_suffix('<') {
             Some(before) => (before, after.strip_prefix('>')),
             None => (before, Some(after)),
@@ -336,6 +316,19 @@ impl Page {
         (!plain).then_some("it is not written as a plain Markdown link")
     }
 
+    fn rst_shows(&self, url: &str) -> bool {
+        let address = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let address = address.trim_end_matches('/').to_ascii_lowercase();
+        self.rst_text.match_indices(&address).any(|(at, found)| {
+            let before = &self.rst_text[..at];
+            let rest = &self.rst_text[at + found.len()..];
+            let rest = rest.strip_prefix('/').unwrap_or(rest);
+            let tail = rest.trim_start_matches(|c| "_.,:;!?*".contains(c));
+            let end = tail.starts_with(|c: char| c.is_whitespace() || ")]}<>|'\"".contains(c));
+            end && !before.ends_with("://") && !rst_target(before)
+        })
+    }
+
     /// Why `new` may not be what a link to `wanted` in this page means. A second,
     /// simple reading of the whole page has to find the same single heading.
     pub(crate) fn doubt_of_anchor(&self, wanted: &str, new: &str) -> Doubt {
@@ -362,6 +355,11 @@ impl Page {
         (!plain || text.to_ascii_lowercase().replace(' ', "-") != new)
             .then_some("the heading has more than plain words")
     }
+}
+
+fn rst_target(before: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or_default().trim_end();
+    line == "__" || line.starts_with(".. _") && line.ends_with(':')
 }
 
 fn letters(text: &str) -> String {
