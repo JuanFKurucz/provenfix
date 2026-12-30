@@ -69,7 +69,7 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
                 let page = pages
                     .entry(file.clone())
                     .or_insert_with(|| Page::new(source, rst));
-                page.doubt_of_place(source, &link.range, rst)
+                page.doubt_of_place(source, &link, rst)
             });
         push(&mut report, &file, line, link, verdict.clone(), doubt);
     }
@@ -348,7 +348,7 @@ fn scan(
                 if verdict != Verdict::Ok {
                     let doubt = matches!(verdict, Verdict::Fix { .. })
                         .then(|| page.get_or_init(|| Page::new(&source, is_rst)))
-                        .and_then(|page| page.doubt_of_place(&source, &link.range, is_rst));
+                        .and_then(|page| page.doubt_of_place(&source, &link, is_rst));
                     push(&mut report, &relative, line, link, verdict, doubt);
                 }
             }
@@ -484,7 +484,7 @@ fn push(
 fn a_raw_rst_attribute_across_blocks_keeps_its_finding_without_an_edit() {
     let source = ".. raw:: html\n\n   <a href=\"https://docs.acme.org/old\n\n   \">guide</a>\n";
     let link = extract::rst(source).pop().unwrap();
-    let doubt = Page::new(source, true).doubt_of_place(source, &link.range, true);
+    let doubt = Page::new(source, true).doubt_of_place(source, &link, true);
     assert!(doubt.is_some());
     let verdict = Verdict::Fix {
         new: "https://docs.acme.org/old/".to_owned(),
