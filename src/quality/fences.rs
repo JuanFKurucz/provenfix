@@ -17,7 +17,8 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
         line += file.text[previous..block.start].matches('\n').count();
         previous = block.start;
         let language = info.split_whitespace().next().unwrap_or_default();
-        let json = language.eq_ignore_ascii_case("json") && block.len() <= MAX_JSON_BLOCK;
+        let json = language.eq_ignore_ascii_case("json");
+        let oversized = block.len() > MAX_JSON_BLOCK;
         let mut body = String::new();
         let mut content_end = file.text[block.clone()]
             .find(['\r', '\n'])
@@ -27,7 +28,7 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
                 Event::End(TagEnd::CodeBlock) => break,
                 Event::Text(text) => {
                     content_end = span.end;
-                    if json {
+                    if json && !oversized {
                         body.push_str(&text);
                     }
                 }
@@ -57,10 +58,17 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
                 "Specify a language or text on the opening fence.",
             ));
         }
-        if closed
-            && json
-            && let Err(err) = serde_json::from_str::<serde_json::Value>(&body)
-        {
+        if !closed || !json {
+            continue;
+        }
+        if oversized {
+            out.push(Issue::warning(
+                file,
+                line,
+                "JSON003",
+                "This JSON example was not checked because the fenced block exceeds 64 KiB.",
+            ));
+        } else if let Err(err) = serde_json::from_str::<serde_json::Value>(&body) {
             if super::json::is_parser_limit(&err) {
                 out.push(Issue::warning(
                     file,
