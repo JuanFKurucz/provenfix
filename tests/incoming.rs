@@ -410,6 +410,21 @@ fn a_staged_link_to_a_symlink_or_submodule_is_not_broken() {
 }
 
 #[test]
+fn a_site_address_may_lead_to_a_symlink_in_the_index() {
+    let repo = Repo::new();
+    repo.write("mkdocs.yml", "site_name: Test\n");
+    repo.write("docs/a.md", "[x](../guide/)\n[y](../gone/)\n");
+    repo.git(&["add", "mkdocs.yml", "docs/a.md"]);
+    repo.write("target", "other.md");
+    let blob = String::from_utf8(repo.git(&["hash-object", "-w", "target"])).unwrap();
+    let link = format!("120000,{},docs/guide.md", blob.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+    let text = repo.check(1, &[]);
+    assert!(text.contains("UNVERIFIED docs/a.md:1"), "{text}");
+    assert!(text.contains("BROKEN docs/a.md:2"), "{text}");
+}
+
+#[test]
 fn a_staged_symlink_takes_precedence_over_an_added_extension() {
     let repo = Repo::new();
     repo.write("target", "other.md");

@@ -1000,6 +1000,49 @@ async fn only_a_valid_path_can_prove_a_repair() {
 }
 
 #[tokio::test]
+async fn invalid_fragment_bytes_neither_match_an_id_nor_prove_a_repair() {
+    let dir = tree(&[
+        (
+            "from.md",
+            "[x](a.md#%FF) [y](a.md#%EF%BF%BD) [z](b.md#Set%FFup)\n",
+        ),
+        ("a.md", "<a id=\"\u{fffd}\"></a>\n"),
+        ("b.md", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let invalid = ["a.md#%FF", "b.md#Set%FFup"];
+    assert_eq!(report.links, 3);
+    assert_eq!(report.findings.len(), invalid.len());
+    for (finding, url) in report.findings.iter().zip(invalid) {
+        assert_eq!(finding.url, url);
+        assert!(matches!(&finding.verdict, Verdict::Unverified(why) if why.contains("UTF-8")));
+    }
+    assert!(fix::changes(&report).is_empty());
+}
+
+#[tokio::test]
+async fn invalid_fragment_bytes_do_not_change_the_target_lookup() {
+    let dir = tree(&[
+        (
+            "from.md",
+            "[missing](gone.md#%FF) [moved](guide.md#Set%FFup)\n\
+             [image](image.png#%FF) [folder](docs/#%FF)\n",
+        ),
+        ("docs/guide.md", "## Set up\n"),
+        ("image.png", ""),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let broken = ["gone.md#%FF", "guide.md#Set%FFup"];
+    assert_eq!(report.links, 4);
+    assert_eq!(report.findings.len(), broken.len());
+    for (finding, url) in report.findings.iter().zip(broken) {
+        assert_eq!(finding.url, url);
+        assert!(matches!(finding.verdict, Verdict::Broken(_)));
+    }
+    assert!(fix::changes(&report).is_empty());
+}
+
+#[tokio::test]
 async fn a_folder_is_a_target_but_a_file_cannot_hold_another_file() {
     let long = "a".repeat(256);
     let page =
@@ -1064,6 +1107,14 @@ async fn an_inaccessible_target_never_gives_way_to_another_file() {
     assert!(fix::changes(&report).is_empty());
     assert!(fix::write(root, &changes).is_err());
     assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), page);
+
+    // Only the published address /private/ puts g/ in the locked folder.
+    fs::write(root.join("mkdocs.yml"), "site_name: Test\n").unwrap();
+    fs::write(root.join("private.md"), "[z](g/)\n").unwrap();
+    let report = run(root, options()).await.unwrap();
+    let link = report.findings.iter().find(|f| f.url == "g/").unwrap();
+    assert!(matches!(link.verdict, Verdict::Unverified(_)));
+    assert!(fix::changes(&report).is_empty());
 }
 
 #[tokio::test]
