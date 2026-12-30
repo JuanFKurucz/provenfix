@@ -63,9 +63,7 @@ impl Anchors {
         let mut anchors = Self::collect(&Scan::new(source, true), true, true);
         // What was taken for a comment may be text on the page, and it may hide
         // the start of a code sample.
-        let all = Self::of(source);
-        anchors.unreadable |= all.unreadable;
-        anchors.confirm(all);
+        anchors.confirm(Self::of(source));
         anchors
     }
 
@@ -102,6 +100,7 @@ impl Anchors {
         self.pandoc.extend(other.pandoc);
         self.declared.extend(other.declared);
         self.ids.extend(other.ids);
+        self.unreadable |= other.unreadable;
         self.partial |= other.partial;
         self.uncertain |= other.uncertain;
         self.not_ascii |= other.not_ascii;
@@ -582,9 +581,9 @@ fn html_headings(body: &str, range: &Range<usize>) -> Vec<String> {
             .chars()
             .take(1000)
             .collect::<String>();
-        let text = text.split("</h").next().unwrap_or_default();
         let shown: String = text
             .split('<')
+            .take_while(|part| !part.starts_with("/h") && !part.starts_with("/H"))
             .filter_map(|part| part.split_once('>').map(|(_, shown)| shown))
             .collect();
         found.push(decode_references(shown.trim()).0);
