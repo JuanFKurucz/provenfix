@@ -152,23 +152,9 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
             "not requested: a host without a dot is a name of a local network".into(),
         );
     }
-    // Each failure is named, so that a new one does not compile until its verdict
-    // is decided. The same in `not_compared`.
     let chain = match net.probe(&url).await {
         Ok(chain) => chain,
-        Err(f @ Failure::Blocked(_)) => return Verdict::Blocked(f.to_string()),
-        Err(
-            // A browser with cookies may get out of a redirect loop.
-            f @ (Failure::Timeout
-            | Failure::RateLimited
-            | Failure::Silent
-            | Failure::OutOfTime
-            | Failure::BadRedirect
-            | Failure::Unclear(_)),
-        ) => {
-            return Verdict::Unverified(f.to_string());
-        }
-        Err(f @ Failure::Unreachable) => return Verdict::Broken(f.to_string()),
+        Err(why) => return request_failed(&why, None),
     };
     let (status, moved) = (chain.status(), !chain.hops.is_empty());
     let permanently_moved =
@@ -231,13 +217,37 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
             None if api_note.is_some() => Verdict::Notice(noted("redirects elsewhere".into())),
             None => Verdict::Ok,
         },
+        _ => non_200(status, noted(chain.trace(raw))),
+    }
+}
+
+fn non_200(status: u16, trace: String) -> Verdict {
+    match status {
         // Some hosts send a 202 to a program, without the page.
-        201..=299 => Verdict::Notice(noted(format!(
-            "answered without showing the page: {}",
-            chain.trace(raw)
-        ))),
-        404 | 410 => Verdict::Broken(noted(chain.trace(raw))),
-        _ => Verdict::Unverified(noted(chain.trace(raw))),
+        201..=299 => Verdict::Notice(format!("answered without showing the page: {trace}")),
+        404 | 410 => Verdict::Broken(trace),
+        _ => Verdict::Unverified(trace),
+    }
+}
+
+// Each failure is named so a new one needs a verdict here and in `not_compared`.
+fn request_failed(why: &Failure, seen: Option<&str>) -> Verdict {
+    let text = match seen {
+        Some(seen) => format!("first check: {seen}, but GET could not confirm it: {why}"),
+        None => why.to_string(),
+    };
+    match why {
+        Failure::Blocked(_) => Verdict::Blocked(text),
+        // A host that just answered may be unreachable only briefly.
+        Failure::Unreachable if seen.is_none() => Verdict::Broken(text),
+        // A browser with cookies may get out of a redirect loop.
+        Failure::Unreachable
+        | Failure::Timeout
+        | Failure::RateLimited
+        | Failure::Silent
+        | Failure::OutOfTime
+        | Failure::BadRedirect
+        | Failure::Unclear(_) => Verdict::Unverified(text),
     }
 }
 
@@ -254,7 +264,12 @@ async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdic
     }
     match compare(net, url, &secure).await {
         Ok(evidence) => evidence.map(|evidence| Verdict::Fix { new, evidence }),
-        Err(why) => Some(not_compared(&seen, &why)),
+        Err(ComparisonError::OriginalStatus(status, trace)) => Some(non_200(
+            status,
+            format!("first check: {seen}, but GET {trace}"),
+        )),
+        Err(ComparisonError::OriginalRequest(why)) => Some(request_failed(&why, Some(&seen))),
+        Err(ComparisonError::Proof(why)) => Some(not_compared(&seen, &why)),
     }
 }
 
@@ -272,17 +287,34 @@ fn not_compared(seen: &str, why: &Failure) -> Verdict {
     }
 }
 
-/// Asks for both addresses. `None` means that the answers show no repair, and an
-/// error that they do not tell. Only an `https` that cannot be reached counts as
-/// an answer: most of these hosts have none, and each would get a note.
-async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, Failure> {
-    let plain = net.follow(Method::GET, plain).await?;
-    let tls = match net.follow(Method::GET, secure).await {
+#[derive(Debug, PartialEq, Eq)]
+enum ComparisonError {
+    OriginalRequest(Failure),
+    OriginalStatus(u16, String),
+    Proof(Failure),
+}
+
+/// `None` means GET confirmed the original page but showed no repair.
+/// An unreachable `https` counts as no repair because many hosts have none.
+async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, ComparisonError> {
+    use ComparisonError::{OriginalRequest, OriginalStatus, Proof};
+
+    let page = net
+        .follow(Method::GET, plain)
+        .await
+        .map_err(OriginalRequest)?;
+    let tls = net.follow(Method::GET, secure).await;
+    // Even an unreachable https must not hide what GET saw at the original URL.
+    if page.status() != 200 {
+        return Err(OriginalStatus(page.status(), page.trace(plain.as_str())));
+    }
+    let tls = match tls {
         Err(Failure::Unreachable) => return Ok(None),
-        answer => answer?,
+        answer => answer.map_err(Proof)?,
     };
-    // Only now: a pause of the host must show in the second request.
-    same_page(plain.settled()?, tls.settled()?).await
+    same_page(page, tls.settled().map_err(Proof)?)
+        .await
+        .map_err(Proof)
 }
 
 /// Evidence that two followed requests show one page: both end at the same
@@ -469,6 +501,7 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
 mod tests {
     use super::*;
     use crate::Options;
+    use ComparisonError::{OriginalRequest, OriginalStatus, Proof};
     use std::time::Duration;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
@@ -609,7 +642,7 @@ mod tests {
         })
         .unwrap();
         let late = compare(&net, &plain, &secure).await;
-        assert_eq!(late, Err(Failure::OutOfTime));
+        assert_eq!(late, Err(OriginalRequest(Failure::OutOfTime)));
 
         // Ten requests to https without an answer, and it is not asked again.
         let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -624,7 +657,7 @@ mod tests {
             net.probe(&silent).await.unwrap_err();
         }
         let quiet = compare(&net, &plain, &silent).await;
-        assert_eq!(quiet, Err(Failure::Silent));
+        assert_eq!(quiet, Err(Proof(Failure::Silent)));
     }
 
     #[tokio::test]
@@ -668,7 +701,11 @@ mod tests {
             ("/410", Ok(None)),
         ] {
             let secure = plain.join(name).unwrap();
-            assert_eq!(compare(&net, &plain, &secure).await, expected, "{name}");
+            assert_eq!(
+                compare(&net, &plain, &secure).await,
+                expected.map_err(Proof),
+                "{name}"
+            );
         }
         // Nothing listens there. `http` answered a moment ago, so for `http` that
         // is no answer, and for `https` it means that there is none. Windows needs
@@ -677,13 +714,19 @@ mod tests {
         let gone = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
         let gone = Url::parse(&format!("http://{}", gone.unwrap())).unwrap();
         let no_http = compare(&patient, &gone, &plain).await;
-        assert_eq!(no_http, Err(Failure::Unreachable));
+        assert_eq!(no_http, Err(OriginalRequest(Failure::Unreachable)));
         assert_eq!(compare(&patient, &plain, &gone).await, Ok(None));
+        let missing = plain.join("/404").unwrap();
+        assert!(matches!(
+            compare(&patient, &missing, &gone).await,
+            Err(OriginalStatus(404, _))
+        ));
         // The first answer asks for a pause, so `https` is not requested.
         let pause = ResponseTemplate::new(429).insert_header("retry-after", "3600");
         page("/pause", pause).await;
         let paused = compare(&net, &plain.join("/pause").unwrap(), &plain).await;
-        assert_eq!(paused, Err(Failure::RateLimited));
+        assert!(matches!(paused, Err(OriginalStatus(429, _))));
+        assert_eq!(net.probe(&plain).await.unwrap_err(), Failure::RateLimited);
     }
 
     #[tokio::test]
@@ -731,7 +774,7 @@ mod tests {
             let sides = [(&whole, &other), (&other, &whole)];
             for (plain, secure) in sides {
                 let found = compare(&net, plain, secure).await;
-                assert_eq!(found, expected, "{plain} {secure}");
+                assert_eq!(found, expected.clone().map_err(Proof), "{plain} {secure}");
             }
         }
     }
@@ -765,7 +808,7 @@ mod tests {
         let raw = "http://127.0.0.1/a";
         let url = Url::parse(raw).unwrap();
         let verdict = upgrade(&net, raw, &url, "trace".into()).await;
-        let expected = not_compared("trace", &Failure::OutOfTime);
-        assert_eq!(verdict, Some(expected));
+        assert!(matches!(verdict, Some(Verdict::Unverified(why))
+            if why.contains("trace") && why.contains("GET") && why.contains("time limit")));
     }
 }
