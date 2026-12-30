@@ -1919,20 +1919,99 @@ async fn mkdocs_needs_exact_source_links_even_from_an_index_page() {
 }
 
 #[tokio::test]
-async fn exact_sources_and_sites_without_mkdocs_still_allow_repairs() {
+async fn directory_urls_can_point_to_another_page_without_known_mkdocs_settings() {
+    // From /x/a/, ../b/ opens /x/b/, not the page the file lookup found.
+    for settings in [
+        ("other.yml", "site_name: Demo\n"),
+        ("site/mkdocs.yml", "site_name: Demo\ndocs_dir: ../docs\n"),
+        ("hugo.toml", ""),
+        ("eleventy.config.js", ""),
+        ("zola.toml", ""),
+        ("astro.config.mjs", ""),
+        ("docusaurus.config.js", ""),
+        ("_config.yml", "baseurl: ''\npermalink: pretty\n"),
+        // Only the location of the Hexo settings matters to this check.
+        ("site/_config.yml", "source_dir: ../docs\n"),
+        ("conf.py", "extensions = ['myst_parser']\n"),
+    ] {
+        let dir = tree(&[
+            settings,
+            ("docs/x/a.md", "[x](../b/#set_up)\n"),
+            ("docs/x/b.md", "<a id=\"set_up\"></a>\n"),
+            ("docs/b.md", "## Set up\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{settings:?}");
+        assert!(
+            matches!(&report.findings[0].verdict, Verdict::Unverified(why)
+                if why.replace('\\', "/").contains("docs/b.md")),
+            "{settings:?}: {:?}",
+            report.findings
+        );
+        assert!(fix::changes(&report).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_site_address_can_also_name_a_child_of_the_published_page() {
+    for (path, source, published) in [
+        ("../b", "b.md", "x/b.md"),
+        ("%2E%2E/b?q=1", "b.md", "x/b.md"),
+        ("../b/index.html", "b/index.md", "x/b.md"),
+        ("b/", "x/b.md", "x/a/b.md"),
+        ("b%2F?q=1", "x/b.md", "x/a/b.md"),
+        ("../b.md/", "b.md", "x/b.md/index.md"),
+        ("b.md/.", "x/b.md", "x/a/b.md/index.md"),
+        ("./b", "x/b.md", "x/a/b.md"),
+        ("./b", "x/b.md", "x/a/b.astro"),
+        ("./b", "x/b.md", "x/a/b.mkd"),
+        ("./b", "x/b.md", "x/a/b.html"),
+        ("./b", "x/b.md", "x/a/b.rst"),
+        ("b", "x/b.mdx", "x/a/b/index.md"),
+        ("./b.html", "x/b.md", "x/a/b.html"),
+    ] {
+        let dir = tree(&[
+            ("x/a.md", &format!("[x]({path}#set_up)\n")),
+            (source, "## Set up\n"),
+            (published, "<a id=\"set_up\"></a>\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{path}");
+        assert!(
+            matches!(report.findings[0].verdict, Verdict::Unverified(_)),
+            "{path}: {:?}",
+            report.findings
+        );
+        assert!(fix::changes(&report).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn exact_sources_and_unambiguous_siblings_still_allow_repairs() {
     let off = "site_name: Demo # use_directory_urls\nuse_directory_urls: false # flat\n";
     for (settings, path) in [
         (("mkdocs.yml", ""), "../b.md"),
         (("mkdocs.yml", ""), ""),
         (("mkdocs.yml", off), "../b.md"),
-        (("other.yml", ""), "../b/"),
-        (("astro.config.mjs", ""), "../b/"),
+        (("other.yml", ""), "../b.md"),
+        (("astro.config.mjs", ""), "../b.md"),
+        (("docusaurus.config.js", ""), "./b"),
+        ((".vitepress/config.ts", ""), "./b"),
+        (("other.yml", ""), "b?next=../"),
+        (("other.yml", ""), "./b.html"),
+        (("other.yml", ""), "../b%2Emd?q=1"),
     ] {
+        let sibling = if path.starts_with("../") {
+            "<a id=\"set_up\"></a>\n"
+        } else {
+            "## Set up\n"
+        };
         let dir = tree(&[
             settings,
             ("docs/x/a.md", &format!("## Set up\n\n[x]({path}#set_up)\n")),
             ("docs/b.md", "## Set up\n"),
-            ("docs/x/b.md", "<a id=\"set_up\"></a>\n"),
+            ("docs/x/b.md", sibling),
+            ("docs/x/a/other.md", ""),
         ]);
         let report = run(dir.path(), options()).await.unwrap();
         let changes = fix::changes(&report);
@@ -1951,14 +2030,14 @@ async fn exact_sources_and_sites_without_mkdocs_still_allow_repairs() {
 
 #[tokio::test]
 async fn adding_mkdocs_settings_after_the_check_stops_the_write() {
-    let link = "[x](../b/#set_up)\n";
-    let dir = tree(&[("docs/x/a.md", link), ("docs/b.md", "## Set up\n")]);
+    let link = "[x](./b#set_up)\n";
+    let dir = tree(&[("docs/x/a.md", link), ("docs/x/b.md", "## Set up\n")]);
     let report = run(dir.path(), options()).await.unwrap();
     let changes = fix::changes(&report);
     assert_eq!(changes.len(), 1);
     fs::write(dir.path().join("mkdocs.yml"), "site_name: Demo\n").unwrap();
     let error = fix::write(dir.path(), &changes).unwrap_err();
-    assert!(error.to_string().contains("the target of ../b/#set_up"));
+    assert!(error.to_string().contains("the target of ./b#set_up"));
     assert_eq!(
         fs::read_to_string(dir.path().join("docs/x/a.md")).unwrap(),
         link
