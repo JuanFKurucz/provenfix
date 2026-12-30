@@ -677,8 +677,7 @@ fn a_comment_in_an_address_gives_no_edit() {
 }
 
 /// The server moves every address to the same one with a slash at the end.
-#[tokio::test]
-async fn a_redirected_address_with_a_comment_gives_no_edit() {
+async fn redirect_server() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(any())
         .respond_with(|request: &Request| {
@@ -686,11 +685,18 @@ async fn a_redirected_address_with_a_comment_gives_no_edit() {
             if path.ends_with('/') {
                 ResponseTemplate::new(200)
             } else {
-                ResponseTemplate::new(301).insert_header("location", format!("{path}/"))
+                let query = &request.url[url::Position::AfterPath..];
+                ResponseTemplate::new(301).insert_header("location", format!("{path}/{query}"))
             }
         })
         .mount(&server)
         .await;
+    server
+}
+
+#[tokio::test]
+async fn a_redirected_address_with_a_comment_gives_no_edit() {
+    let server = redirect_server().await;
     let at = server.uri();
     let options = || provenfix::Options {
         allow_loopback_for_tests: true,
@@ -957,5 +963,325 @@ async fn a_submodule_that_is_not_checked_out_is_not_broken() {
         let broken: Vec<_> = broken.map(|f| f.url.as_str()).collect();
         assert_eq!(broken, expected, "{file}");
         assert_eq!(report.findings.len(), 2);
+    }
+}
+
+/// A link in the code of a page is a value of the program, not text.
+#[tokio::test]
+async fn links_in_mdx_expressions_are_not_edited() {
+    let heading = "## Getting Started\n\n";
+    let mut edited = Vec::new();
+    for code in [
+        "export const a = {\n  b: 1,\n\n  tip: \"[go](#Getting_Started)\"\n}\n",
+        "export const a = `\nSee\n\n[go](#Getting_Started)\n`\n",
+        "{show(\"[go](#Getting_Started)\")}\n",
+        "<Tip text={\"[go](#Getting_Started)\"} />\n",
+        "Text {show(\"[go](#Getting_Started)\")} text.\n",
+        "import '[go](#Getting_Started)'\n",
+        "{show('![icon](#Getting_Started)')}\n",
+        "{show(`first\n\n[r]: #Getting_Started\n\nlast`)}\n\n[go][r]\n",
+        "{open && <a href=\"#Getting_Started\">go</a>}\n",
+        "{open && <Tip>[go](#Getting_Started)</Tip>}\n",
+        "{show({s: '}', tip: '[go](#Getting_Started)'})}\n",
+        "{x /* } */ && '[go](#Getting_Started)'}\n",
+        "{x // }\n && '[go](#Getting_Started)'}\n",
+        "{/[}]/.test(x) && '[go](#Getting_Started)'}\n",
+        "{show(`${`}`}\n\n[go](#Getting_Started)\n`)}\n",
+        "{open &&\n\n[go](#Getting_Started)\n",
+    ] {
+        let (_, diff) = outcome("a.mdx", &format!("{heading}{code}")).await;
+        if !diff.is_empty() {
+            edited.push(code);
+        }
+    }
+    assert!(edited.is_empty(), "edited: {edited:#?}");
+    // Outside of an expression it is repaired.
+    let (_, diff) = outcome("a.mdx", &format!("{heading}[go](#Getting_Started)\n")).await;
+    assert!(diff.contains("+[go](#getting-started)"), "{diff}");
+}
+
+#[tokio::test]
+async fn a_site_may_give_a_link_another_meaning() {
+    let plain = format!("{HEADING}{LINK}");
+    let mut missing = Vec::new();
+    // Neither '&' in an anchor nor a leading slash can get FIX even in plain text.
+    for (file, page, expected) in [
+        ("a.md", plain.as_str(), "FIX 3 #Getting_Started"),
+        ("a.mdx", plain.as_str(), "FIX 3 #Getting_Started"),
+        (
+            "a.md",
+            "## Salt pepper\n\n[go](#Salt_pepper)\n",
+            "FIX 3 #Salt_pepper",
+        ),
+    ] {
+        let (found, _) = outcome(file, page).await;
+        if found != [expected] {
+            missing.push((file, expected, found));
+        }
+    }
+    let relative = scan(&[
+        ("docs/index.md", "[go](../guide.md#Getting_Started)\n"),
+        ("guide.md", HEADING),
+    ])
+    .await;
+    if !relative
+        .findings
+        .iter()
+        .any(|f| matches!(f.verdict, Verdict::Fix { .. }))
+    {
+        missing.push((
+            "docs/index.md",
+            "FIX 1 ../guide.md#Getting_Started",
+            vec![relative.render()],
+        ));
+    }
+
+    let tagged = |open: &str, close: &str| format!("{HEADING}{open}\n{LINK}{close}\n");
+    let codeblock = tagged("{% codeblock %}", "{% endcodeblock %}");
+    let shortcode = tagged("{{< code >}}", "{{< /code >}}");
+    let component = format!("import Steps from './Steps'\n\n{HEADING}<Steps />\n\n{LINK}");
+    let include = format!("{HEADING}[!INCLUDE [steps](steps.md)]\n\n{LINK}");
+    let mut edited = Vec::new();
+    for (name, files) in [
+        ("codeblock", vec![("a.md", codeblock.as_str())]),
+        ("code shortcode", vec![("a.md", shortcode.as_str())]),
+        (
+            "unknown generator",
+            vec![("a.md", "## Salt & pepper\n\n[go](#Salt_&_pepper)\n")],
+        ),
+        ("imported component", vec![("a.mdx", component.as_str())]),
+        (
+            "included anchor",
+            vec![
+                ("a.md", include.as_str()),
+                ("steps.md", "<a id=\"Getting_Started\"></a>\n"),
+            ],
+        ),
+        (
+            "anchor in parent",
+            vec![
+                (
+                    "a.md",
+                    "<a id=\"Getting_Started\"></a>\n\n[!INCLUDE [steps](includes/steps.md)]\n",
+                ),
+                ("includes/steps.md", plain.as_str()),
+            ],
+        ),
+        (
+            "site root under docs",
+            vec![
+                (".git/HEAD", ""),
+                ("docs/index.md", "[go](/guide.md#Getting_Started)\n"),
+                ("guide.md", HEADING),
+                (
+                    "docs/guide.md",
+                    "# Setup\n\n<a id=\"Getting_Started\"></a>\n",
+                ),
+            ],
+        ),
+    ] {
+        let report = scan(&files).await;
+        if !fix::diff(&fix::changes(&report)).is_empty() {
+            edited.push(name);
+        }
+    }
+    assert!(
+        edited.is_empty() && missing.is_empty(),
+        "edited: {edited:?}, missing FIX: {missing:?}"
+    );
+}
+
+#[tokio::test]
+async fn local_links_that_show_their_destination_still_fail_the_check() {
+    for path in ["", "Guide.md"] {
+        let url = format!("{path}#Getting_Started");
+        let page = format!("{HEADING}[{url}]({url})\n");
+        let report = scan(&[("a.md", &page), ("Guide.md", HEADING)]).await;
+        assert!(report.has_problems(), "{page}");
+        assert!(matches!(
+            &report.findings[0].verdict,
+            Verdict::Fix { new, .. } if *new == format!("{path}#getting-started")
+        ));
+    }
+    let report = scan(&[("a.md", "[guide.md](Guide.md)\n")]).await;
+    assert!(report.has_problems());
+    assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+}
+
+#[tokio::test]
+async fn a_file_named_version_is_checked() {
+    let server = redirect_server().await;
+    let url = format!("{}/org/repo/v1/VERSION", server.uri());
+    let dir = TempDir::new().unwrap();
+    let page = format!("[file]({url}) [folder]({url}/) [example]({url}/guide)\n");
+    fs::write(dir.path().join("a.md"), page).unwrap();
+    let options = provenfix::Options {
+        allow_loopback_for_tests: true,
+        host_interval: std::time::Duration::ZERO,
+        ..provenfix::Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
+    assert_eq!(report.external, 1);
+    assert_eq!(report.findings[0].url, url);
+    assert!(matches!(report.findings[0].verdict, Verdict::Fix { .. }));
+}
+
+#[tokio::test]
+async fn old_addresses_and_examples_are_left_alone() {
+    let mut edited = Vec::new();
+    let mut requested = Vec::new();
+    let mut missing = Vec::new();
+    for (name, path, page) in [
+        ("old address", "old", "This page used to be at URL\n"),
+        ("old link", "old", "This page used to be at [URL](URL)\n"),
+        ("version address", "VERSION/guide", "URL\n"),
+        ("version link", "VERSION/guide", "Example: [guide](URL)\n"),
+        ("account", "users/YOUR_NAME", "[profile](URL)\n"),
+        ("project", "org/YOUR-PROJECT/docs", "[docs](URL)\n"),
+    ] {
+        let server = redirect_server().await;
+        let url = format!("{}/{path}", server.uri());
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("a.md");
+        let options = || provenfix::Options {
+            allow_loopback_for_tests: true,
+            host_interval: std::time::Duration::ZERO,
+            ..provenfix::Options::default()
+        };
+        fs::write(&file, page.replace("URL", &url)).unwrap();
+        let report = run(dir.path(), options()).await.unwrap();
+        if name == "old link" {
+            assert_eq!(report.findings.len(), 1);
+            assert_eq!(report.findings[0].url, url);
+            assert!(matches!(report.findings[0].verdict, Verdict::Uncertain(_)));
+        }
+        if !fix::diff(&fix::changes(&report)).is_empty() {
+            edited.push(name);
+        }
+        if path != "old" && !server.received_requests().await.unwrap().is_empty() {
+            requested.push(name);
+        }
+        // The same old address with other words, or a real lower-case path.
+        let url = url.to_ascii_lowercase();
+        fs::write(&file, format!("[guide]({url})\n")).unwrap();
+        let control = run(dir.path(), options()).await.unwrap();
+        if !control
+            .findings
+            .iter()
+            .any(|f| matches!(f.verdict, Verdict::Fix { .. }))
+        {
+            missing.push(name);
+        }
+    }
+    assert!(
+        edited.is_empty() && requested.is_empty() && missing.is_empty(),
+        "edited: {edited:?}, requested: {requested:?}, missing FIX: {missing:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_link_that_shows_the_old_address_keeps_its_destination() {
+    let server = redirect_server().await;
+    let url = format!("{}/old", server.uri());
+    let short = url.strip_prefix("http://").unwrap();
+    let root = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(301).insert_header("location", server.uri()))
+        .mount(&root)
+        .await;
+    let site = root.uri();
+    let host = site.strip_prefix("http://").unwrap();
+    for (name, page, refused, repairs) in [
+        ("a.md", "[**URL**](URL) [guide](URL)\n", 1, 1),
+        ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n", 1, 1),
+        (
+            "a.md",
+            "[guide][r] [*SHORT*][r] [guide][s]\n\n[r]: URL\n[s]: URL\n",
+            1,
+            1,
+        ),
+        ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 3, 0),
+        ("a.rst", "See `SHORT/?lang=en <URL?lang=en>`_.\n", 1, 0),
+        (
+            "a.rst",
+            "See `URL?url=https://data.example/a <URL?url=https://data.example/a>`_.\n",
+            2,
+            0,
+        ),
+        (
+            "a.rst",
+            "See `SHORT\\_v1 <guide_>`_.\n\n.. _guide: URL_v1\n",
+            1,
+            0,
+        ),
+        (
+            "a.rst",
+            "See `URL`_.\n\n.. _`URL`: URL\n\n.. _guide: URL\n",
+            4,
+            0,
+        ),
+        ("a.rst", "See `URL!`_.\n\n.. _`URL!`: URL!\n", 3, 0),
+        ("a.rst", "See HOST__.\n\n.. __: SITE/\n", 1, 0),
+        ("a.rst", "See “HOST__”.\n\n.. __: SITE/\n", 1, 0),
+        ("a.rst", "See `<URL>`__.\n", 1, 0),
+        ("a.rst", "See `URL`_.\n\n.. _URL: URL\n", 3, 0),
+        ("a.rst", ".. _`guide: one`: URL\n", 0, 1),
+        ("a.rst", "See `SHORT`_.\n\n.. _`UPPER`: URL\n", 1, 0),
+        ("a.rst", "See `SHORT <guide_>`_.\n\n.. _guide: URL\n", 1, 0),
+        ("a.rst", "See UPPER/.\n\n.. _guide: URL\n", 1, 0),
+        (
+            "a.rst",
+            "See `guide`__ and `SHORT`__.\n\n.. __: URL\n\n__ URL\n\n.. _guide: URL\n",
+            3,
+            0,
+        ),
+        (
+            "a.rst",
+            "See `SHORT`_.\n\n.. _`SHORT`: URL\n\nThis page used to be at URL.\n",
+            1,
+            1,
+        ),
+        ("a.rst", "See SHORT-guide.\n\n.. _guide: URL\n", 0, 1),
+        ("a.rst", ".. _guide: URL\n", 0, 1),
+        ("a.rst", "See `x <URL>`_.\n\n.. _guide: URL\n", 0, 2),
+        ("a.rst", "See URL.\n\n.. _guide: URL\n", 0, 2),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let source = page
+            .replace("URL", &url)
+            .replace("SHORT", short)
+            .replace("UPPER", &short.to_ascii_uppercase())
+            .replace("HOST", host)
+            .replace("SITE", &site);
+        fs::write(dir.path().join(name), source).unwrap();
+        let options = provenfix::Options {
+            allow_loopback_for_tests: true,
+            host_interval: std::time::Duration::ZERO,
+            ..provenfix::Options::default()
+        };
+        let report = run(dir.path(), options).await.unwrap();
+        assert_eq!(report.findings.len(), refused + repairs, "{page}");
+        let (protected, controls) = report.findings.split_at(refused);
+        for (i, finding) in protected.iter().enumerate() {
+            let reason =
+                if page.ends_with("URL!\n") && i == 2 || page.contains(".. _URL:") && i == 1 {
+                    "the address is only part of the target"
+                } else {
+                    "the text of the link shows the old address"
+                };
+            assert!(
+                matches!(&finding.verdict, Verdict::Uncertain(why) if why.contains(reason)),
+                "{page}{}",
+                report.render()
+            );
+        }
+        for control in controls {
+            assert!(matches!(control.verdict, Verdict::Fix { .. }), "{page}");
+        }
+        assert_eq!(
+            report.render().contains("UNVERIFIED"),
+            refused > 0,
+            "{page}"
+        );
     }
 }

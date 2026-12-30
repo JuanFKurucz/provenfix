@@ -8,8 +8,19 @@ use crate::extract::{body_options, label, strip_bom, strip_front};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 type Doubt = Option<&'static str>;
+
+const OLD_ADDRESS: &str = "the text of the link shows the old address";
+
+/// Links that show their destination, in source order, and the definitions
+/// that even one such link uses.
+#[derive(Debug, Default)]
+struct Shown {
+    links: Vec<Range<usize>>,
+    labels: HashSet<String>,
+}
 
 /// GitHub allows this many open `(` in an address, and the parser one more.
 const MAX_BRACKETS: usize = 32;
@@ -24,7 +35,7 @@ struct Block {
 }
 
 /// What one reading of a document says about all repairs that touch it.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Page {
     blocks: Vec<Block>,
     /// Where the first line starts that may not be plain Markdown.
@@ -37,6 +48,12 @@ pub(crate) struct Page {
     labels: HashSet<String>,
     /// Where the definitions start. Of two with one name only the first counts.
     definitions: HashSet<usize>,
+    shown: Shown,
+    /// Text to search for a displayed address, regardless of which target it names.
+    rst_text: String,
+    rst_shown: Mutex<HashMap<String, bool>>,
+    /// The lines of reST targets, and where the destination of each one starts.
+    rst_targets: Vec<(Range<usize>, usize)>,
 }
 
 impl Page {
@@ -51,14 +68,13 @@ impl Page {
     fn markdown(source: &str) -> Self {
         let bom = strip_bom(source).0;
         let (front, body) = strip_front(source);
-        let (fences, uses, definitions) = parse(body, front);
+        let mut shown = Shown::default();
+        let (fences, uses, definitions) = parse(body, front, &mut shown);
         let mut page = Self {
-            blocks: Vec::new(),
             unknown: (!plain_front(&source[bom..front], body)).then_some(0),
-            headings: HashMap::new(),
-            words: HashSet::new(),
-            labels: HashSet::new(),
             definitions,
+            shown,
+            ..Self::default()
         };
         let mut at = front;
         let mut previous = "";
@@ -141,19 +157,44 @@ impl Page {
     /// In reST, what a directive holds is indented. So only text at the margin
     /// is certain, and lines that hold nothing but a target.
     fn rst(source: &str) -> Self {
-        let bom = strip_bom(source).0;
-        let mut page = Self {
-            blocks: Vec::new(),
-            unknown: None,
-            headings: HashMap::new(),
-            words: HashSet::new(),
-            labels: HashSet::new(),
-            definitions: HashSet::new(),
-        };
-        let mut at = bom;
+        let (mut at, body) = strip_bom(source);
+        let mut page = Self::default();
+        let mut start = 0;
+        for (i, part) in source.split('`').enumerate() {
+            let end = start + part.len();
+            let after = &source[end..];
+            let name = i > 0 && (after.starts_with("`_") || after.starts_with("`:"));
+            let text = match part.rsplit_once('<') {
+                Some((label, url))
+                    if !label.trim().is_empty()
+                        && url.ends_with('>')
+                        && after.starts_with("`_") =>
+                {
+                    label
+                }
+                _ => part,
+            };
+            if name {
+                page.shown.links.push(start..start + text.len());
+            }
+            // A scheme outside backquotes marks an address we can edit independently.
+            let literal = source[..start].ends_with("``") && after.starts_with("``");
+            let text = text.replace('\\', "").to_ascii_lowercase();
+            if name || literal || i % 2 == 1 {
+                for word in text.split_inclusive(char::is_whitespace) {
+                    let start = word.find(char::is_alphanumeric).unwrap_or(0);
+                    page.rst_text.push_str(&word[..start]);
+                    page.rst_text.push_str(rst_address(&word[start..]));
+                }
+            } else {
+                page.rst_text.push_str(&text);
+            }
+            page.rst_text.push(' ');
+            start = end + 1;
+        }
         // After `::`, lines that all start with the same sign are code too.
         let mut literal = false;
-        for whole in source[bom..].split_inclusive('\n') {
+        for whole in body.split_inclusive('\n') {
             let line = whole.trim_end_matches(['\n', '\r']);
             let start = at;
             at += whole.len();
@@ -171,6 +212,16 @@ impl Page {
             let doubt = (!text && !target || quoted)
                 .then_some("only text at the margin is sure to be prose");
             page.add_line(start..at, doubt, false);
+            if line.starts_with(".. _") || line.starts_with("__ ") {
+                let end = match line {
+                    _ if line.starts_with("__ ") => "__ ",
+                    _ if line.starts_with(".. _`") => "`: ",
+                    _ => ": ",
+                };
+                let rest = line.split_once(end).map_or("", |(_, rest)| rest);
+                let url = start + line.len() - rest.trim_start().len();
+                page.rst_targets.push((start..at, url));
+            }
             literal = line.trim_end().ends_with("::") || quoted;
         }
         page
@@ -226,20 +277,48 @@ impl Page {
     /// Why the text at `range` may not be a link that a reader follows. Nothing
     /// from the start of the document to the end of its paragraph may be unknown.
     pub(crate) fn doubt_of_place(&self, source: &str, range: &Range<usize>, rst: bool) -> Doubt {
+        let links = &self.shown.links;
+        let next = links.partition_point(|link| link.end <= range.start);
+        if links.get(next).is_some_and(|r| r.start <= range.start) {
+            return Some(OLD_ADDRESS);
+        }
         let Some(block) = self.block_at(range.start) else {
             return Some("its place in the document is not clear");
         };
         if self.unknown.is_some_and(|at| at < block.range.end) {
             return Some("the page has something before it that may not be plain Markdown");
         }
+        let (Some(before), Some(url), Some(after)) = (
+            source.get(block.range.start..range.start),
+            source.get(range.clone()),
+            source.get(range.end..block.range.end),
+        ) else {
+            return Some("its place in the document is not clear");
+        };
+        if rst {
+            let embedded = before.ends_with('<') && after.starts_with(">`_");
+            let targets = &self.rst_targets;
+            let next = targets.partition_point(|(line, _)| line.end <= range.start);
+            let target = targets
+                .get(next)
+                .filter(|(line, _)| line.start <= range.start);
+            // The name of a target can be an address too.
+            if let Some((_, url)) = target
+                && (*url != range.start
+                    || !after.lines().next().unwrap_or_default().trim().is_empty())
+            {
+                return Some("the address is only part of the target");
+            }
+            if (target.is_some() || embedded) && self.rst_shows(url) {
+                return Some(OLD_ADDRESS);
+            }
+        }
         if block.doubt.is_some() || rst {
             return block.doubt;
         }
-        if source[range.clone()].matches('(').count() > MAX_BRACKETS {
+        if url.matches('(').count() > MAX_BRACKETS {
             return Some("GitHub may not read an address with so many brackets");
         }
-        let before = &source[block.range.start..range.start];
-        let after = &source[range.end..block.range.end];
         let (before, after) = match before.strip_suffix('<') {
             Some(before) => (before, after.strip_prefix('>')),
             None => (before, Some(after)),
@@ -257,15 +336,58 @@ impl Page {
                 Some((_, at)) if !self.definitions.contains(&(block.range.start + at)) => {
                     Some("it is text there, or another definition has the same name")
                 }
-                Some((name, _)) => (!self.labels.contains(&label(name)))
-                    .then_some("no link in plain text uses the definition"),
+                Some((name, _)) => {
+                    let name = label(name);
+                    if self.shown.labels.contains(&name) {
+                        return Some(OLD_ADDRESS);
+                    }
+                    (!self.labels.contains(&name))
+                        .then_some("no link in plain text uses the definition")
+                }
             };
         }
         // Some sites end a cell at a `|` in the address too.
-        let plain = !source[range.clone()].contains('|')
+        let plain = !url.contains('|')
             && is_plain_link(before, block.rows)
             && after.is_some_and(|after| closes_link(after, block.rows));
         (!plain).then_some("it is not written as a plain Markdown link")
+    }
+
+    fn rst_shows(&self, url: &str) -> bool {
+        let url = url.replace('\\', "").to_ascii_lowercase();
+        let address = rst_address(&url);
+        let mut shown = self
+            .rst_shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *shown
+            .entry(address.to_owned())
+            .or_insert_with(|| self.rst_contains(address))
+    }
+
+    fn rst_contains(&self, address: &str) -> bool {
+        let (path, suffix) = path_and_suffix(address);
+        // Where the line of the last match starts: a line can hold many.
+        let (mut line, mut last) = (0, 0);
+        self.rst_text.match_indices(path).any(|(at, found)| {
+            if let Some(end) = self.rst_text[last..at].rfind('\n') {
+                line = last + end + 1;
+            }
+            last = at;
+            let before = &self.rst_text[line..at];
+            let rest = &self.rst_text[at + found.len()..];
+            let rest = rest.strip_prefix('/').unwrap_or(rest);
+            let Some(rest) = rest.strip_prefix(suffix) else {
+                return false;
+            };
+            let tail = rest.trim_start_matches(|c| "_.,:;!?*".contains(c));
+            let end = tail.starts_with(|c: char| {
+                c.is_whitespace()
+                    || ")]}<>|'\"".contains(c)
+                    || !c.is_ascii() && !c.is_alphanumeric()
+            });
+            end && !before.ends_with("://") && !rst_target(before)
+        })
     }
 
     /// Why `new` may not be what a link to `wanted` in this page means. A second,
@@ -296,9 +418,55 @@ impl Page {
     }
 }
 
+/// A second scheme can be part of the path or query.
+fn rst_address(word: &str) -> &str {
+    word.strip_prefix("https://")
+        .or_else(|| word.strip_prefix("http://"))
+        .unwrap_or(word)
+}
+
+/// Whether only the destination of a target can follow this start of a line.
+fn rst_target(line: &str) -> bool {
+    let line = line.trim_end();
+    line == "__" || line.starts_with(".. _") && line.ends_with(':')
+}
+
 fn letters(text: &str) -> String {
     let kept = text.chars().filter(|c| c.is_alphanumeric());
     kept.flat_map(char::to_lowercase).collect()
+}
+
+fn path_and_suffix(address: &str) -> (&str, &str) {
+    let end = address.find(['?', '#']).unwrap_or(address.len());
+    let (path, suffix) = address.split_at(end);
+    (path.strip_suffix('/').unwrap_or(path), suffix)
+}
+
+fn shows_address(text: &str, url: &str) -> bool {
+    let Some((scheme, address)) = url.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let text = text.trim();
+    // Only the scheme, `://` and a slash can be missing. Many links can share a long address.
+    if text.len() + scheme.len() + 4 < url.len() {
+        return false;
+    }
+    let text = match text.split_once("://") {
+        Some((other, rest)) if scheme.eq_ignore_ascii_case(other) => rest,
+        _ => text,
+    };
+    // Paths, queries and fragments are case-sensitive.
+    fn parts(address: &str) -> (&str, &str, &str) {
+        let (path, suffix) = path_and_suffix(address);
+        let (host, path) = path.split_at(path.find('/').unwrap_or(path.len()));
+        (host, path, suffix)
+    }
+    let (host, path, suffix) = parts(address);
+    let (shown, rest, tail) = parts(text);
+    host.eq_ignore_ascii_case(shown) && path == rest && suffix == tail
 }
 
 type Fences = Vec<(Range<usize>, bool)>;
@@ -307,8 +475,14 @@ type Fences = Vec<(Range<usize>, bool)>;
 /// place of the link, and where the definitions start. A block is known if it is
 /// surely only code: its first word is a plain name, and this reading finds the
 /// same end as the parser.
-fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>, HashSet<usize>) {
+fn parse(
+    body: &str,
+    offset: usize,
+    shown: &mut Shown,
+) -> (Fences, Vec<(usize, String)>, HashSet<usize>) {
     let (mut fences, mut uses) = (Vec::new(), Vec::new());
+    let mut open = None;
+    let mut text = String::new();
     // The description of an image shows no link.
     let mut images = 0;
     let parser = Parser::new_ext(body, body_options());
@@ -326,10 +500,32 @@ fn parse(body: &str, offset: usize) -> (Fences, Vec<(usize, String)>, HashSet<us
                 images -= 1;
                 continue;
             }
-            Event::Start(Tag::Link { id, .. }) if images == 0 && !id.is_empty() => {
+            Event::Start(Tag::Link { id, dest_url, .. }) if images == 0 => {
                 // Readers see no link in `[][name]`.
-                if !body[range.start + 1..].trim_start().starts_with(']') {
+                if !id.is_empty() && !body[range.start + 1..].trim_start().starts_with(']') {
                     uses.push((range.start + offset, label(&id)));
+                }
+                open = Some((range, id, dest_url));
+                text.clear();
+                continue;
+            }
+            Event::Text(part) | Event::Code(part) if open.is_some() && images == 0 => {
+                text.push_str(&part);
+                continue;
+            }
+            Event::SoftBreak | Event::HardBreak if open.is_some() => {
+                text.push(' ');
+                continue;
+            }
+            Event::End(TagEnd::Link) if images == 0 => {
+                if let Some((range, id, url)) = open.take()
+                    && shows_address(&text, &url)
+                {
+                    if id.is_empty() {
+                        shown.links.push(range.start + offset..range.end + offset);
+                    } else {
+                        shown.labels.insert(label(&id));
+                    }
                 }
                 continue;
             }
@@ -566,6 +762,36 @@ fn is_plain_link(before: &str, rows: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_can_change_case_but_the_path_cannot() {
+        let url = "https://Docs.example/Guide/";
+        assert!(shows_address("docs.example/Guide", url));
+        assert!(shows_address("https://DOCS.example/Guide", url));
+        assert!(!shows_address("docs.example/guide", url));
+        assert!(!shows_address("docs.example/Guide?other", url));
+    }
+
+    #[test]
+    fn only_web_addresses_count() {
+        assert!(!shows_address("guide.md", "Guide.md"));
+        assert!(!shows_address("guide.md", "guide.md"));
+        assert!(!shows_address("ftp://docs.example", "ftp://docs.example"));
+    }
+
+    #[test]
+    fn repeated_rst_targets_share_one_search() {
+        let url = "https://docs.example/old";
+        let source = format!("See x__.\n\n.. __: {url}\n\n").repeat(20_000);
+        let page = Page::new(&source, true);
+        for (at, _) in source.match_indices(url) {
+            assert_eq!(
+                page.doubt_of_place(&source, &(at..at + url.len()), true),
+                None
+            );
+        }
+        assert_eq!(page.rst_shown.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn a_pipe_in_an_address_may_end_a_cell() {
