@@ -178,12 +178,16 @@ mod tests {
     }
 
     #[test]
-    fn fenced_parser_limits_follow_json_warning_filters_and_thresholds() {
+    fn fenced_json_limits_follow_json_warning_filters_and_thresholds() {
         let dir = TempDir::new().unwrap();
         let root = dir.path();
-        fs::write(root.join("guide.md"), "~~~json\n[1e999,]\n~~~\n").unwrap();
+        let large = "x".repeat(64 * 1024);
+        let guide = format!("~~~json\n[1e999,]\n~~~\n\n~~~JSON\n\"{large}\"\n~~~\n");
+        fs::write(root.join("guide.md"), guide).unwrap();
         let text = quality(root, &[], 0);
         assert!(text.contains("warning JSON003 guide.md:1"));
+        assert!(text.contains("warning JSON003 guide.md:5"));
+        assert!(text.contains("64 KiB"));
         for rule in ["JSON", "JSON003", "FNC,JSON003"] {
             let strict = quality(root, &["--only", rule, "--fail-on", "warning"], 1);
             assert_eq!(strict, text);

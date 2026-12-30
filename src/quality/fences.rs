@@ -117,9 +117,15 @@ mod tests {
     }
 
     #[test]
-    fn skips_oversize_examples() {
-        let large = "x".repeat(MAX_JSON_BLOCK);
-        assert!(findings(&format!("~~~json\n{large}\n~~~")).is_empty());
+    fn warns_only_above_the_size_limit_for_closed_json_blocks() {
+        let body = "x".repeat(MAX_JSON_BLOCK - "~~~json\n\n~~~".len());
+        assert_eq!(findings(&format!("~~~json\n{body}\n~~~")), [("FNC003", 1)]);
+        assert_eq!(
+            findings(&format!("~~~json\n{body}x\n~~~")),
+            [("JSON003", 1)]
+        );
+        assert_eq!(findings(&format!("~~~~json\n{body}\n~~~")), [("FNC001", 1)]);
+        assert!(findings(&format!("~~~jsonc\n{body}\n~~~")).is_empty());
     }
 
     #[test]
