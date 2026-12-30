@@ -4,7 +4,7 @@
 //! page. This lists what is known to be plain text. A repair needs both: what
 //! nobody thought of costs a repair here, and not a document.
 
-use crate::extract::{body_options, label, strip_bom, strip_front};
+use crate::extract::{Link, body_options, label, strip_bom, strip_front};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -274,9 +274,10 @@ impl Page {
         self.blocks.get(next).filter(|b| b.range.start <= at)
     }
 
-    /// Why the text at `range` may not be a link that a reader follows. Nothing
+    /// Why readers may not be able to follow this link. Nothing
     /// from the start of the document to the end of its paragraph may be unknown.
-    pub(crate) fn doubt_of_place(&self, source: &str, range: &Range<usize>, rst: bool) -> Doubt {
+    pub(crate) fn doubt_of_place(&self, source: &str, link: &Link, rst: bool) -> Doubt {
+        let range = &link.range;
         let links = &self.shown.links;
         let next = links.partition_point(|link| link.end <= range.start);
         if links.get(next).is_some_and(|r| r.start <= range.start) {
@@ -318,6 +319,13 @@ impl Page {
         }
         if url.matches('(').count() > MAX_BRACKETS {
             return Some("GitHub may not read an address with so many brackets");
+        }
+        if link.bare {
+            return Some(if before.ends_with("](") {
+                "the address after ]( is plain text"
+            } else {
+                "it is not written as a plain Markdown link"
+            });
         }
         let (before, after) = match before.strip_suffix('<') {
             Some(before) => (before, after.strip_prefix('>')),
@@ -443,21 +451,19 @@ fn path_and_suffix(address: &str) -> (&str, &str) {
 }
 
 fn shows_address(text: &str, url: &str) -> bool {
-    let Some((scheme, address)) = url.split_once("://") else {
+    fn web_address(url: &str) -> Option<&str> {
+        let (scheme, address) = url.split_once("://")?;
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            .then_some(address)
+    }
+    let Some(address) = web_address(url) else {
         return false;
     };
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return false;
-    }
     let text = text.trim();
-    // Only the scheme, `://` and a slash can be missing. Many links can share a long address.
-    if text.len() + scheme.len() + 4 < url.len() {
+    // Many links with short labels can share a long address.
+    if text.len() + 1 < address.len() {
         return false;
     }
-    let text = match text.split_once("://") {
-        Some((other, rest)) if scheme.eq_ignore_ascii_case(other) => rest,
-        _ => text,
-    };
     // Paths, queries and fragments are case-sensitive.
     fn parts(address: &str) -> (&str, &str, &str) {
         let (path, suffix) = path_and_suffix(address);
@@ -465,8 +471,25 @@ fn shows_address(text: &str, url: &str) -> bool {
         (host, path, suffix)
     }
     let (host, path, suffix) = parts(address);
-    let (shown, rest, tail) = parts(text);
-    host.eq_ignore_ascii_case(shown) && path == rest && suffix == tail
+    let same = |word: &str| {
+        let (shown, rest, tail) = parts(web_address(word).unwrap_or(word));
+        host.eq_ignore_ascii_case(shown) && path == rest && suffix == tail
+    };
+    // Only drop punctuation outside a pair of brackets or quotes. Inside
+    // the address it can belong to the path, query or fragment.
+    same(text)
+        || text.split_whitespace().any(|word| {
+            if same(word) {
+                return true;
+            }
+            let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            let pairs = [('(', ')'), ('[', ']'), ('<', '>'), ('"', '"'), ('\'', '\'')];
+            pairs.iter().any(|&(open, close)| {
+                word.split_once(open).is_some_and(|(before, rest)| {
+                    !before.contains(['/', '?', '#']) && rest.strip_suffix(close).is_some_and(same)
+                })
+            })
+        })
 }
 
 type Fences = Vec<(Range<usize>, bool)>;
@@ -773,6 +796,26 @@ mod tests {
     }
 
     #[test]
+    fn a_shown_address_can_use_either_web_scheme_or_be_part_of_a_sentence() {
+        let url = "https://host/old";
+        assert!(shows_address("http://host/old", url));
+        assert!(shows_address("Docs (https://host/old)", url));
+        assert!(shows_address("See HTTP://HOST/old/ for details", url));
+        assert!(shows_address("Docs(https://host/old).", url));
+        assert!(shows_address(
+            "Docs (https://host/old!)",
+            "https://host/old!"
+        ));
+        assert!(!shows_address("Docs (https://host/old!)", url));
+        assert!(!shows_address("https://host/old!", url));
+        assert!(!shows_address("https://other/page(https://host/old)", url));
+        assert!(!shows_address("Docs (https://otherhost/old)", url));
+        assert!(!shows_address("Docs (https://host/old?more)", url));
+        assert!(!shows_address("Docs (https://host/old#more)", url));
+        assert!(!shows_address("Docs (https://host/old.html)", url));
+    }
+
+    #[test]
     fn only_web_addresses_count() {
         assert!(!shows_address("guide.md", "Guide.md"));
         assert!(!shows_address("guide.md", "guide.md"));
@@ -784,11 +827,8 @@ mod tests {
         let url = "https://docs.example/old";
         let source = format!("See x__.\n\n.. __: {url}\n\n").repeat(20_000);
         let page = Page::new(&source, true);
-        for (at, _) in source.match_indices(url) {
-            assert_eq!(
-                page.doubt_of_place(&source, &(at..at + url.len()), true),
-                None
-            );
+        for link in crate::extract::rst(&source) {
+            assert_eq!(page.doubt_of_place(&source, &link, true), None);
         }
         assert_eq!(page.rst_shown.lock().unwrap().len(), 1);
     }
@@ -800,9 +840,8 @@ mod tests {
             ("https://a.example/b|c", false),
         ] {
             let source = format!("See [x](<{url}>) here.\n");
-            let at = source.find(url).unwrap();
-            let doubt =
-                Page::new(&source, false).doubt_of_place(&source, &(at..at + url.len()), false);
+            let link = crate::extract::markdown(&source).pop().unwrap();
+            let doubt = Page::new(&source, false).doubt_of_place(&source, &link, false);
             assert_eq!(doubt.is_none(), plain, "{url}: {doubt:?}");
         }
     }
