@@ -818,18 +818,20 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
     for page in pages {
         let why = match tree.place(&page) {
             Place::Unknown(why) => why.into(),
-            // Only a page with this exact name inside the site counts.
-            Place::At(real) if real == page => match tree.is_file(&real) {
-                Ok(true) => {
-                    let name = page.strip_prefix(tree.root()).unwrap_or(&page);
-                    format!(
-                        "file not found, but it may be the address of {} on the site",
-                        name.display()
-                    )
+            // On case-insensitive disks a symlink may match different capitalization.
+            Place::At(real) if real == page || tree.is_linked(tree.root(), &page) => {
+                match tree.is_file(&real) {
+                    Ok(true) => {
+                        let name = page.strip_prefix(tree.root()).unwrap_or(&page);
+                        format!(
+                            "file not found, but it may be the address of {} on the site",
+                            name.display()
+                        )
+                    }
+                    Ok(false) => continue,
+                    Err(_) => "cannot tell whether the target is a file".into(),
                 }
-                Ok(false) => continue,
-                Err(_) => "cannot tell whether the target is a file".into(),
-            },
+            }
             Place::At(_) | Place::Missing | Place::Outside => continue,
         };
         return Some(Verdict::Unverified(why));
