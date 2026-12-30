@@ -384,7 +384,7 @@ fn highlighted(source: &str, samples: &[Range<usize>]) -> (Vec<Range<usize>>, Op
 }
 
 /// Whether one of the ranges, which are in order, has `at` in it.
-fn within(ranges: &[Range<usize>], at: usize) -> bool {
+pub(crate) fn within(ranges: &[Range<usize>], at: usize) -> bool {
     let next = ranges.partition_point(|range| range.end <= at);
     ranges.get(next).is_some_and(|range| range.start <= at)
 }
@@ -1660,7 +1660,11 @@ fn bare_urls(
             let escaped = next == Some('\\') && !second.is_whitespace();
             let quoted = matches!(next, Some('"' | '\'')) && next == before && !more;
             let cell = end == rest.len() && next == Some('|');
-            !escaped && !matches!(next, Some('<' | '{' | '>')) && (quoted || cell || is_end(after))
+            // A reST role can follow the closing backtick without a space.
+            let role = signs == RST_END && after.starts_with("`:");
+            !escaped
+                && !matches!(next, Some('<' | '{' | '>'))
+                && (quoted || cell || role || is_end(after))
         };
         let url = if bracketed {
             &rest[..end]
