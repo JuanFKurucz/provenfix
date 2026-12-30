@@ -656,6 +656,44 @@ async fn redirects_into_private_space_are_blocked() {
 }
 
 #[tokio::test]
+async fn github_rename_requires_the_path_as_requested() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let renamed = ResponseTemplate::new(200)
+        .set_body_string(r#"{"full_name":"new/kit","default_branch":"main"}"#);
+    reply(&api, "/repos/old/tool", renamed).await;
+    // Even the wrong repository would confirm the proposed link with a 200.
+    reply(&web, "/new/live", ok()).await;
+    reply(&web, "/new/kit/live", ok()).await;
+    reply(&web, "/new/kit/blob/main/%C3%A9.md", ok()).await;
+    let options = Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        ..options()
+    };
+
+    for tail in [
+        "../live",
+        "%2e%2e/live",
+        "../../old/tool/live",
+        "docs/../live",
+        "docs//live",
+        r"docs\live",
+        "blob/main/é.md",
+    ] {
+        let old = format!("{}/old/tool/{tail}", web.uri());
+        let verdict = check_one(options.clone(), &old).await;
+        assert_eq!(verdict, Verdict::Broken(format!("{old} -> 404")));
+        assert!(api.received_requests().await.unwrap().is_empty(), "{old}");
+    }
+
+    let old = format!("{}/old/tool/live?raw=1#L3", web.uri());
+    match check_one(options, &old).await {
+        Verdict::Fix { new, .. } => assert_eq!(new, format!("{}/new/kit/live?raw=1#L3", web.uri())),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn github_rename_and_default_branch() {
     let (web, api) = (MockServer::start().await, MockServer::start().await);
     reply(&api, "/repos/old/tool", moved(301, "/repositories/7")).await;

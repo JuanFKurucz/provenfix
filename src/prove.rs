@@ -393,16 +393,20 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
     if url.origin() != net.options().github_web.origin() {
         return Ok(None);
     }
-    // Work on the written text so everything else stays byte for byte.
+    // Keep the written path for the edit. Compare the whole path because
+    // dot segments can leave a repository and come back to the same names.
     let Some(path_start) = raw
         .find("://")
-        .and_then(|i| raw[i + 3..].find('/').map(|j| i + 3 + j + 1))
+        .and_then(|i| raw[i + 3..].find(['/', '\\', '?', '#']).map(|j| i + 3 + j))
     else {
         return Ok(None);
     };
     let (prefix, tail) = raw.split_at(path_start);
     let (path, suffix) = tail.split_at(tail.find(['?', '#']).unwrap_or(tail.len()));
-    let mut parts: Vec<&str> = path.split('/').collect();
+    if path != url.path() || path.contains("//") {
+        return Ok(None);
+    }
+    let mut parts: Vec<&str> = path.split('/').skip(1).collect();
     if parts.len() < 2 || !plain_segment(parts[0]) || !plain_segment(parts[1]) {
         return Ok(None);
     }
@@ -446,11 +450,15 @@ async fn github(net: &Net, raw: &str, url: &Url) -> Result<Option<Verdict>, Stri
     if evidence.is_empty() {
         return Ok(None);
     }
-    let new = format!("{prefix}{}{suffix}", parts.join("/"));
+    let path = format!("/{}", parts.join("/"));
+    let new = format!("{prefix}{path}{suffix}");
     if !is_safe_url(&new) {
         return Ok(None);
     }
     let target = Url::parse(&new).map_err(|e| e.to_string())?;
+    if target.path() != path {
+        return Ok(None);
+    }
     let answer = net.follow(Method::GET, &target).await;
     match answer.and_then(Chain::settled) {
         Ok(chain) if chain.hops.is_empty() && chain.status() == 200 => {
