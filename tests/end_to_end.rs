@@ -156,6 +156,31 @@ async fn a_permanent_redirect_off_site_leaves_the_link_alone() {
 }
 
 #[tokio::test]
+async fn an_explicit_rst_target_keeps_its_trailing_underscore() {
+    let server = MockServer::start().await;
+    reply(&server, "/guide_", moved(301, "/guide_/")).await;
+    reply(&server, "/guide_/", ok()).await;
+    reply(&server, "/more", ok()).await;
+    let base = server.uri();
+    let page = format!(".. _guide: {base}/guide_\n\nSee {base}/more.\n");
+    let dir = tree(&[("a.rst", &page)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().any(|r| r.url.path() == "/guide_"));
+
+    fix::write(dir.path(), &fix::changes(&report)).unwrap();
+    let after = fs::read_to_string(dir.path().join("a.rst")).unwrap();
+    assert_eq!(
+        after,
+        format!(".. _guide: {base}/guide_/\n\nSee {base}/more.\n")
+    );
+    let links = provenfix::extract::rst(&after);
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].url, format!("{base}/guide_/"));
+    assert_eq!(links[1].url, format!("{base}/more"));
+}
+
+#[tokio::test]
 async fn permanent_redirect_fragment_yields_no_patch() {
     let server = MockServer::start().await;
     Mock::given(method("HEAD"))
@@ -1035,6 +1060,27 @@ async fn local_links_and_minimal_edits() {
 }
 
 #[tokio::test]
+async fn literal_user_content_anchors_and_aliases_need_no_repair() {
+    let page = "# User Content Install\n\n## Usage\n\n\
+                [a](#user-content-install) [b](#user-content-user-content-install)\n\
+                [c](#user-content-usage) [d](#usage)\n";
+    let dir = tree(&[("a.md", page)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.links, 4);
+    assert!(report.findings.is_empty(), "{}", report.render());
+
+    fs::write(dir.path().join("b.md"), "[x](a.md#User_Content_Install)\n").unwrap();
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 1, "{}", report.render());
+    let finding = &report.findings[0];
+    let Verdict::Fix { new, .. } = &finding.verdict else {
+        panic!("{finding:?}");
+    };
+    assert_ne!(new, &finding.url);
+    assert_eq!(new, "a.md#user-content-install");
+}
+
+#[tokio::test]
 async fn only_a_valid_path_can_prove_a_repair() {
     let page = "[x](%FF.md#Set_up) [y](caf%C3%A9.md#Set_up)\n";
     let dir = tree(&[
@@ -1821,6 +1867,28 @@ async fn a_link_to_one_of_two_files_is_broken_only_if_both_are() {
         );
         assert!(!matches!(verdict, Verdict::Fix { .. }));
     }
+}
+
+#[tokio::test]
+async fn an_anchor_repair_needs_a_single_source() {
+    let dir = tree(&[
+        ("a.md", "[x](guide#Set_up)\n"),
+        ("guide.md", "## Set up\n"),
+        ("guide.mdx", "## Setup\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let text = report.render();
+    assert!(
+        text.contains("guide.md, and guide.mdx can also be the target"),
+        "{text}"
+    );
+    assert_eq!(fix::diff(&fix::changes(&report)), "");
+
+    fs::remove_file(dir.path().join("guide.mdx")).unwrap();
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1, "{}", report.render());
+    assert_eq!(changes[0].after, "[x](guide#set-up)\n");
 }
 
 #[tokio::test]
