@@ -798,16 +798,10 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
 
 const INDEX_NAMES: [&str; 3] = ["index", "_index", "README"];
 
-fn folder_address(file: &Path) -> Option<PathBuf> {
-    let stem = file.file_stem()?;
-    if INDEX_NAMES
+fn is_index(stem: &OsStr) -> bool {
+    INDEX_NAMES
         .iter()
         .any(|name| stem.eq_ignore_ascii_case(OsStr::new(name)))
-    {
-        Some(file.parent()?.to_owned())
-    } else {
-        Some(file.with_extension(""))
-    }
 }
 
 /// Why the address of a page on a site may still work. Many
@@ -816,7 +810,11 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
     if !cache.site(tree, file).found {
         return None;
     }
-    let address = folder_address(file)?;
+    let address = if is_index(file.file_stem()?) {
+        file.parent()?.to_owned()
+    } else {
+        file.with_extension("")
+    };
     let target = join_inside(tree.root(), &address, path)?;
     let mut pages = Vec::new();
     for extension in MARKDOWN {
@@ -865,26 +863,24 @@ fn page_candidates(target: &Path) -> Vec<PathBuf> {
 
 /// From /x/a/, ../b can open /x/b even when the file lookup found /b.md.
 /// This does not depend on finding the generator's settings.
-fn ambiguous_address(tree: &Tree<'_>, file: &Path, path: &str, source: &Path) -> bool {
+fn ambiguous_address(tree: &Tree<'_>, file: &Path, path: &str, found: &[PathBuf]) -> bool {
     if path.split(std::path::is_separator).any(|part| part == "..") {
         return true;
     }
-    let Some(base) = folder_address(file) else {
-        return true;
-    };
-    // Joining a relative URL at /x/a/ starts in x/a, but at /x/a it
-    // starts in x. For an index at /x the latter starts at the root.
+    let root = tree.root();
+    let folder = file.parent().unwrap_or(root);
+    let stem = file.file_stem().unwrap_or_default();
     let check = |base: &Path| {
-        join_inside(tree.root(), base, path)
-            .is_none_or(|target| another_source(tree, target, source))
+        join_inside(root, base, path).is_none_or(|target| another_source(tree, target, found))
     };
-    check(&base)
-        || (base != tree.root() && base.parent().is_some_and(check))
-        // Some sites also publish README and _index as ordinary pages.
-        || (file.parent() == Some(&base) && check(&file.with_extension("")))
+    // /x/a and /x/ both start in x. /x/a/ starts in x/a, and /x one level up.
+    // README and _index can also be ordinary pages.
+    check(folder)
+        || (stem != "index" && check(&file.with_extension("")))
+        || (folder != root && is_index(stem) && folder.parent().is_some_and(check))
 }
 
-fn another_source(tree: &Tree<'_>, mut target: PathBuf, source: &Path) -> bool {
+fn another_source(tree: &Tree<'_>, mut target: PathBuf, found: &[PathBuf]) -> bool {
     // Strip the output name after joining: even a lone index.html names
     // a folder, in that case the one showing the page with the link.
     if has_extension(&target, &["html"]) {
@@ -896,43 +892,43 @@ fn another_source(tree: &Tree<'_>, mut target: PathBuf, source: &Path) -> bool {
     {
         target.pop();
     }
-    let other_index = |entry: &OsStr| {
-        target.join(entry) != source
-            && INDEX_NAMES
-                .iter()
-                .any(|index| same_name(entry, OsStr::new(index)))
-    };
-    if target == tree.root() {
-        return any_name(tree, &target, other_index);
-    }
-    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+    // Compare resolved paths just as local does, even through a symlink.
+    let other = |page: &Path| !matches!(tree.place(page), Place::At(real) if found.contains(&real));
+    // Both b.html and b/index.html can name b.* or an index in b/.
+    // A directory holding a known index is not itself another source.
+    let mut known_index = false;
+    if any_name(tree, &target, |entry| {
+        let index = INDEX_NAMES.iter().any(|i| same_name(entry, OsStr::new(i)));
+        known_index |= index;
+        index && other(&target.join(entry))
+    }) {
         return true;
+    }
+    let Ok(relative) = target.strip_prefix(tree.root()) else {
+        return true;
+    };
+    let mut parts = relative.iter();
+    let Some(name) = parts.next_back() else {
+        return false; // At the root only the indexes can match.
     };
     // A site may lowercase every component. Follow a unique spelling and
     // stop if two directories would have the same address.
-    let Ok(parts) = parent.strip_prefix(tree.root()) else {
-        return true;
-    };
     let mut folder = tree.root().to_owned();
     for part in parts {
-        let mut found = None;
+        let mut spelling = None;
         if any_name(tree, &folder, |entry| {
-            entry.eq_ignore_ascii_case(part) && found.replace(entry.to_owned()).is_some()
+            entry.eq_ignore_ascii_case(part) && spelling.replace(entry.to_owned()).is_some()
         }) {
             return true;
         }
-        let Some(actual) = found else {
+        let Some(actual) = spelling else {
             return false;
         };
         folder.push(actual);
     }
-    // b.html and b/index.html can both come from b.* or a page in b/.
-    // If the lookup itself found b/index.md, check inside b/ for another
-    // index instead of counting that directory as a second source.
-    let inside = source.parent() == Some(&target);
     any_name(tree, &folder, |entry| {
-        same_name(entry, name) && folder.join(entry) != source && !(inside && entry == name)
-    }) || (inside && any_name(tree, &target, other_index))
+        same_name(entry, name) && !(known_index && entry == name) && other(&folder.join(entry))
+    })
 }
 
 // Even extensions we cannot read count. Keep dots in names such as v1.2.
@@ -1107,7 +1103,7 @@ fn local(
         name.to_string_lossy().into_owned()
     };
     let site_address =
-        !rooted && (directory || (inferred && ambiguous_address(tree, file, &path, &real)));
+        !rooted && (directory || (inferred && ambiguous_address(tree, file, &path, &found)));
     if mkdocs || site_address {
         let site = if mkdocs { "with MkDocs" } else { "on the site" };
         let why = format!(
