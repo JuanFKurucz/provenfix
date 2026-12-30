@@ -568,6 +568,11 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.md", "UNCERTAIN", "See <URL> here.\n"),
         ("a.md", "UNCERTAIN", "![x](URL)\n"),
         ("a.mdx", "UNCERTAIN", "export const x = {\n\n[x](URL)\n"),
+        (
+            "a.mdx",
+            "UNVERIFIED",
+            "```a```\n\nexport const a = \"[x](URL)\"\n",
+        ),
         ("a.rst", "FIX", "See URL here.\n"),
         ("a.rst", "FIX", "See `x <URL>`_ here.\n"),
         ("a.rst", "FIX", ".. _x: URL\n"),
