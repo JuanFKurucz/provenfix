@@ -1953,8 +1953,213 @@ async fn directory_urls_can_point_to_another_page_without_known_mkdocs_settings(
 }
 
 #[tokio::test]
+async fn repairs_agree_with_published_addresses() {
+    // A tiny site manifest. Publish aliases *from* the assigned addresses.
+    // Keep every owner of a URL, including the page containing the links.
+    type Page<'a> = (&'a str, &'a str); // file, public path ("" for the site root)
+    fn publish<'a>(pages: &[Page<'a>]) -> std::collections::HashMap<String, Vec<&'a str>> {
+        let mut site = std::collections::HashMap::<_, Vec<_>>::new();
+        for &(file, address) in pages {
+            for suffix in [
+                "",
+                "/",
+                ".html",
+                ".html/",
+                "/index",
+                "/index/",
+                "/index.html",
+                "/index.html/",
+            ] {
+                site.entry(format!("{address}{suffix}"))
+                    .or_default()
+                    .push(file);
+            }
+        }
+        site
+    }
+
+    async fn check(
+        page: Page<'_>,
+        target: Page<'_>,
+        rival: Option<Page<'_>>,
+        stem: &str,
+        errors: &mut Vec<String>,
+    ) -> (usize, usize, usize) {
+        // Positive controls, separate from the site lookup below. Each has
+        // four spellings, with and without "./" and ".html". Leave out the
+        // disputed nested index linked from x/index.md itself.
+        let control = rival.is_none()
+            && match stem {
+                "b" | "b/index" | "v1.2" | "v1.2/index" | "c/b" | "c/b/index" => true,
+                "index" => page == target,
+                "index/index" => page.0 != "x/index.md",
+                _ => false,
+            };
+        let mut links = Vec::new();
+        for start in ["", "./"] {
+            for tail in ["", "/", ".html", ".html/", ".md"] {
+                let required = tail == ".md" || (control && matches!(tail, "" | ".html"));
+                links.push((format!("{start}{stem}{tail}#set_up"), required));
+            }
+        }
+        if stem == "index" {
+            links.push((".#set_up".into(), false));
+        }
+
+        // Only the file used for a repair lacks the original anchor.
+        let mut text: String = links
+            .iter()
+            .map(|(url, _)| format!("[x]({url})\n"))
+            .collect();
+        let mut pages = vec![page];
+        let mut files = Vec::new();
+        let anchor = "<a id=\"set_up\"></a>\n";
+        if page == target {
+            text.push_str("\n## Set up\n");
+        } else {
+            text.push('\n');
+            text.push_str(anchor);
+            pages.push(target);
+            files.push((target.0, "## Set up\n"));
+        }
+        if let Some(other) = rival {
+            pages.push(other);
+            files.push((other.0, anchor));
+        }
+        files.push((page.0, text.as_str()));
+        let dir = tree(&files);
+        let report = run(dir.path(), options()).await.unwrap();
+        if report.links != links.len() {
+            errors.push(format!(
+                "{pages:?} {stem}: read {} of {} links",
+                report.links,
+                links.len()
+            ));
+        }
+
+        let site = publish(&pages);
+        let bases =
+            ["/", ""].map(|end| Url::parse(&format!("https://site.test{}{end}", page.1)).unwrap());
+        let (mut inferred, mut exact) = (0, 0);
+        for (url, required) in &links {
+            let answers = bases.each_ref().map(|base| {
+                let result = base.join(url).unwrap();
+                let owners = site
+                    .get(result.path())
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                (base.path(), result, owners)
+            });
+            let finding = report.findings.iter().find(|f| f.url == *url);
+            let path = url.split_once('#').unwrap().0;
+            if let Some(Verdict::Fix { new, evidence }) = finding.map(|f| &f.verdict) {
+                if path.ends_with(".md") {
+                    exact += 1;
+                } else {
+                    inferred += 1;
+                }
+                if !evidence
+                    .replace('\\', "/")
+                    .starts_with(&format!("{} ", target.0))
+                    || *new != format!("{path}#set-up")
+                    || answers
+                        .iter()
+                        .any(|(_, _, owners)| owners.iter().any(|&owner| owner != target.0))
+                {
+                    errors.push(format!("{pages:?} {url}: {evidence} -> {new}, {answers:?}"));
+                }
+            } else if *required {
+                errors.push(format!(
+                    "{pages:?} {url}: missing repair, {finding:?}, {answers:?}"
+                ));
+            }
+        }
+        (links.len(), inferred, exact)
+    }
+
+    let mut errors = Vec::new();
+    let (mut cases, mut inferred, mut exact) = (0, 0, 0);
+    // Each row assigns public paths explicitly, independently of the file lookup.
+    // The last row has a real directory called index, with its own landing page.
+    for (name, child, sibling, top) in [
+        ("b", "/x/a/b", "/x/b", "/b"),
+        ("b/index", "/x/a/b", "/x/b", "/b"),
+        ("v1.2", "/x/a/v1.2", "/x/v1.2", "/v1.2"),
+        ("v1.2/index", "/x/a/v1.2", "/x/v1.2", "/v1.2"),
+        ("c/b", "/x/a/c/b", "/x/c/b", "/c/b"),
+        ("c/b/index", "/x/a/c/b", "/x/c/b", "/c/b"),
+        ("index", "/x/a", "/x", ""),
+        ("index/index", "/x/a/index", "/x/index", "/index"),
+    ] {
+        for (page, nearby) in [
+            (("x/a.md", "/x/a"), [child, sibling]),
+            (("x/index.md", "/x"), [sibling, top]),
+            (("x/_index.md", "/x"), [sibling, top]),
+            (("x/README.md", "/x"), [sibling, top]),
+        ] {
+            for (prefix, dir, address, locations) in [
+                ("", "x/", sibling, nearby),
+                ("../", "", top, [sibling, top]),
+            ] {
+                let source = format!("{dir}{name}.md");
+                let stem = format!("{prefix}{name}");
+                let mut rivals = vec![None];
+                for at in locations {
+                    let folder = at.trim_start_matches('/');
+                    if !folder.is_empty() && name != "index/index" {
+                        let (parent, leaf) = at.rsplit_once('/').unwrap();
+                        let upper = leaf.to_ascii_uppercase();
+                        rivals.extend([
+                            Some((format!("{folder}.md"), at)),
+                            Some((format!("{folder}.adoc"), at)),
+                            Some((
+                                format!("{parent}/{upper}.njk")
+                                    .trim_start_matches('/')
+                                    .to_owned(),
+                                at,
+                            )),
+                        ]);
+                    }
+                    for file in ["index.md", "_index.md", "README.md"] {
+                        rivals.push(Some((
+                            format!("{folder}/{file}")
+                                .trim_start_matches('/')
+                                .to_owned(),
+                            at,
+                        )));
+                    }
+                }
+                for rival in &rivals {
+                    if rival
+                        .as_ref()
+                        .is_some_and(|(file, _)| file == page.0 || file == &source)
+                    {
+                        continue;
+                    }
+                    let other = rival.as_ref().map(|(file, at)| (file.as_str(), *at));
+                    let (count, fixed, direct) =
+                        check(page, (&source, address), other, &stem, &mut errors).await;
+                    cases += count;
+                    inferred += fixed;
+                    exact += direct;
+                }
+            }
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "{} mismatches in {cases} cases, {inferred} inferred and {exact} exact repairs:\n{}",
+        errors.len(),
+        errors.join("\n")
+    );
+    // 693 trees with ten links each, plus 36 links to ".". Exact source
+    // links must never hide a regression that refuses all inferred repairs.
+    assert_eq!((cases, inferred, exact), (6_966, 112, 1_386));
+}
+
+#[tokio::test]
 async fn a_site_address_can_also_name_a_child_of_the_published_page() {
-    for (path, source, published) in [
+    let children = [
         ("../b", "b.md", "x/b.md"),
         ("%2E%2E/b?q=1", "b.md", "x/b.md"),
         ("../b/index.html", "b/index.md", "x/b.md"),
@@ -1963,6 +2168,7 @@ async fn a_site_address_can_also_name_a_child_of_the_published_page() {
         ("../b.md/", "b.md", "x/b.md/index.md"),
         ("b.md/.", "x/b.md", "x/a/b.md/index.md"),
         ("./b", "x/b.md", "x/a/b.md"),
+        ("./b", "x/b.md", "x/a/B.md"),
         ("./b", "x/b.md", "x/a/b.astro"),
         ("./b", "x/b.md", "x/a/b.mkd"),
         ("./b", "x/b.md", "x/a/b.html"),
@@ -1979,6 +2185,7 @@ async fn a_site_address_can_also_name_a_child_of_the_published_page() {
         ("./b/index", "x/b/index.md", "x/a/b.ipynb"),
         ("./b/index", "x/b/index.md", "x/a/b/README.njk"),
         ("./c/b", "x/c/b.md", "x/a/c/b.njk"),
+        ("./c/b", "x/c/b.md", "x/a/C/b.md"),
         ("./b.html", "x/b.md", "x/a/b.md"),
         ("./b.html", "x/b.md", "x/a/b/index.md"),
         ("./b/index.html", "x/b/index.md", "x/a/b/index.md"),
@@ -1988,9 +2195,19 @@ async fn a_site_address_can_also_name_a_child_of_the_published_page() {
         ("./v1.2", "x/v1.2.md", "x/a/v1.2/index.md"),
         ("./v1.2.html", "x/v1.2.md", "x/a/v1.2.md"),
         ("./c/b/index.html", "x/c/b/index.md", "x/a/c/b.adoc"),
-    ] {
+    ];
+    for (page, path, source, published) in children
+        .into_iter()
+        .map(|(link, source, child)| ("x/a.md", link, source, child))
+        .chain([
+            ("x/a.md", "./b/index.html", "x/b/index.md", "x/b.md"),
+            ("x/index.md", "./b.html", "x/b.md", "b.md"),
+            ("x/README.md", "./b", "x/b.md", "x/README/b.md"),
+            ("x/_index.md", "./b", "x/b.md", "x/_index/b.md"),
+        ])
+    {
         let dir = tree(&[
-            ("x/a.md", &format!("[x]({path}#set_up)\n")),
+            (page, &format!("[x]({path}#set_up)\n")),
             (source, "## Set up\n"),
             (published, "<a id=\"set_up\"></a>\n"),
         ]);
@@ -2023,7 +2240,7 @@ async fn a_site_address_can_also_name_a_child_of_the_published_page() {
         fs::remove_file(dir.path().join(published)).unwrap();
         let text = command(env!("CARGO_BIN_EXE_provenfix"), &["check", "--staged"]);
         assert!(
-            text.contains("UNVERIFIED x/a.md:1"),
+            text.contains(&format!("UNVERIFIED {page}:1")),
             "{path} {published}: {text}"
         );
         assert!(!text.contains("#set-up"), "{path} {published}: {text}");
