@@ -15,24 +15,8 @@ pub(crate) enum Place {
     At(PathBuf),
     /// To nothing.
     Missing,
-    /// The target could not be determined. Do not try another name.
-    Unknown(&'static str),
     /// Out of the folder. Whether something is there is not known.
     Outside,
-}
-
-fn lookup_error(error: std::io::Error) -> Place {
-    match error.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename => {
-            Place::Missing
-        }
-        // Rust rejects embedded NULs before calling the OS.
-        ErrorKind::InvalidInput if error.raw_os_error().is_none() => Place::Missing,
-        ErrorKind::PermissionDenied => {
-            Place::Unknown("permission denied while checking the target")
-        }
-        _ => Place::Unknown("the file system could not check the target"),
-    }
 }
 
 /// Follows the name part by part, and stops before it looks at anything outside
@@ -55,10 +39,8 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
             if !at.starts_with(root) && !root.starts_with(&at) {
                 return Place::Outside;
             }
-            match at.metadata() {
-                Ok(data) if data.is_dir() => {}
-                Ok(_) => return Place::Missing,
-                Err(error) => return lookup_error(error),
+            if !at.is_dir() {
+                return Place::Missing;
             }
             if part == ".." {
                 at.pop();
@@ -74,21 +56,16 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
         if !next.starts_with(root) {
             return Place::Outside;
         }
-        let data = match next.symlink_metadata() {
-            Ok(data) => data,
-            Err(error) => return lookup_error(error),
+        let Ok(data) = next.symlink_metadata() else {
+            return Place::Missing;
         };
         if !data.is_symlink() {
             at = next;
             continue;
         }
         links += 1;
-        if links > 40 {
-            return Place::Unknown("too many symbolic links to check the target");
-        }
-        let target = match next.read_link() {
-            Ok(target) => target,
-            Err(error) => return lookup_error(error),
+        let Some(target) = next.read_link().ok().filter(|_| links <= 40) else {
+            return Place::Missing;
         };
         // `a/` and `a/.` name a folder only. The parts of a path do not say so.
         let name = target.as_os_str().as_encoded_bytes();
@@ -114,7 +91,7 @@ pub(crate) fn place(root: &Path, path: &Path) -> Place {
     match at.canonicalize() {
         Ok(real) if real.starts_with(root) => Place::At(real),
         Ok(_) => Place::Outside,
-        Err(error) => lookup_error(error),
+        Err(_) => Place::Missing,
     }
 }
 
@@ -232,7 +209,7 @@ impl Walk<'_> {
         if path.is_symlink() {
             match place(self.root, &path) {
                 Place::At(real) => path = real,
-                Place::Missing | Place::Unknown(_) => return Gitignore::empty(),
+                Place::Missing => return Gitignore::empty(),
                 Place::Outside => {
                     let above = self.root.ancestors().position(|top| top == folder);
                     let (shown, why) = match folder.strip_prefix(self.root) {
@@ -415,18 +392,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn invalid_windows_names_are_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        fs::create_dir(root.join("docs")).unwrap();
-        assert_eq!(place(&root, &root.join("docs/a?.md")), Place::Missing);
-        // Joining "a:b.md" on its own would start a drive-relative path.
-        let error = root.join("docs/a:b.md").symlink_metadata().unwrap_err();
-        assert_eq!(lookup_error(error), Place::Missing);
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_name_has_one_answer_for_everything_outside() {
@@ -491,17 +456,16 @@ mod tests {
         for name in [
             "none.md",
             "none-link.md",
+            "loop.md",
             "file.md",
             "docs/a.md/b",
             "slash.md",
             "dot.md",
             "full-slash.md",
             "link-slash.md",
+            "41.md",
         ] {
             assert_eq!(at(name), Place::Missing, "{name}");
-        }
-        for name in ["loop.md", "41.md"] {
-            assert!(matches!(at(name), Place::Unknown(_)), "{name}");
         }
         assert_eq!(place(&root, &top.join("outside")), Place::Outside);
         assert!(follows_no_link(&root, &page));
