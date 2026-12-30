@@ -640,8 +640,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 struct Site {
     /// A site generator builds it.
     found: bool,
-    /// MkDocs may publish a.md at a/ instead of a.html.
-    mkdocs_directory_urls: bool,
+    /// A MkDocs configuration applies to the page.
+    mkdocs: bool,
     /// The generator has its own rules for anchors.
     other: bool,
     /// The settings change the anchors.
@@ -649,37 +649,6 @@ struct Site {
     sphinx: bool,
     /// It may be Hexo.
     hexo: bool,
-}
-
-/// Only a single, plain top-level false opts out of MkDocs' default.
-fn directory_urls_off(text: &str) -> bool {
-    let mut lines = text.lines().filter(|line| {
-        let line = line.trim_start();
-        !line.is_empty() && !line.starts_with('#')
-    });
-    let setting = |line: &&str| {
-        line.split_once(':').is_some_and(|(key, _)| {
-            matches!(
-                key.trim_end(),
-                "use_directory_urls" | "'use_directory_urls'" | "\"use_directory_urls\""
-            )
-        })
-    };
-    let Some((_, value)) = lines.find(setting).and_then(|line| line.split_once(':')) else {
-        return false;
-    };
-    // Even in column one this could be inside a flow mapping or a longer
-    // value. The next line must start a new key or end the document.
-    let mut rest = lines.peekable();
-    let mut words = value.split_ascii_whitespace();
-    value.starts_with([' ', '\t'])
-        && matches!(words.next(), Some("false" | "False" | "FALSE"))
-        && words.next().is_none_or(|word| word.starts_with('#'))
-        && rest.peek().is_none_or(|line| {
-            line.trim_end() == "..."
-                || (!line.starts_with([' ', '\t', ',', '}']) && line.contains(':'))
-        })
-        && !rest.any(|line| setting(&line))
 }
 
 /// The settings are looked for from the page up to the top of the repository, at
@@ -748,11 +717,12 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
             let mkdocs = matches!(*name, "mkdocs.yml" | "mkdocs.yaml");
             if tree.is_linked(folder, &path) {
                 site.custom = true;
-                site.mkdocs_directory_urls |= mkdocs;
+                site.mkdocs |= mkdocs;
                 continue;
             }
             if tree.has(folder, &path) {
                 site.found = true;
+                site.mkdocs |= mkdocs;
                 site.other |= CONFIG.contains(name);
                 site.sphinx |= *name == "conf.py";
                 // Jekyll has a file with the same name. These are its keys only.
@@ -771,10 +741,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
                             .any(|line| JEKYLL.iter().any(|key| line.starts_with(key)))
                     });
                 // Settings that cannot be read may say anything.
-                let settings = tree.read(&path);
-                site.mkdocs_directory_urls |=
-                    mkdocs && !settings.as_ref().is_ok_and(|text| directory_urls_off(text));
-                site.custom |= settings.map_or(true, |text| {
+                site.custom |= tree.read(&path).map_or(true, |text| {
                     text.lines().any(|line| {
                         // The search of a theme has a pattern in brackets.
                         let pattern = |(_, value): (&str, &str)| {
@@ -950,7 +917,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
     let last = path.rsplit(std::path::is_separator).next();
     let site_address = !path.is_empty()
         && (target != real || matches!(last, Some("" | "." | "..")))
-        && cache.site(tree, file).mkdocs_directory_urls;
+        && cache.site(tree, file).mkdocs;
     let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
         let mut anchors = if has_extension(&real, &["mdx"]) {
@@ -974,7 +941,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
     };
     if site_address {
         return Verdict::Unverified(format!(
-            "with MkDocs directory URLs this link may open a page other than {}",
+            "with MkDocs this link may open a page other than {}",
             name(&real)
         ));
     }
