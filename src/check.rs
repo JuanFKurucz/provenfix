@@ -10,7 +10,7 @@ use percent_encoding::percent_decode_str;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -268,6 +268,30 @@ impl Tree<'_> {
             Self::Disk(_) => path.is_file(),
             Self::Index(index) => index.is_file(path),
         }
+    }
+
+    /// Use the actual names so a mixed-case ReadMe.md is an index too.
+    fn index_pages(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
+        if let Self::Index(index) = self {
+            return Ok(index.index_pages.get(folder).cloned().unwrap_or_default());
+        }
+        let mut pages = Vec::new();
+        if follows_no_link(self.root(), folder) {
+            let entries = match folder.read_dir() {
+                Ok(entries) => entries,
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    return Ok(pages);
+                }
+                Err(e) => return Err(e),
+            };
+            for entry in entries {
+                let page = entry?.path();
+                if is_index_page(&page) && self.has(self.root(), &page) {
+                    pages.push(page);
+                }
+            }
+        }
+        Ok(pages)
     }
 
     fn read(&self, path: &Path) -> Result<String, String> {
@@ -789,24 +813,85 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     site
 }
 
-/// The page that `path` leads to from the address of `file` on a site. Many
-/// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
-fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str) -> Option<PathBuf> {
-    let address = |file: &Path| match file.file_stem()?.to_str()? {
-        "index" | "_index" | "README" => file.parent().map(Path::to_owned),
-        _ => Some(file.with_extension("")),
-    };
-    let target = join_inside(tree.root(), &address(file)?, path)?;
-    let mut pages = Vec::new();
+/// Documentation generators let links omit the extension or name the output.
+fn source_names(target: &Path) -> Vec<PathBuf> {
+    let mut names = vec![target.to_owned()];
     for extension in MARKDOWN {
-        let mut page = target.clone().into_os_string();
-        page.push(format!(".{extension}"));
-        pages.push(page.into());
-        for index in ["index", "_index", "README"] {
-            pages.push(target.join(format!("{index}.{extension}")));
+        let mut appended = target.as_os_str().to_owned();
+        appended.push(format!(".{extension}"));
+        names.push(appended.into());
+        if has_extension(target, &["html"]) {
+            names.push(target.with_extension(extension));
         }
     }
-    pages.into_iter().find(|page| tree.has(tree.root(), page))
+    names
+}
+
+fn index_name(file: &Path) -> bool {
+    file.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| matches!(s, "index" | "_index") || s.eq_ignore_ascii_case("README"))
+}
+
+fn is_index_page(file: &Path) -> bool {
+    has_extension(file, &MARKDOWN) && index_name(file)
+}
+
+/// A page other than the source match that the published address may open.
+/// Many generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
+fn page_of_address(
+    tree: &Tree<'_>,
+    file: &Path,
+    path: &str,
+    source: Option<&Path>,
+) -> io::Result<Option<PathBuf>> {
+    let root = tree.root();
+    let address = if index_name(file) || file.file_stem().is_some_and(|s| s == "..") {
+        file.parent().unwrap_or(root).to_owned()
+    } else {
+        file.with_extension("")
+    };
+    let Some(target) = join_inside(root, &address, path) else {
+        return Ok(None);
+    };
+    let mut pages = source_names(&target);
+    let mut folders = vec![target.clone()];
+    if has_extension(&target, &["html", "htm"]) {
+        // Only consider .htm as an alternative, never as proof for a repair.
+        if has_extension(&target, &["htm"]) {
+            pages.extend(MARKDOWN.map(|ext| target.with_extension(ext)));
+        }
+        let name = target.file_stem().and_then(|s| s.to_str());
+        if name.is_some_and(|s| s.eq_ignore_ascii_case("index")) {
+            // Both b.md and b/README.md can be published at b/index.html.
+            let folder = target.parent().unwrap_or(root);
+            pages.extend(source_names(folder));
+            folders.push(folder.to_owned());
+        } else if !matches!(name, Some("." | "..")) {
+            folders.push(target.with_extension(""));
+        }
+    }
+    for page in pages {
+        if has_extension(&page, &MARKDOWN)
+            && !tree.is_linked(root, &page)
+            && let Place::At(real) = tree.place(&page)
+            && Some(real.as_path()) != source
+            && tree.is_file(&real)
+        {
+            return Ok(Some(real));
+        }
+    }
+    for folder in folders {
+        let indexes = tree.index_pages(&folder)?;
+        if let Some(page) = indexes
+            .into_iter()
+            .filter(|p| Some(p.as_path()) != source)
+            .min()
+        {
+            return Ok(Some(page));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
@@ -851,16 +936,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         }
     };
 
-    // Documentation generators let links omit the extension or name the output.
-    let mut candidates = vec![target.clone()];
-    for extension in MARKDOWN {
-        let mut appended = target.clone().into_os_string();
-        appended.push(format!(".{extension}"));
-        candidates.push(appended.into());
-        if has_extension(&target, &["html"]) {
-            candidates.push(target.with_extension(extension));
-        }
-    }
+    let candidates = source_names(&target);
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in &candidates {
@@ -896,9 +972,12 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
-        } else if let Some(page) = page_of_address(tree, file, &path)
+        } else if let Some(page) = page_of_address(tree, file, &path, None).transpose()
             && cache.site(tree, file).found
         {
+            let Ok(page) = page else {
+                return Verdict::Unverified("the site directory cannot be read".into());
+            };
             Verdict::Unverified(format!(
                 "file not found, but it may be the address of {} on the site",
                 page.strip_prefix(root).unwrap_or(&page).display()
@@ -1039,10 +1118,12 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             // source file link starts at the folder of the source as usual.
             if !path.is_empty()
                 && !is_document(&target)
-                && let Some(page) = page_of_address(tree, file, &path)
-                && page != real
                 && cache.site(tree, file).directory_urls
+                && let Some(page) = page_of_address(tree, file, &path, Some(&real)).transpose()
             {
+                let Ok(page) = page else {
+                    return Verdict::Unverified("the site directory cannot be read".into());
+                };
                 return Verdict::Unverified(format!(
                     "the site address may open {} instead of {name}",
                     page.strip_prefix(root).unwrap_or(&page).display()

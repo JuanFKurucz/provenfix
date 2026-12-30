@@ -126,6 +126,7 @@ pub(super) struct Index {
     // An executable-bit change counts as a staged change even with the same blob.
     files: HashMap<PathBuf, (String, bool)>,
     directories: HashSet<PathBuf>,
+    pub(super) index_pages: HashMap<PathBuf, Vec<PathBuf>>,
     /// Symbolic links and submodules.
     others: HashSet<PathBuf>,
     reader: RefCell<Option<Batch>>,
@@ -155,6 +156,7 @@ impl Index {
     fn parse(entries: &[u8], committed: bool) -> Result<Self, Error> {
         let mut files = HashMap::new();
         let mut directories = HashSet::new();
+        let mut index_pages = HashMap::<PathBuf, Vec<PathBuf>>::new();
         let mut others = HashSet::new();
         for record in entries.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             let tab = record
@@ -192,11 +194,20 @@ impl Index {
                 others.insert(file);
                 continue;
             }
+            if super::is_index_page(&file)
+                && let Some(folder) = file.parent()
+            {
+                index_pages
+                    .entry(folder.to_owned())
+                    .or_default()
+                    .push(file.clone());
+            }
             files.insert(file, (oid.to_owned(), mode == Some("100755")));
         }
         Ok(Self {
             files,
             directories,
+            index_pages,
             others,
             reader: RefCell::default(),
         })
