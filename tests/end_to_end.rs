@@ -1049,7 +1049,7 @@ async fn an_inaccessible_target_never_gives_way_to_another_file() {
 
     let private = root.join("private");
     let open = fs::metadata(&private).unwrap().permissions();
-    fs::set_permissions(&private, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
     let _restore = Restore(private, open);
     let Err(error) = root.join("private/g.md").symlink_metadata() else {
         return; // A privileged user can still look inside.
