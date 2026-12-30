@@ -91,8 +91,9 @@ pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
 }
 
 /// Check staged documents and newly broken local links from unchanged Markdown.
-/// Only links that resolved in HEAD qualify as incoming regressions. Neither
-/// snapshot consults the working copy, including for target anchors.
+/// Only links that resolved in HEAD qualify as incoming regressions. If the
+/// old target cannot be read, report the link as unverified. Neither snapshot
+/// consults the working copy, including for target anchors.
 pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let current = index::Index::load()?;
     let previous = index::Index::head()?;
@@ -337,20 +338,27 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = local(tree, &path, &link.url, link.editable, &mut cache);
-                let verdict = in_place(path.strip_prefix(root)?, verdict, &link);
-                if let Some(old) = baseline
-                    && (verdict == Verdict::Ok
-                        || local(old, &path, &link.url, false, &mut old_cache) != Verdict::Ok)
-                {
+                let verdict = local(tree, &path, &link.url, link.editable, &mut cache)
+                    .unwrap_or_else(Verdict::Unverified);
+                let mut verdict = in_place(path.strip_prefix(root)?, verdict, &link);
+                if verdict == Verdict::Ok {
                     continue;
                 }
-                if verdict != Verdict::Ok {
-                    let doubt = matches!(verdict, Verdict::Fix { .. })
-                        .then(|| page.get_or_init(|| Page::new(&source, is_rst)))
-                        .and_then(|page| page.doubt_of_place(&source, &link, is_rst));
-                    push(&mut report, &relative, line, link, verdict, doubt);
+                if let Some(old) = baseline {
+                    match local(old, &path, &link.url, false, &mut old_cache) {
+                        Ok(Verdict::Ok) => {}
+                        Ok(_) => continue,
+                        Err(_) => {
+                            verdict = Verdict::Unverified(
+                                "the state before the commit could not be read".into(),
+                            );
+                        }
+                    }
                 }
+                let doubt = matches!(verdict, Verdict::Fix { .. })
+                    .then(|| page.get_or_init(|| Page::new(&source, is_rst)))
+                    .and_then(|page| page.doubt_of_place(&source, &link, is_rst));
+                push(&mut report, &relative, line, link, verdict, doubt);
             }
         }
         if remote.is_some()
@@ -602,7 +610,7 @@ pub(crate) fn still_proven(
     cache: &mut Cache,
 ) -> bool {
     is_web(url)
-        || matches!(local(&Tree::Disk(root), file, url, true, cache), Verdict::Fix { new: now, .. } if now == new)
+        || matches!(local(&Tree::Disk(root), file, url, true, cache), Ok(Verdict::Fix { new: now, .. }) if now == new)
 }
 
 fn is_web(url: &str) -> bool {
@@ -816,8 +824,15 @@ fn is_part(file: &Path) -> bool {
         })
 }
 
-/// Checks a link to a file in the tree, including its heading anchor.
-fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Cache) -> Verdict {
+/// Only a failed target read is an error. A known limitation (such as a
+/// symlink in the index) is a verdict even when it leaves the link unverified.
+fn local(
+    tree: &Tree<'_>,
+    file: &Path,
+    url: &str,
+    editable: bool,
+    cache: &mut Cache,
+) -> Result<Verdict, String> {
     let root = tree.root();
     let (before, fragment) = match url.split_once('#') {
         Some((before, fragment)) => (before, Some(fragment)),
@@ -825,7 +840,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
     };
     let path = before.split('?').next().unwrap_or_default();
     let Ok(path) = percent_decode_str(path).decode_utf8() else {
-        return Verdict::Unverified("the decoded file name is not valid UTF-8".into());
+        return Ok(Verdict::Unverified(
+            "the decoded file name is not valid UTF-8".into(),
+        ));
     };
     let rooted = path.starts_with('/');
     let target = if path.is_empty() {
@@ -841,9 +858,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             // Outside the root nothing is looked at; it may be a sibling book
             // that only resolves on the published site.
             None => {
-                return Verdict::Unverified(
+                return Ok(Verdict::Unverified(
                     "the link leaves the scanned root, so it was not checked".into(),
-                );
+                ));
             }
         }
     };
@@ -864,12 +881,12 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         match tree.place(candidate) {
             Place::At(real) if !found.contains(&real) => found.push(real),
             Place::At(_) | Place::Missing => continue,
-            Place::Unknown(why) => return Verdict::Unverified(why.into()),
+            Place::Unknown(why) => return Ok(Verdict::Unverified(why.into())),
             // The same words for everything there, so that they say nothing of it.
             Place::Outside => {
-                return Verdict::Unverified(
+                return Ok(Verdict::Unverified(
                     "a symbolic link leads out of the scanned folder, so it was not checked".into(),
-                );
+                ));
             }
         }
         if candidate == &target {
@@ -877,7 +894,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         }
     }
     let Some(real) = found.first().cloned() else {
-        return if rooted {
+        return Ok(if rooted {
             // Usually a route of the published site, which cannot be known.
             Verdict::Ok
         } else if ["@site/", "@/", "~/", "~@/"]
@@ -901,21 +918,21 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             ))
         } else {
             Verdict::Broken("file not found".into())
-        };
+        });
     };
     let Some(fragment) = fragment else {
-        return Verdict::Ok;
+        return Ok(Verdict::Ok);
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     match tree.is_file(&real) {
         Ok(true) if has_extension(&real, &MARKDOWN) => {}
-        Ok(_) => return Verdict::Ok,
-        Err(_) => return Verdict::Unverified("cannot tell whether the target is a file".into()),
+        Ok(_) => return Ok(Verdict::Ok),
+        Err(_) => return Err("cannot tell whether the target is a file".into()),
     }
     if wanted.starts_with(['/', '!']) {
-        return Verdict::Unverified(format!(
+        return Ok(Verdict::Unverified(format!(
             "#{wanted} may be a route of a page that runs as an application"
-        ));
+        )));
     }
     // MkDocs resolves source links from the file, but site addresses from
     // the published page. Joining the path loses a trailing directory marker.
@@ -938,20 +955,24 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         Some(anchors)
     });
     if anchors.as_ref().is_some_and(|a| a.contains(&wanted)) {
-        return Verdict::Ok;
+        return Ok(Verdict::Ok);
     }
     let name = |real: &Path| {
         let name = real.strip_prefix(root).unwrap_or(real);
         name.to_string_lossy().into_owned()
     };
     if site_address {
-        return Verdict::Unverified(format!(
+        let why = format!(
             "with MkDocs this link may open a page other than {}",
             name(&real)
-        ));
+        );
+        return match anchors {
+            Some(_) => Ok(Verdict::Unverified(why)),
+            None => Err(why),
+        };
     }
     let Some(anchors) = anchors else {
-        return Verdict::Unverified("the target file cannot be read".into());
+        return Err("the target file cannot be read".into());
     };
     // GitHub starts at the root of the repository, a site at its own root.
     let elsewhere = rooted && matches!(tree, Tree::Disk(_)) && !is_repository(root);
@@ -963,43 +984,44 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         );
         // Broken only if the link is broken in all of them.
         let own = format!("#{fragment}");
-        let broken = !elsewhere
-            && found.iter().all(|page| {
-                let verdict = local(tree, page, &own, false, cache);
+        if elsewhere {
+            return Ok(Verdict::Unverified(why));
+        }
+        for page in &found {
+            match local(tree, page, &own, false, cache) {
+                Ok(Verdict::Broken(_)) => {}
                 // The target of a repair may be in another folder.
-                matches!(verdict, Verdict::Broken(_))
-                    || !rooted && matches!(verdict, Verdict::Fix { .. })
-            });
-        return if broken {
-            Verdict::Broken(why)
-        } else {
-            Verdict::Unverified(why)
-        };
+                Ok(Verdict::Fix { .. }) if !rooted => {}
+                Ok(_) => return Ok(Verdict::Unverified(why)),
+                Err(_) => return Err(why),
+            }
+        }
+        return Ok(Verdict::Broken(why));
     }
     let name = name(&real);
     if anchors.partial {
-        return Verdict::Unverified(format!(
+        return Ok(Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, but it includes another document"
-        ));
+        )));
     }
     // The page that includes such a part may have the anchor.
     let part = is_part(real.strip_prefix(root).unwrap_or(&real));
     if part && path.is_empty() {
-        return Verdict::Unverified(format!(
+        return Ok(Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, which is a part of other pages"
-        ));
+        )));
     }
     if elsewhere {
-        return Verdict::Unverified(format!(
+        return Ok(Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, but the path may start at another folder"
-        ));
+        )));
     }
     if anchors.may_contain(&wanted) {
-        return Verdict::Unverified(format!(
+        return Ok(Verdict::Unverified(format!(
             "#{wanted} is only in a part of {name} that may not be shown, such as a comment"
-        ));
+        )));
     }
-    match anchors.candidate(&wanted) {
+    Ok(match anchors.candidate(&wanted) {
         Some(anchor)
             if anchor
                 .chars()
@@ -1034,9 +1056,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
                 None => Some("the target file cannot be read"),
             });
             if let Some(why) = doubt {
-                return Verdict::Uncertain(format!(
+                return Ok(Verdict::Uncertain(format!(
                     "no anchor #{wanted} in {name}; #{anchor} may be right, but {why}"
-                ));
+                )));
             }
             Verdict::Fix {
                 new: format!("{before}#{anchor}"),
@@ -1050,5 +1072,5 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
             None => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
         },
-    }
+    })
 }
