@@ -250,15 +250,6 @@ impl Index {
         self.files.contains_key(path)
     }
 
-    pub(super) fn names(&self, folder: &Path) -> impl Iterator<Item = &std::ffi::OsStr> {
-        self.files
-            .keys()
-            .chain(&self.directories)
-            .chain(&self.others)
-            .filter(move |path| path.parent() == Some(folder))
-            .filter_map(|path| path.file_name())
-    }
-
     pub(super) fn read(&self, path: &Path) -> Result<String, String> {
         let mut reader = self.reader.borrow_mut();
         if reader.is_none() {
