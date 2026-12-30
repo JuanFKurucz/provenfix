@@ -472,6 +472,119 @@ mod tests {
     use std::time::Duration;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
+    async fn compared(status: u16, body: &str) -> crate::Report {
+        use wiremock::matchers::{method, path};
+
+        let server = MockServer::start().await;
+        for (verb, route, code, content) in [
+            ("HEAD", "/http/a", 200, ""),
+            ("GET", "/http/a", status, body),
+            ("GET", "/https/a", 200, "page"),
+            ("HEAD", "/https/b", 200, ""),
+        ] {
+            Mock::given(method(verb))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(code).set_body_string(content.to_owned()))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // Scans skip .example names. The second link needs no comparison.
+        std::fs::write(
+            dir.path().join("a.md"),
+            "[a](http://127.0.0.1/a)\n[b](https://127.0.0.1/b)",
+        )
+        .unwrap();
+        let options = Options {
+            allow_loopback_for_tests: true,
+            comparison_server: Some(Url::parse(&server.uri()).unwrap()),
+            host_interval: Duration::ZERO,
+            ..Options::default()
+        };
+        let report = crate::run(dir.path(), options).await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap().len(), 4);
+        report
+    }
+
+    #[tokio::test]
+    async fn a_missing_page_after_a_good_head_fails_both_checks() {
+        for status in [404, 410] {
+            let report = compared(status, "").await;
+            let text = report.render();
+            assert!(text.contains("BROKEN a.md:1"), "{text}");
+            assert!(text.contains("200, but GET"), "{text}");
+            assert!(text.contains(&status.to_string()), "{text}");
+            assert!(report.has_problems()); // check and check --strict both exit 1
+            assert_eq!(report.incomplete(), None);
+            assert!(crate::fix::changes(&report).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_or_failed_get_after_a_good_head_is_unverified() {
+        for status in [403, 500] {
+            let report = compared(status, "").await;
+            let text = report.render();
+            assert!(text.contains("UNVERIFIED a.md:1"), "{text}");
+            assert!(text.contains("200, but GET"), "{text}");
+            assert!(text.contains(&status.to_string()), "{text}");
+            assert!(!report.has_problems());
+            assert!(report.incomplete().is_some()); // only check --strict fails
+        }
+        let report = compared(202, "").await;
+        assert!(matches!(&report.findings[0].verdict, Verdict::Notice(why)
+            if why.contains("without showing the page") && why.contains("202")));
+    }
+
+    #[tokio::test]
+    async fn a_connection_failure_after_a_good_head_is_inconclusive() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            drop(listener); // Refuse the GET and its retries.
+            let mut lines = BufReader::new(&mut socket).lines();
+            let request = lines.next_line().await.unwrap().unwrap();
+            assert!(request.starts_with("HEAD /http/a "));
+            while !lines.next_line().await.unwrap().unwrap().is_empty() {}
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let options = Options {
+            allow_loopback_for_tests: true,
+            comparison_server: Some(Url::parse(&base).unwrap()),
+            backoff: Duration::ZERO,
+            ..Options::default()
+        };
+        let net = Net::new(options).unwrap();
+        let raw = "http://127.0.0.1/a";
+        let verdict = external(&net, raw).await;
+        let reason = "cannot connect (DNS, TCP or TLS failure)";
+        assert_eq!(
+            verdict,
+            Verdict::Unverified(format!(
+                "first check: {raw} -> 200, but GET could not confirm it: {reason}"
+            ))
+        );
+        server.await.unwrap();
+        assert_eq!(external(&net, raw).await, Verdict::Broken(reason.into()));
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_page_still_needs_matching_bodies_to_upgrade() {
+        assert!(compared(200, "other").await.findings.is_empty());
+        let report = compared(200, "page").await;
+        assert!(matches!(
+            &report.findings[0].verdict,
+            Verdict::Fix { new, .. } if new == "https://127.0.0.1/a"
+        ));
+    }
+
     #[tokio::test]
     async fn a_comparison_without_a_request_is_not_an_answer() {
         let server = MockServer::start().await;
