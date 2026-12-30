@@ -234,6 +234,111 @@ describe.only("suite", () => {
         );
     }
 
+    fn assert_only_focus(text: &str, line: usize) {
+        let issues = findings("a.test.js", text);
+        assert_eq!(issues.len(), 1, "{text:?}");
+        assert_eq!(
+            (issues[0].code, issues[0].line),
+            ("TST001", line),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn a_regex_after_plus_does_not_hide_the_next_test() {
+        assert_only_focus(
+            r#"const n = 1 + /don't/.test(s);
+test.only("x", run);"#,
+            2,
+        );
+    }
+
+    #[test]
+    fn operators_and_keywords_that_need_a_value_allow_a_regex() {
+        let prefixes = "x+ x- x* x** x/ x% x<< x>> x>>> x< x> x<= x>= x== x!= x=== x!==
+            x& x| x^ x&& x|| x?? x= x+= x-= x*= x**= x/= x%= x<<= x>>= x>>>=
+            x&= x|= x^= x&&= x||= x??= x? x?y: x, x=> ! ~ [... in instanceof of
+            return throw case typeof void delete new await yield yield* do else extends default";
+        for prefix in prefixes.split_whitespace() {
+            let text =
+                format!("{prefix} /;test.only('fake', run);don't/;\ntest.only('real', run);");
+            assert_only_focus(&text, 2);
+        }
+        assert_only_focus("x</don't/; test.only('real', run);", 1);
+    }
+
+    #[test]
+    fn a_slash_in_a_regex_class_does_not_end_the_regex() {
+        let text = r#"x + /* ;test.only('comment', run); */ /[/];test.only('fake', run);don't/;
+test.only("real", run);"#;
+        assert_only_focus(text, 2);
+    }
+
+    #[test]
+    fn division_does_not_expose_a_call_inside_a_string() {
+        for value in [
+            "x",
+            "1",
+            "'x'",
+            "`x`",
+            "f()",
+            "xs[0]",
+            "{}",
+            "x++",
+            "x--",
+            "x!",
+            "x.in",
+            "x.instanceof",
+            "x.#default",
+            "x /* comment */",
+            "<A/>",
+            "<p>x</p>",
+        ] {
+            let text = format!(
+                "const n = {value} / \"a/;test.only('fake', run);\";\ntest.only('real', run);"
+            );
+            assert_only_focus(&text, 2);
+        }
+    }
+
+    #[test]
+    fn jsx_slashes_do_not_expose_calls_in_strings() {
+        for text in [
+            r#"<A new/>; const s = "a/;test.only('fake', run);";"#,
+            r#"<p>/ {"a/;test.only('fake', run);"}</p>"#,
+            r#"x + />;test.only('fake', run);/;"#,
+            r#"x<<y> /;test.only('fake', run);/;"#,
+            r#"x</foo/> /;test.only('fake', run);/;"#,
+            r#"x<// comment > ;test.only('fake', run);"#,
+        ] {
+            assert_only_focus(&format!("{text}\ntest.only('real', run);"), 2);
+        }
+    }
+
+    #[test]
+    fn only_templates_and_continued_strings_can_span_lines() {
+        for newline in ["\n", "\r\n"] {
+            for start in ["'unfinished", "\"unfinished", "'even\\\\"] {
+                let text = format!("{start}{newline}test.only('real', run);");
+                assert_only_focus(&text, 2);
+            }
+            for (start, end, quote) in [
+                ("'continued\\", "'", "\""),
+                ("\"continued\\", "\"", "'"),
+                ("`template", "`", "'"),
+            ] {
+                let text = format!(
+                    "{start}{newline}test.only({quote}fake{quote}, run);{end};{newline}test.only('real', run);"
+                );
+                assert_only_focus(&text, 3);
+            }
+            assert_only_focus(
+                &format!("test.only('broken{newline}, run); test.only('real', run);"),
+                2,
+            );
+        }
+    }
+
     #[test]
     fn a_quote_in_a_regular_expression_opens_no_string() {
         for text in [
