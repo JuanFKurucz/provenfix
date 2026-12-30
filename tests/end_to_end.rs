@@ -979,6 +979,94 @@ async fn local_links_and_minimal_edits() {
 }
 
 #[tokio::test]
+async fn only_a_valid_path_can_prove_a_repair() {
+    let page = "[x](%FF.md#Set_up) [y](caf%C3%A9.md#Set_up)\n";
+    let dir = tree(&[
+        ("a.md", page),
+        ("\u{fffd}.md", "## Set up\n"),
+        ("café.md", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 2);
+    assert!(
+        matches!(&report.findings[0].verdict, Verdict::Unverified(why) if why.contains("UTF-8"))
+    );
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].after,
+        "[x](%FF.md#Set_up) [y](caf%C3%A9.md#set-up)\n"
+    );
+}
+
+#[tokio::test]
+async fn a_folder_is_a_target_but_a_file_cannot_hold_another_file() {
+    let long = "a".repeat(256);
+    let page =
+        format!("[x](gone.md) [y](a.md/b.md) [z](guide.md#Set_up) [long]({long}) [nul](a%00.md)\n");
+    let dir = tree(&[
+        ("a.md", &page),
+        ("guide.md/child", ""),
+        ("guide.md.md", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let missing = ["gone.md", "a.md/b.md", &long, "a%00.md"];
+    assert_eq!(report.links, 5);
+    assert_eq!(report.findings.len(), missing.len());
+    for (finding, url) in report.findings.iter().zip(missing) {
+        assert_eq!(finding.url, url);
+        assert!(matches!(finding.verdict, Verdict::Broken(_)));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_inaccessible_target_never_gives_way_to_another_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    struct Restore(std::path::PathBuf, fs::Permissions);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            fs::set_permissions(&self.0, self.1.clone()).unwrap();
+        }
+    }
+
+    let page = "[x](private/g.md) [y](guide#Set_up)\n";
+    let dir = tree(&[
+        (".ignore", "private/\n"),
+        ("a.md", page),
+        ("private/g.md", "<a id=\"Set_up\"></a>\n"),
+        ("guide.md", "## Set up\n"),
+    ]);
+    let root = dir.path();
+    let before = run(root, options()).await.unwrap();
+    let changes = fix::changes(&before);
+    assert_eq!(changes.len(), 1);
+    symlink("private/g.md", root.join("guide")).unwrap();
+    // While readable, the exact target has the anchor as written.
+    let linked = run(root, options()).await.unwrap();
+    assert!(linked.findings.is_empty(), "{}", linked.render());
+
+    let private = root.join("private");
+    let open = fs::metadata(&private).unwrap().permissions();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0)).unwrap();
+    let _restore = Restore(private, open);
+    let Err(error) = root.join("private/g.md").symlink_metadata() else {
+        return; // A privileged user can still look inside.
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+
+    let report = run(root, options()).await.unwrap();
+    assert_eq!(report.findings.len(), 2);
+    for finding in &report.findings {
+        assert!(matches!(&finding.verdict, Verdict::Unverified(why) if !why.is_empty()));
+    }
+    assert!(fix::changes(&report).is_empty());
+    assert!(fix::write(root, &changes).is_err());
+    assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), page);
+}
+
+#[tokio::test]
 async fn writing_refuses_a_file_that_changed() {
     let dir = tree(&[("a.md", "# One Two\n[x](#One_Two)\n")]);
     let report: Report = run(dir.path(), options()).await.unwrap();
