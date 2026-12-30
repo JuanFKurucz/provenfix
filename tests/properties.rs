@@ -284,6 +284,7 @@ fn html_link_attributes_ignore_quoted_attribute_contents() {
             [Link {
                 range: start..start + "real.md".len(),
                 url: "real.md".to_owned(),
+                bare: false,
                 editable: true,
                 unseen: false,
             }],
