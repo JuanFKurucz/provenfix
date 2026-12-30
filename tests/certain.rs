@@ -103,6 +103,46 @@ async fn unknown_text_before_a_link_leaves_it_alone() {
 }
 
 #[tokio::test]
+async fn a_rule_that_might_open_front_matter_keeps_the_finding() {
+    for page in [
+        "\n---\n\ndescription: '[x](b.md#Set_up)'\n---\n",
+        "\u{feff}  \r\n\r\n---\r\n\r\ndescription: '[x](b.md#Set_up)'\r\n---\r\n",
+        "---\n\n[x](b.md#Set_up)\n",
+    ] {
+        let report = check(&[("a.md", page), ("b.md", HEADING)]).await;
+        assert_eq!(labels(&report), ["UNCERTAIN"], "{page:?}");
+    }
+}
+
+#[tokio::test]
+async fn only_clear_publication_settings_allow_repairs() {
+    for (setting, expected) in [
+        ("draft: !!bool true", "UNCERTAIN"),
+        ("draft:\ttrue", "UNCERTAIN"),
+        ("draft: false#suffix", "UNCERTAIN"),
+        ("draft: false\u{a0}", "UNCERTAIN"),
+        ("draft: false\n  continued", "UNCERTAIN"),
+        ("draft: \"false'", "UNCERTAIN"),
+        ("unlisted: *flag", "UNCERTAIN"),
+        ("hidden:", "UNCERTAIN"),
+        ("private: true # internal", "UNCERTAIN"),
+        ("published: !!bool false", "UNCERTAIN"),
+        ("draft: false\npublish:\tfalse", "UNCERTAIN"),
+        ("draft: false # public\rhidden: true", "UNCERTAIN"),
+        ("draft: \"false\"", "FIX"),
+        ("draft:\tfalse\t# public", "FIX"),
+        ("draft: false\n  # public\ntags:\n  - docs", "FIX"),
+        ("'DRAFT'\t:\tFalse", "FIX"),
+        ("unlisted: false\nhidden: 'false'\nprivate: false", "FIX"),
+        ("\"Published\": true # public\npublish: true", "FIX"),
+    ] {
+        let page = format!("---\n{setting}\n---\n\n[x](b.md#Set_up)\n");
+        let report = check(&[("a.md", &page), ("b.md", HEADING)]).await;
+        assert_eq!(labels(&report), [expected], "{setting:?}");
+    }
+}
+
+#[tokio::test]
 async fn plain_pages_are_repaired() {
     let mut left = Vec::new();
     for before in [
