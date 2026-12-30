@@ -292,6 +292,19 @@ mod tests {
     }
 
     #[test]
+    fn line_comments_stop_before_either_line_ending_byte() {
+        let text = "{}\r// note\r{\"a\":}\r";
+        assert_eq!(issues("tsconfig.json", text)[0].code, "JSON001");
+        assert_eq!(without_comments(text), "{}\r       \r{\"a\":}\r");
+        for end in ["\r\n", "\n"] {
+            let text = format!("{{{end}// note{end}\"a\":}}{end}");
+            assert_eq!(without_comments(&text), text.replace("// note", "       "));
+            let found = issues("tsconfig.json", &text);
+            assert_eq!((found[0].code, found[0].line), ("JSON001", 3));
+        }
+    }
+
+    #[test]
     fn jsonl_reports_physical_lines_and_limits_noise() {
         let records = "true\r\n\r\n[]\r\n{} {}\r\n{\"x\":0,\"x\":1}\r\nnull\r\n";
         let found = issues("a.JSONL", records);

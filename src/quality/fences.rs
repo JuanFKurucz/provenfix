@@ -115,12 +115,25 @@ mod tests {
     }
 
     #[test]
-    fn skips_oversize_examples_and_parser_limits() {
+    fn skips_oversize_examples() {
         let large = "x".repeat(MAX_JSON_BLOCK);
         assert!(findings(&format!("~~~json\n{large}\n~~~")).is_empty());
-        assert!(findings("~~~json\n1e500\n~~~").is_empty());
+    }
+
+    #[test]
+    fn parser_limits_warn_even_when_they_hide_a_later_error() {
         let deep = format!("{}{}", "[".repeat(150), "]".repeat(150));
-        assert!(findings(&format!("~~~json\n{deep}\n~~~")).is_empty());
+        for body in ["[1e999,]", "1e500", &deep] {
+            let file = File {
+                path: "example.md".into(),
+                text: format!("Intro\n\n~~~json\n{body}\n~~~"),
+            };
+            let mut issues = Vec::new();
+            check(&file, &mut issues);
+            assert_eq!(issues.len(), 1, "{body}");
+            assert_eq!((issues[0].code, issues[0].line), ("JSON003", 3));
+            assert_eq!(issues[0].severity, super::super::Severity::Warning);
+        }
     }
 
     #[test]

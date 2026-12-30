@@ -178,6 +178,20 @@ mod tests {
     }
 
     #[test]
+    fn fenced_parser_limits_follow_json_warning_filters_and_thresholds() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::write(root.join("guide.md"), "~~~json\n[1e999,]\n~~~\n").unwrap();
+        let text = quality(root, &[], 0);
+        assert!(text.contains("warning JSON003 guide.md:1"));
+        for rule in ["JSON", "JSON003", "FNC,JSON003"] {
+            let strict = quality(root, &["--only", rule, "--fail-on", "warning"], 1);
+            assert_eq!(strict, text);
+        }
+        quality(root, &["--only", "FNC", "--fail-on", "warning"], 0);
+    }
+
+    #[test]
     fn jsonl_warnings_cannot_hide_a_late_error_from_the_hook_or_filters() {
         let dir = TempDir::new().unwrap();
         let input = "{\"x\":1,\"x\":2}\n".repeat(21) + "{\n";
