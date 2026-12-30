@@ -413,15 +413,41 @@ fn a_staged_link_to_a_symlink_or_submodule_is_not_broken() {
 fn a_site_address_may_lead_to_a_symlink_in_the_index() {
     let repo = Repo::new();
     repo.write("mkdocs.yml", "site_name: Test\n");
-    repo.write("docs/a.md", "[x](../guide/)\n[y](../gone/)\n");
-    repo.git(&["add", "mkdocs.yml", "docs/a.md"]);
-    repo.write("target", "other.md");
-    let blob = String::from_utf8(repo.git(&["hash-object", "-w", "target"])).unwrap();
-    let link = format!("120000,{},docs/guide.md", blob.trim());
-    repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+    repo.write(
+        "docs/a.md",
+        "[x](../guide/)\n[y](../gone/)\n[a](../away/)\n[b](away.md)\n[c](../both/)\n",
+    );
+    repo.write("docs/both/index.md", "");
+    repo.git(&["add", "mkdocs.yml", "docs"]);
+    let outside = TempDir::new().unwrap();
+    let target = outside.path().join("other.md");
+    fs::write(&target, "").unwrap();
+    let path = target.to_str().unwrap();
+    for (name, to) in [("guide", "other.md"), ("away", path), ("both", path)] {
+        repo.write("target", to);
+        let blob = String::from_utf8(repo.git(&["hash-object", "-w", "target"])).unwrap();
+        let link = format!("120000,{},docs/{name}.md", blob.trim());
+        repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+    }
     let text = repo.check(1, &[]);
     assert!(text.contains("UNVERIFIED docs/a.md:1"), "{text}");
     assert!(text.contains("BROKEN docs/a.md:2"), "{text}");
+    let why = "the Git index has a symbolic link or a submodule on this path";
+    for (line, url) in [(3, "../away/"), (4, "away.md")] {
+        assert!(
+            text.contains(&format!("UNVERIFIED docs/a.md:{line}\n  {url}\n  {why}\n")),
+            "{text}"
+        );
+    }
+    assert!(
+        text.replace('\\', "/")
+            .contains("the address of docs/both/index.md on the site"),
+        "{text}"
+    );
+    assert!(!text.contains("FIX "), "{text}");
+
+    fs::remove_file(target).unwrap();
+    assert_eq!(repo.check(1, &[]), text);
 }
 
 #[test]
