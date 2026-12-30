@@ -1856,20 +1856,24 @@ async fn a_site_address_may_lead_to_a_symlink_on_disk() {
     use std::os::unix::fs::symlink;
 
     let page = "[a](../guide/) [b](../book/) [c](../gone/) [d](../topic/) \
-                [e](../Guide/) [f](../dead/) [g](../away/)\n";
+                [e](../Guide/) [f](../dead/) [g](../away/) \
+                [h](away.md) [i](../both/)\n";
     let dir = tree(&[
         ("mkdocs.yml", "site_name: Test\n"),
         ("docs/a.md", page),
         ("README.md", ""),
         ("chapters/index.md", ""),
         ("docs/Topic.md", ""),
+        ("docs/both/index.md", ""),
     ]);
     let docs = dir.path().join("docs");
     symlink("../README.md", docs.join("guide.md")).unwrap();
     symlink("../chapters", docs.join("book")).unwrap();
     symlink("absent.md", docs.join("dead.md")).unwrap();
     let outside = tree(&[("other.md", "")]);
-    symlink(outside.path().join("other.md"), docs.join("away.md")).unwrap();
+    let target = outside.path().join("other.md");
+    symlink(&target, docs.join("away.md")).unwrap();
+    symlink(&target, docs.join("both.md")).unwrap();
 
     let guide = if docs.join("Guide.md").try_exists().unwrap() {
         'U'
@@ -1884,8 +1888,19 @@ async fn a_site_address_may_lead_to_a_symlink_on_disk() {
     });
     assert_eq!(
         verdicts.collect::<String>(),
-        format!("UUBB{guide}BB"),
+        format!("UUBB{guide}BUUU"),
         "{}",
+        report.render()
+    );
+    assert_eq!(report.findings[6].verdict, report.findings[7].verdict);
+    assert!(
+        matches!(&report.findings[8].verdict, Verdict::Unverified(why) if why.contains("docs/both/index.md"))
+    );
+    assert!(fix::changes(&report).is_empty());
+
+    fs::remove_file(target).unwrap();
+    assert_eq!(
+        run(dir.path(), options()).await.unwrap().render(),
         report.render()
     );
 }
