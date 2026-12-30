@@ -697,13 +697,20 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
     String::from_utf8(out).expect("whole characters were replaced")
 }
 
-/// The end of the YAML or TOML frontmatter, or `first` if there is none.
+/// Hugo skips empty lines before front matter. A no-break space is text.
+pub(crate) fn skip_blank_lines(source: &str) -> &str {
+    let blank = source
+        .split_inclusive('\n')
+        .take_while(|line| line.trim_ascii().is_empty());
+    &source[blank.map(str::len).sum::<usize>()..]
+}
+
+/// The end of the YAML or TOML frontmatter, or `start` if there is none.
 fn frontmatter_end(source: &str, start: usize) -> usize {
-    let mut lines = source[start..].split_inclusive('\n');
     // Hugo also reads JSON.
     if source[start..].starts_with("{\n") || source[start..].starts_with("{\r\n") {
         let mut end = start;
-        for line in lines.by_ref() {
+        for line in source[start..].split_inclusive('\n') {
             end += line.len();
             if line.trim_end() == "}" {
                 return end;
@@ -711,12 +718,11 @@ fn frontmatter_end(source: &str, start: usize) -> usize {
         }
         return start;
     }
-    // Hugo skips empty lines before it. A no-break space is text.
-    let empty = |line: &&str| line.bytes().all(|byte| byte.is_ascii_whitespace());
-    let blank = lines.clone().take_while(empty);
-    let mut end = start + blank.map(str::len).sum::<usize>();
+    let rest = skip_blank_lines(&source[start..]);
+    let mut end = source.len() - rest.len();
+    let mut lines = rest.split_inclusive('\n');
     let Some(open) = lines
-        .find(|line| !empty(line))
+        .next()
         .filter(|l| matches!(l.trim_end(), "---" | "+++"))
     else {
         return start;
