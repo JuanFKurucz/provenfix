@@ -580,8 +580,16 @@ fn is_placeholder(url: &str) -> bool {
 #[derive(Default)]
 pub(crate) struct Cache {
     anchors: HashMap<PathBuf, Option<Anchors>>,
-    /// Whether a site generator builds the pages of a folder.
-    sites: HashMap<PathBuf, bool>,
+    sites: HashMap<PathBuf, Site>,
+}
+
+impl Cache {
+    fn site(&mut self, tree: &Tree<'_>, file: &Path) -> &Site {
+        let folder = file.parent().unwrap_or(tree.root());
+        self.sites
+            .entry(folder.to_owned())
+            .or_insert_with(|| generator(tree, file))
+    }
 }
 
 /// Whether the documents, as they are now, still give this repair to a local
@@ -632,6 +640,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 struct Site {
     /// A site generator builds it.
     found: bool,
+    /// A generator may show `a.md` at `/a/` instead of `/a.html`.
+    directory_urls: bool,
     /// The generator has its own rules for anchors.
     other: bool,
     /// The settings change the anchors.
@@ -728,7 +738,16 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
                             .any(|line| JEKYLL.iter().any(|key| line.starts_with(key)))
                     });
                 // Settings that cannot be read may say anything.
-                site.custom |= tree.read(&path).map_or(true, |text| {
+                let settings = tree.read(&path);
+                site.directory_urls |= !matches!(*name, "mkdocs.yml" | "mkdocs.yaml")
+                    || !settings.as_ref().is_ok_and(|text| {
+                        text.lines().any(|line| {
+                            line.strip_prefix("use_directory_urls:")
+                                .and_then(|value| value.split_whitespace().next())
+                                .is_some_and(|value| value.eq_ignore_ascii_case("false"))
+                        })
+                    });
+                site.custom |= settings.map_or(true, |text| {
                     text.lines().any(|line| {
                         // The search of a theme has a pattern in brackets.
                         let pattern = |(_, value): (&str, &str)| {
@@ -772,7 +791,7 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
 
 /// The page that `path` leads to from the address of `file` on a site. Many
 /// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
-fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<PathBuf> {
+fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str) -> Option<PathBuf> {
     let address = |file: &Path| match file.file_stem()?.to_str()? {
         "index" | "_index" | "README" => file.parent().map(Path::to_owned),
         _ => Some(file.with_extension("")),
@@ -787,11 +806,7 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
             pages.push(target.join(format!("{index}.{extension}")));
         }
     }
-    let page = pages.into_iter().find(|page| tree.has(tree.root(), page))?;
-    let folder = file.parent()?.to_owned();
-    let site = cache.sites.entry(folder);
-    site.or_insert_with(|| generator(tree, file).found)
-        .then_some(page)
+    pages.into_iter().find(|page| tree.has(tree.root(), page))
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
@@ -881,7 +896,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
-        } else if let Some(page) = page_of_address(tree, file, &path, cache) {
+        } else if let Some(page) = page_of_address(tree, file, &path)
+            && cache.site(tree, file).found
+        {
             Verdict::Unverified(format!(
                 "file not found, but it may be the address of {} on the site",
                 page.strip_prefix(root).unwrap_or(&page).display()
@@ -1011,13 +1028,27 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
                     "no anchor #{wanted} in {name}; #{anchor} may be right, but {why}"
                 ));
             }
-            Verdict::Fix {
+            let repair = Verdict::Fix {
                 new: format!("{before}#{anchor}"),
                 evidence: format!(
                     "{name} has no anchor #{wanted}; #{anchor} is the only anchor with the same \
                      letters and digits"
                 ),
+            };
+            // A relative site address starts at the published page. An explicit
+            // source file link starts at the folder of the source as usual.
+            if !path.is_empty()
+                && !is_document(&target)
+                && let Some(page) = page_of_address(tree, file, &path)
+                && page != real
+                && cache.site(tree, file).directory_urls
+            {
+                return Verdict::Unverified(format!(
+                    "the site address may open {} instead of {name}",
+                    page.strip_prefix(root).unwrap_or(&page).display()
+                ));
             }
+            repair
         }
         _ => match anchors.doubt(&wanted) {
             Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
