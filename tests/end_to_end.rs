@@ -1716,7 +1716,13 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
 async fn a_site_address_may_open_another_page_than_the_anchor_repair_uses() {
     for (path, published, source) in [
         ("../b/", "docs/x/b.md", "docs/b.md"),
+        ("../b/", "docs/x/b.mkd", "docs/b.md"),
+        ("../b.html", "docs/x/b.mkdn", "docs/b.md"),
+        ("../b/", "docs/x/b/index.mdown", "docs/b.md"),
         ("../b", "docs/x/b/index.md", "docs/b.md"),
+        ("../b.md/", "docs/x/b.md/index.md", "docs/b.md.md"),
+        ("../b.md", "docs/x/b.md/index.md", "docs/b.md.md"),
+        ("../b.md/", "docs/x/b.md/index.md", "docs/b.md"),
         ("../b/index.html", "docs/x/b/index.md", "docs/b/index.md"),
         ("../b.html", "docs/x/b.md", "docs/b.md"),
         ("../b.html", "docs/x/b/index.md", "docs/b.md"),
@@ -1749,6 +1755,72 @@ async fn a_site_address_may_open_another_page_than_the_anchor_repair_uses() {
 }
 
 #[tokio::test]
+async fn extra_site_pages_cannot_supply_a_repair_or_excuse_a_missing_file() {
+    let dir = tree(&[
+        ("mkdocs.yml", "use_directory_urls: true\n"),
+        ("docs/x/a.md", "[x](../b/#set_up) [y](../c/#set_up)\n"),
+        ("docs/b.mkd", "## Set up\n\n[x](#set_up)\n"),
+        ("docs/x/b.mkdn", "## Set up\n"),
+        ("docs/x/c/index.mdown", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 2);
+    for finding in &report.findings {
+        assert!(matches!(finding.verdict, Verdict::Broken(_)));
+    }
+    assert!(fix::changes(&report).is_empty());
+}
+
+#[tokio::test]
+async fn either_address_of_an_index_page_can_rule_out_a_repair() {
+    for (from, published) in [
+        ("docs/x/_index.md", "docs/x/b.md"),
+        ("docs/x/readme.md", "docs/x/b.md"),
+        ("docs/x/ReadMe.md", "docs/b/index.md"),
+    ] {
+        let dir = tree(&[
+            ("mkdocs.yml", "use_directory_urls: true\n"),
+            (from, "[x](../b.html#set_up)\n"),
+            ("docs/b.md", "## Set up\n"),
+            (published, "<a id=\"set_up\"></a>\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert!(
+            matches!(report.findings[0].verdict, Verdict::Unverified(_)),
+            "{from}"
+        );
+        assert!(fix::changes(&report).is_empty(), "{from}");
+    }
+}
+
+#[tokio::test]
+async fn a_readme_link_is_repaired_when_both_addresses_leave_only_the_source() {
+    let dir = tree(&[
+        ("mkdocs.yml", "use_directory_urls: true\n"),
+        ("docs/x/readme.md", "[x](../b.html#set_up)\n"),
+        ("docs/b.md", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].after, "[x](../b.html#set-up)\n");
+}
+
+#[tokio::test]
+async fn an_exact_source_link_wins_even_when_the_site_address_has_another_page() {
+    let dir = tree(&[
+        ("mkdocs.yml", "use_directory_urls: true\n"),
+        ("docs/x/a.md", "[x](../b.md#set_up)\n"),
+        ("docs/b.md", "## Set up\n"),
+        ("docs/x/b.md/index.md", "<a id=\"set_up\"></a>\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].after, "[x](../b.md#set-up)\n");
+}
+
+#[tokio::test]
 async fn the_source_match_does_not_hide_another_index_page() {
     let dir = tree(&[
         ("mkdocs.yml", "use_directory_urls: true\n"),
@@ -1768,7 +1840,6 @@ async fn a_repair_still_uses_the_source_when_no_other_page_opens() {
         (site, "docs/x/index.md", "../b/"),
         (site, "docs/x/index.md", "../b.html"),
         (site, "docs/x/README.md", "../%62.HtML?q=1"),
-        (site, "docs/x/readme.md", "../b.html"),
         (site, "docs/x/a.md", "../b.md"),
         (
             ("mkdocs.yml", "use_directory_urls: false\n"),
