@@ -239,6 +239,8 @@ fn redirect_destinations() {
     for (from, to) in [
         ("http://a.test/x", "https://a.test/x"),
         ("http://a.test:80/x", "https://a.test:443/x"),
+        ("http://a.test/x", "https://www.a.test/x"),
+        ("http://www.a.test/x", "https://a.test/x"),
         ("https://a.test/x", "https://www.a.test/x"),
         ("https://www.a.test/x", "https://a.test/x"),
         ("https://a.test:8443/x", "https://a.test:8443/x/"),
