@@ -9,6 +9,7 @@ use crate::{Error, Finding, Report, Verdict, prove};
 use percent_encoding::percent_decode_str;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -795,23 +796,34 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     site
 }
 
+const INDEX_NAMES: [&str; 3] = ["index", "_index", "README"];
+
+fn folder_address(file: &Path) -> Option<PathBuf> {
+    let stem = file.file_stem()?;
+    if INDEX_NAMES
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(OsStr::new(name)))
+    {
+        Some(file.parent()?.to_owned())
+    } else {
+        Some(file.with_extension(""))
+    }
+}
+
 /// Why the address of a page on a site may still work. Many
 /// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
 fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<Verdict> {
     if !cache.site(tree, file).found {
         return None;
     }
-    let address = match file.file_stem()?.to_str() {
-        Some("index" | "_index" | "README") => file.parent()?.to_owned(),
-        _ => file.with_extension(""),
-    };
+    let address = folder_address(file)?;
     let target = join_inside(tree.root(), &address, path)?;
     let mut pages = Vec::new();
     for extension in MARKDOWN {
         let mut page = target.clone().into_os_string();
         page.push(format!(".{extension}"));
         pages.push(page.into());
-        for index in ["index", "_index", "README"] {
+        for index in INDEX_NAMES {
             pages.push(target.join(format!("{index}.{extension}")));
         }
     }
@@ -838,12 +850,9 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
 }
 
 /// Site generators let links omit the extension or name the output.
-fn page_candidates(
-    target: &Path,
-    extensions: impl IntoIterator<Item = &'static str>,
-) -> Vec<PathBuf> {
+fn page_candidates(target: &Path) -> Vec<PathBuf> {
     let mut candidates = vec![target.to_owned()];
-    for extension in extensions {
+    for extension in MARKDOWN {
         let mut appended = target.as_os_str().to_owned();
         appended.push(format!(".{extension}"));
         candidates.push(appended.into());
@@ -856,37 +865,92 @@ fn page_candidates(
 
 /// From /x/a/, ../b can open /x/b even when the file lookup found /b.md.
 /// This does not depend on finding the generator's settings.
-fn ambiguous_address(tree: &Tree<'_>, file: &Path, path: &str) -> bool {
+fn ambiguous_address(tree: &Tree<'_>, file: &Path, path: &str, source: &Path) -> bool {
     if path.split(std::path::is_separator).any(|part| part == "..") {
         return true;
     }
-    if file.file_stem().is_some_and(|stem| stem == "index") {
-        return false;
-    }
-    // b.html and b/index.html can both come from b.* or a page in b/.
-    let mut child = PathBuf::from(path);
-    if has_extension(&child, &["html"]) {
-        child.set_extension("");
-    }
-    if child.ends_with("index") && child.parent().and_then(Path::file_name).is_some() {
-        child.pop();
-    }
-    let (Some(parent), Some(name)) = (child.parent(), child.file_name()) else {
+    let Some(base) = folder_address(file) else {
         return true;
     };
-    let folder = file.with_extension("").join(parent);
-    let folder = match tree.place(&folder) {
+    // Joining a relative URL at /x/a/ starts in x/a, but at /x/a it
+    // starts in x. For an index at /x the latter starts at the root.
+    let check = |base: &Path| {
+        join_inside(tree.root(), base, path)
+            .is_none_or(|target| another_source(tree, target, source))
+    };
+    check(&base)
+        || (base != tree.root() && base.parent().is_some_and(check))
+        // Some sites also publish README and _index as ordinary pages.
+        || (file.parent() == Some(&base) && check(&file.with_extension("")))
+}
+
+fn another_source(tree: &Tree<'_>, mut target: PathBuf, source: &Path) -> bool {
+    // Strip the output name after joining: even a lone index.html names
+    // a folder, in that case the one showing the page with the link.
+    if has_extension(&target, &["html"]) {
+        target.set_extension("");
+    }
+    if target
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(OsStr::new("index")))
+    {
+        target.pop();
+    }
+    let other_index = |entry: &OsStr| {
+        target.join(entry) != source
+            && INDEX_NAMES
+                .iter()
+                .any(|index| same_name(entry, OsStr::new(index)))
+    };
+    if target == tree.root() {
+        return any_name(tree, &target, other_index);
+    }
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return true;
+    };
+    // A site may lowercase every component. Follow a unique spelling and
+    // stop if two directories would have the same address.
+    let Ok(parts) = parent.strip_prefix(tree.root()) else {
+        return true;
+    };
+    let mut folder = tree.root().to_owned();
+    for part in parts {
+        let mut found = None;
+        if any_name(tree, &folder, |entry| {
+            entry.eq_ignore_ascii_case(part) && found.replace(entry.to_owned()).is_some()
+        }) {
+            return true;
+        }
+        let Some(actual) = found else {
+            return false;
+        };
+        folder.push(actual);
+    }
+    // b.html and b/index.html can both come from b.* or a page in b/.
+    // If the lookup itself found b/index.md, check inside b/ for another
+    // index instead of counting that directory as a second source.
+    let inside = source.parent() == Some(&target);
+    any_name(tree, &folder, |entry| {
+        same_name(entry, name) && folder.join(entry) != source && !(inside && entry == name)
+    }) || (inside && any_name(tree, &target, other_index))
+}
+
+// Even extensions we cannot read count. Keep dots in names such as v1.2.
+fn same_name(entry: &OsStr, name: &OsStr) -> bool {
+    let bytes = entry.as_encoded_bytes();
+    let name = name.as_encoded_bytes();
+    bytes
+        .get(..name.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+        && matches!(bytes.get(name.len()), None | Some(b'.'))
+}
+
+fn any_name(tree: &Tree<'_>, folder: &Path, mut matches: impl FnMut(&OsStr) -> bool) -> bool {
+    let folder = match tree.place(folder) {
         Place::Missing => return false,
         Place::Unknown(_) | Place::Outside => return true,
         Place::At(real) if matches!(tree.is_file(&real), Ok(true)) => return false,
         Place::At(real) => real,
-    };
-    // A directory may have an index. Even extensions we cannot read count.
-    let matches = |entry: &std::ffi::OsStr| {
-        entry
-            .as_encoded_bytes()
-            .strip_prefix(name.as_encoded_bytes())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"."))
     };
     match tree {
         Tree::Disk(_) => {
@@ -955,7 +1019,7 @@ fn local(
         }
     };
 
-    let candidates = page_candidates(&target, MARKDOWN);
+    let candidates = page_candidates(&target);
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     let mut inferred = false;
@@ -1042,7 +1106,8 @@ fn local(
         let name = real.strip_prefix(root).unwrap_or(real);
         name.to_string_lossy().into_owned()
     };
-    let site_address = !rooted && (directory || (inferred && ambiguous_address(tree, file, &path)));
+    let site_address =
+        !rooted && (directory || (inferred && ambiguous_address(tree, file, &path, &real)));
     if mkdocs || site_address {
         let site = if mkdocs { "with MkDocs" } else { "on the site" };
         let why = format!(
