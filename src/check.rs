@@ -795,14 +795,17 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     site
 }
 
-/// The page that `path` leads to from the address of `file` on a site. Many
+/// Why the address of a page on a site may still work. Many
 /// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
-fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<PathBuf> {
-    let address = |file: &Path| match file.file_stem()?.to_str()? {
-        "index" | "_index" | "README" => file.parent().map(Path::to_owned),
-        _ => Some(file.with_extension("")),
+fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<Verdict> {
+    if !cache.site(tree, file).found {
+        return None;
+    }
+    let address = match file.file_stem()?.to_str() {
+        Some("index" | "_index" | "README") => file.parent()?.to_owned(),
+        _ => file.with_extension(""),
     };
-    let target = join_inside(tree.root(), &address(file)?, path)?;
+    let target = join_inside(tree.root(), &address, path)?;
     let mut pages = Vec::new();
     for extension in MARKDOWN {
         let mut page = target.clone().into_os_string();
@@ -812,8 +815,26 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
             pages.push(target.join(format!("{index}.{extension}")));
         }
     }
-    let page = pages.into_iter().find(|page| tree.has(tree.root(), page))?;
-    cache.site(tree, file).found.then_some(page)
+    for page in pages {
+        let why = match tree.place(&page) {
+            Place::Unknown(why) => why.into(),
+            // Only a page with this exact name inside the site counts.
+            Place::At(real) if real == page => match tree.is_file(&real) {
+                Ok(true) => {
+                    let name = page.strip_prefix(tree.root()).unwrap_or(&page);
+                    format!(
+                        "file not found, but it may be the address of {} on the site",
+                        name.display()
+                    )
+                }
+                Ok(false) => continue,
+                Err(_) => "cannot tell whether the target is a file".into(),
+            },
+            Place::At(_) | Place::Missing | Place::Outside => continue,
+        };
+        return Some(Verdict::Unverified(why));
+    }
+    None
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
@@ -915,24 +936,24 @@ fn local(
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
-        } else if let Some(page) = page_of_address(tree, file, &path, cache) {
-            Verdict::Unverified(format!(
-                "file not found, but it may be the address of {} on the site",
-                page.strip_prefix(root).unwrap_or(&page).display()
-            ))
         } else {
-            Verdict::Broken("file not found".into())
+            page_of_address(tree, file, &path, cache)
+                .unwrap_or_else(|| Verdict::Broken("file not found".into()))
         });
     };
     let Some(fragment) = fragment else {
         return Ok(Verdict::Ok);
     };
-    let wanted = percent_decode_str(fragment).decode_utf8_lossy();
     match tree.is_file(&real) {
         Ok(true) if has_extension(&real, &MARKDOWN) => {}
         Ok(_) => return Ok(Verdict::Ok),
         Err(_) => return Err("cannot tell whether the target is a file".into()),
     }
+    let Ok(wanted) = percent_decode_str(fragment).decode_utf8() else {
+        return Ok(Verdict::Unverified(
+            "the decoded fragment is not valid UTF-8".into(),
+        ));
+    };
     if wanted.starts_with(['/', '!']) {
         return Ok(Verdict::Unverified(format!(
             "#{wanted} may be a route of a page that runs as an application"
