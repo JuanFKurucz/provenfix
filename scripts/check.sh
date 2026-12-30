@@ -22,6 +22,7 @@ case "${1:-test}" in
     run bash scripts/demo-quality.sh "$CARGO_TARGET_DIR/debug/provenfix"
     run bash scripts/test-pre-commit.sh "$CARGO_TARGET_DIR/debug/provenfix"
     run bash scripts/test-open-pr.sh "$CARGO_TARGET_DIR/debug/provenfix"
+    run bash scripts/test-release.sh
     ;;
   supply-chain)
     run cargo deny --locked check
