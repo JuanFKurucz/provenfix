@@ -16,8 +16,12 @@ wrong. There are no real cases yet.
 | anchors that may exist, with 17 more cases | 134 | 11 | 9/11 | 37/44 | 0 | 34 |
 | links that may not be seen listed, every include counted | 134 | 2 | 9/11 | 38/44 | 0 | 53 |
 | repairs only in text known as plain Markdown | 134 | 0 | 6/11 | 33/44 | 0 | 58 |
+| no change to another host, on top of d1bf99f | 134 | 0 | 5/10 | 33/44 | 0 | 58 |
 
-The last row loses three repairs and five reports of broken links. All of them
+The last row expects one repair less: a link that a redirect sends to another
+host now gets a note.
+
+The row before it loses three repairs and five reports of broken links. All of them
 are repairs that are refused on purpose: they are listed as `UNVERIFIED`, with
 the replacement and the reason. Two of the five were wrong edits.
 
