@@ -246,7 +246,11 @@ impl Report {
                 .unwrap_or(text),
         };
         let mut run = |family: &str, check: fn(&File, &mut Vec<Issue>)| {
-            if filters.is_empty() || filters.iter().any(|rule| rule.starts_with(family)) {
+            if filters.is_empty()
+                || filters.iter().any(|rule| {
+                    rule.starts_with(family) || (family == "FNC" && included("JSON003", rule))
+                })
+            {
                 check(&file, &mut self.issues);
             }
         };

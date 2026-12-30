@@ -61,11 +61,13 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
             && json
             && let Err(err) = serde_json::from_str::<serde_json::Value>(&body)
         {
-            // Parser limits alone do not prove that the example has invalid syntax.
-            let reason = err.to_string();
-            if reason.starts_with("recursion limit exceeded")
-                || reason.starts_with("number out of range")
-            {
+            if super::json::is_parser_limit(&err) {
+                out.push(Issue::warning(
+                    file,
+                    line,
+                    "JSON003",
+                    "A nesting or number limit prevented a full check of this JSON example.",
+                ));
                 continue;
             }
             out.push(Issue::error(
@@ -115,12 +117,25 @@ mod tests {
     }
 
     #[test]
-    fn skips_oversize_examples_and_parser_limits() {
+    fn skips_oversize_examples() {
         let large = "x".repeat(MAX_JSON_BLOCK);
         assert!(findings(&format!("~~~json\n{large}\n~~~")).is_empty());
-        assert!(findings("~~~json\n1e500\n~~~").is_empty());
+    }
+
+    #[test]
+    fn parser_limits_warn_even_when_they_hide_a_later_error() {
         let deep = format!("{}{}", "[".repeat(150), "]".repeat(150));
-        assert!(findings(&format!("~~~json\n{deep}\n~~~")).is_empty());
+        for body in ["[1e999,]", "1e500", &deep] {
+            let file = File {
+                path: "example.md".into(),
+                text: format!("Intro\n\n~~~json\n{body}\n~~~"),
+            };
+            let mut issues = Vec::new();
+            check(&file, &mut issues);
+            assert_eq!(issues.len(), 1, "{body}");
+            assert_eq!((issues[0].code, issues[0].line), ("JSON003", 3));
+            assert_eq!(issues[0].severity, super::super::Severity::Warning);
+        }
     }
 
     #[test]
