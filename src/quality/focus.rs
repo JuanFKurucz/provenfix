@@ -97,7 +97,7 @@ fn focused(word: &str, mut js: Tokens<'_>) -> bool {
 }
 
 /// The rest of the text, and whether `/` divides there. After signs and words that
-/// need a value it opens a regular expression. Last, whether a `.` came before: in
+/// need a value it opens a regular expression. Last, whether `.` or `#` came before: in
 /// `x.in / 2` the word is a name.
 #[derive(Clone, Copy)]
 struct Tokens<'a>(&'a str, bool, bool);
@@ -146,7 +146,14 @@ impl<'a> Tokens<'a> {
             let quote = &self.0[..1];
             while let Some(ch) = chars.next() {
                 if ch == '\\' {
-                    chars.next();
+                    if chars.next() == Some('\r') && chars.as_str().starts_with('\n') {
+                        chars.next();
+                    }
+                } else if ch == '\n' && first != '`' {
+                    // Recover at a statement boundary, without accepting a broken title.
+                    self.0 = chars.as_str();
+                    self.1 = false;
+                    return ";";
                 } else if ch == first {
                     self.0 = chars.as_str();
                     return quote;
@@ -157,24 +164,60 @@ impl<'a> Tokens<'a> {
         }
         let identifier =
             |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii();
+        // Keep simple JSX tags together: a slash in </p>, <A/> or <p>/ is
+        // not a regex. A comparison like x < /pattern/ still needs a value.
+        if let Some(tag) = self.0.strip_prefix('<') {
+            let name = |c| identifier(c) || matches!(c, '-' | '.' | ':');
+            let rest = if let Some(close) = tag.strip_prefix('/') {
+                close
+                    .trim_start_matches(name)
+                    .trim_start()
+                    .strip_prefix('>')
+            } else if !divides {
+                let end = tag.trim_start_matches(|c| name(c) || c.is_ascii_whitespace());
+                end.strip_prefix('>').or_else(|| end.strip_prefix("/>"))
+            } else {
+                None
+            };
+            if let Some(rest) = rest {
+                self.0 = rest;
+                return ">";
+            }
+        }
         let end = if identifier(first) {
             self.0.find(|c| !identifier(c)).unwrap_or(self.0.len())
+        } else if matches!(self.0.get(..2), Some("++" | "--" | "/>" | "<<")) {
+            2
+        } else if self.0.starts_with("...") {
+            3
         } else {
             first.len_utf8()
         };
         let (token, rest) = self.0.split_at(end);
         self.0 = rest;
-        self.2 = token == ".";
+        self.2 = matches!(token, "." | "#");
         if member && identifier(first) {
             return token;
         }
-        // Others, such as `}` and `<`, also come before `/` in JSX.
+        // Compound operators end in one of these signs. Postfix ++, -- and
+        // TypeScript's non-null assertion leave a value on the left of division.
         self.1 = !matches!(
             token,
             "(" | ","
                 | "="
                 | ":"
                 | "["
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | "<"
+                | "<<"
+                | ">"
+                | "~"
+                | "^"
+                | "..."
                 | "&"
                 | "|"
                 | "?"
@@ -184,7 +227,11 @@ impl<'a> Tokens<'a> {
                 | "typeof"
                 | "case"
                 | "in"
+                | "instanceof"
                 | "of"
+                | "new"
+                | "extends"
+                | "default"
                 | "delete"
                 | "void"
                 | "throw"
@@ -192,9 +239,7 @@ impl<'a> Tokens<'a> {
                 | "do"
                 | "await"
                 | "yield"
-        ) && !(token == "!" && !divides)
-            // The end of `=>`.
-            && !(token == ">" && !divides);
+        ) && (token != "!" || divides);
         token
     }
 }
