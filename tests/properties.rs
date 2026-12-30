@@ -718,6 +718,14 @@ fn anchors() {
 }
 
 #[test]
+fn user_content_can_be_part_of_the_heading_or_an_alias() {
+    let a = Anchors::of("# User Content Install\n\n## Usage\n");
+    assert!(a.contains("user-content-install"));
+    assert!(a.contains("user-content-user-content-install"));
+    assert!(a.contains("user-content-usage"));
+}
+
+#[test]
 fn an_unreadable_id_in_raw_text_blocks_a_repair() {
     // The second value is read, but parsers disagree on the character reference.
     for id in ["{foo}", "\"a&#150;b\""] {
