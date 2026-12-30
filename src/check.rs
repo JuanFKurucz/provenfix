@@ -580,8 +580,16 @@ fn is_placeholder(url: &str) -> bool {
 #[derive(Default)]
 pub(crate) struct Cache {
     anchors: HashMap<PathBuf, Option<Anchors>>,
-    /// Whether a site generator builds the pages of a folder.
-    sites: HashMap<PathBuf, bool>,
+    sites: HashMap<PathBuf, Site>,
+}
+
+impl Cache {
+    fn site(&mut self, tree: &Tree<'_>, file: &Path) -> &Site {
+        let folder = file.parent().unwrap_or(tree.root());
+        self.sites
+            .entry(folder.to_owned())
+            .or_insert_with(|| generator(tree, file))
+    }
 }
 
 /// Whether the documents, as they are now, still give this repair to a local
@@ -632,6 +640,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 struct Site {
     /// A site generator builds it.
     found: bool,
+    /// A MkDocs configuration applies to the page.
+    mkdocs: bool,
     /// The generator has its own rules for anchors.
     other: bool,
     /// The settings change the anchors.
@@ -704,12 +714,15 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
             // A symbolic link could lead outside the root, so none is followed,
             // and settings that are not read may say anything.
             let path = folder.join(name);
+            let mkdocs = matches!(*name, "mkdocs.yml" | "mkdocs.yaml");
             if tree.is_linked(folder, &path) {
                 site.custom = true;
+                site.mkdocs |= mkdocs;
                 continue;
             }
             if tree.has(folder, &path) {
                 site.found = true;
+                site.mkdocs |= mkdocs;
                 site.other |= CONFIG.contains(name);
                 site.sphinx |= *name == "conf.py";
                 // Jekyll has a file with the same name. These are its keys only.
@@ -788,10 +801,7 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
         }
     }
     let page = pages.into_iter().find(|page| tree.has(tree.root(), page))?;
-    let folder = file.parent()?.to_owned();
-    let site = cache.sites.entry(folder);
-    site.or_insert_with(|| generator(tree, file).found)
-        .then_some(page)
+    cache.site(tree, file).found.then_some(page)
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
@@ -902,6 +912,12 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             "#{wanted} may be a route of a page that runs as an application"
         ));
     }
+    // MkDocs resolves source links from the file, but site addresses from
+    // the published page. Joining the path loses a trailing directory marker.
+    let last = path.rsplit(std::path::is_separator).next();
+    let site_address = !path.is_empty()
+        && (target != real || matches!(last, Some("" | "." | "..")))
+        && cache.site(tree, file).mkdocs;
     let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
         let mut anchors = if has_extension(&real, &["mdx"]) {
@@ -916,15 +932,21 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         anchors.hexo = site.hexo;
         Some(anchors)
     });
-    let Some(anchors) = anchors else {
-        return Verdict::Unverified("the target file cannot be read".into());
-    };
-    if anchors.contains(&wanted) {
+    if anchors.as_ref().is_some_and(|a| a.contains(&wanted)) {
         return Verdict::Ok;
     }
     let name = |real: &Path| {
         let name = real.strip_prefix(root).unwrap_or(real);
         name.to_string_lossy().into_owned()
+    };
+    if site_address {
+        return Verdict::Unverified(format!(
+            "with MkDocs this link may open a page other than {}",
+            name(&real)
+        ));
+    }
+    let Some(anchors) = anchors else {
+        return Verdict::Unverified("the target file cannot be read".into());
     };
     // GitHub starts at the root of the repository, a site at its own root.
     let elsewhere = rooted && matches!(tree, Tree::Disk(_)) && !is_repository(root);

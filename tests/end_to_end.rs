@@ -1712,6 +1712,121 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
 }
 
 #[tokio::test]
+async fn mkdocs_site_addresses_do_not_prove_which_page_owns_an_anchor() {
+    for (path, published, source) in [
+        ("../b/", "docs/x/b.md", "docs/b.md"),
+        ("../b/index.html", "docs/x/b.md", "docs/b/index.md"),
+        ("../b.md/", "docs/x/b.md/index.md", "docs/b.md.md"),
+        ("../b/", "docs/x/b.mkd", "docs/b.md"),
+        ("../b/", "docs/x/b/index.html", "docs/b.md"),
+    ] {
+        let dir = tree(&[
+            ("mkdocs.yml", "site_name: Demo\nuse_directory_urls: true\n"),
+            ("docs/x/a.md", &format!("[x]({path}#set_up)\n")),
+            (published, "<a id=\"set_up\"></a>\n"),
+            (source, "## Set up\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{published}");
+        let Verdict::Unverified(why) = &report.findings[0].verdict else {
+            panic!("{published}: {:?}", report.findings);
+        };
+        assert!(
+            why.contains("MkDocs") && why.replace('\\', "/").contains(source),
+            "{why}"
+        );
+        assert!(fix::changes(&report).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn mkdocs_needs_exact_source_links_even_from_an_index_page() {
+    let index = "docs/x/index.md";
+    for (file, settings) in [
+        (index, "site_name: Demo\n"),
+        (
+            index,
+            "use_directory_urls: false\nuse_directory_urls: true\n",
+        ),
+        (index, "extra: {\nuse_directory_urls: false\n}\n"),
+        (
+            "docs/x/a.md",
+            "site_name: Demo\nuse_directory_urls: false\n",
+        ),
+        (
+            "docs/x/a.md",
+            "site_name: \"Demo\nuse_directory_urls: false\nmore: text\"\n",
+        ),
+    ] {
+        let dir = tree(&[
+            ("docs/x/mkdocs.yaml", settings),
+            (
+                file,
+                "[x](../b/#set_up) [y](../b.md/?q=1#set_up) \
+                 [z](../b.md%2F#set_up) [h](../b.html#set_up)\n",
+            ),
+            ("docs/b.md", "## Set up\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 4, "{settings}");
+        for finding in &report.findings {
+            assert!(
+                matches!(finding.verdict, Verdict::Unverified(_)),
+                "{finding:?}"
+            );
+        }
+        assert!(fix::changes(&report).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn exact_sources_and_sites_without_mkdocs_still_allow_repairs() {
+    let off = "site_name: Demo # use_directory_urls\nuse_directory_urls: false # flat\n";
+    for (settings, path) in [
+        (("mkdocs.yml", ""), "../b.md"),
+        (("mkdocs.yml", ""), ""),
+        (("mkdocs.yml", off), "../b.md"),
+        (("other.yml", ""), "../b/"),
+        (("astro.config.mjs", ""), "../b/"),
+    ] {
+        let dir = tree(&[
+            settings,
+            ("docs/x/a.md", &format!("## Set up\n\n[x]({path}#set_up)\n")),
+            ("docs/b.md", "## Set up\n"),
+            ("docs/x/b.md", "<a id=\"set_up\"></a>\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let changes = fix::changes(&report);
+        assert_eq!(
+            changes.len(),
+            1,
+            "{settings:?} {path}: {:?}",
+            report.findings
+        );
+        assert_eq!(
+            changes[0].after,
+            format!("## Set up\n\n[x]({path}#set-up)\n")
+        );
+    }
+}
+
+#[tokio::test]
+async fn adding_mkdocs_settings_after_the_check_stops_the_write() {
+    let link = "[x](../b/#set_up)\n";
+    let dir = tree(&[("docs/x/a.md", link), ("docs/b.md", "## Set up\n")]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    fs::write(dir.path().join("mkdocs.yml"), "site_name: Demo\n").unwrap();
+    let error = fix::write(dir.path(), &changes).unwrap_err();
+    assert!(error.to_string().contains("the target of ../b/#set_up"));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("docs/x/a.md")).unwrap(),
+        link
+    );
+}
+
+#[tokio::test]
 async fn anchors_of_more_generators_are_not_changed() {
     let page = "[x](#Set_up)\n\n## Set up\n";
     for (name, settings, page, fixed) in [
