@@ -640,6 +640,10 @@ fn links_in_code_of_site_generators_are_marked() {
     assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
     let source = "- ```sh\n  x\n  ```\n\nexport const a = '[y](y.md)'\n\n[x](x.md)\n";
     assert_eq!(marked(mdx(source)), ["unseen y.md", "x.md"]);
+    let source = "```a```\n\nimport '[x](x.md)'\n\nexport const a = '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["unseen x.md", "unseen y.md"]);
+    let source = "~~~`js`\n\nexport const a = 1\n~~~\n[x](x.md)\n\nimport '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
     // A label in capitals.
     let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
     assert_eq!(marked(markdown(source)), ["a.md#x"]);
@@ -711,6 +715,25 @@ fn anchors() {
         Anchors::of("# Re sign\n# Resign\n").candidate("ReSign"),
         None
     );
+}
+
+#[test]
+fn an_unreadable_id_in_raw_text_blocks_a_repair() {
+    // The second value is read, but parsers disagree on the character reference.
+    for id in ["{foo}", "\"a&#150;b\""] {
+        let page =
+            format!("<textarea><div id={id}></div></textarea>\n\n# Foo Bar\n\n[x](#foo_bar)\n");
+        assert_eq!(Anchors::of(&page).candidate("foo_bar"), None, "{page}");
+    }
+}
+
+#[test]
+fn an_html_heading_ends_at_either_case_of_the_closing_tag() {
+    for page in ["<h1>Intro</h1> after\n", "<h1>Intro</H1> after\n"] {
+        let anchors = Anchors::of(page);
+        assert!(anchors.contains("intro"), "{page}");
+        assert!(!anchors.contains("intro-after"), "{page}");
+    }
 }
 
 #[test]
