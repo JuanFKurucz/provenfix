@@ -10,7 +10,7 @@ use percent_encoding::percent_decode_str;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -268,30 +268,6 @@ impl Tree<'_> {
             Self::Disk(_) => path.is_file(),
             Self::Index(index) => index.is_file(path),
         }
-    }
-
-    /// Use the actual names so a mixed-case ReadMe.md is an index too.
-    fn index_pages(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
-        if let Self::Index(index) = self {
-            return Ok(index.index_pages.get(folder).cloned().unwrap_or_default());
-        }
-        let mut pages = Vec::new();
-        if follows_no_link(self.root(), folder) {
-            let entries = match folder.read_dir() {
-                Ok(entries) => entries,
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-                    return Ok(pages);
-                }
-                Err(e) => return Err(e),
-            };
-            for entry in entries {
-                let page = entry?.path();
-                if is_index_page(&page) && self.has(self.root(), &page) {
-                    pages.push(page);
-                }
-            }
-        }
-        Ok(pages)
     }
 
     fn read(&self, path: &Path) -> Result<String, String> {
@@ -664,8 +640,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 struct Site {
     /// A site generator builds it.
     found: bool,
-    /// A generator may show `a.md` at `/a/` instead of `/a.html`.
-    directory_urls: bool,
+    /// MkDocs may publish a.md at a/ instead of a.html.
+    mkdocs_directory_urls: bool,
     /// The generator has its own rules for anchors.
     other: bool,
     /// The settings change the anchors.
@@ -673,6 +649,37 @@ struct Site {
     sphinx: bool,
     /// It may be Hexo.
     hexo: bool,
+}
+
+/// Only a single, plain top-level false opts out of MkDocs' default.
+fn directory_urls_off(text: &str) -> bool {
+    let mut lines = text.lines().filter(|line| {
+        let line = line.trim_start();
+        !line.is_empty() && !line.starts_with('#')
+    });
+    let setting = |line: &&str| {
+        line.split_once(':').is_some_and(|(key, _)| {
+            matches!(
+                key.trim_end(),
+                "use_directory_urls" | "'use_directory_urls'" | "\"use_directory_urls\""
+            )
+        })
+    };
+    let Some((_, value)) = lines.find(setting).and_then(|line| line.split_once(':')) else {
+        return false;
+    };
+    // Even in column one this could be inside a flow mapping or a longer
+    // value. The next line must start a new key or end the document.
+    let mut rest = lines.peekable();
+    let mut words = value.split_ascii_whitespace();
+    value.starts_with([' ', '\t'])
+        && matches!(words.next(), Some("false" | "False" | "FALSE"))
+        && words.next().is_none_or(|word| word.starts_with('#'))
+        && rest.peek().is_none_or(|line| {
+            line.trim_end() == "..."
+                || (!line.starts_with([' ', '\t', ',', '}']) && line.contains(':'))
+        })
+        && !rest.any(|line| setting(&line))
 }
 
 /// The settings are looked for from the page up to the top of the repository, at
@@ -738,8 +745,10 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
             // A symbolic link could lead outside the root, so none is followed,
             // and settings that are not read may say anything.
             let path = folder.join(name);
+            let mkdocs = matches!(*name, "mkdocs.yml" | "mkdocs.yaml");
             if tree.is_linked(folder, &path) {
                 site.custom = true;
+                site.mkdocs_directory_urls |= mkdocs;
                 continue;
             }
             if tree.has(folder, &path) {
@@ -763,14 +772,8 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
                     });
                 // Settings that cannot be read may say anything.
                 let settings = tree.read(&path);
-                site.directory_urls |= !matches!(*name, "mkdocs.yml" | "mkdocs.yaml")
-                    || !settings.as_ref().is_ok_and(|text| {
-                        text.lines().any(|line| {
-                            line.strip_prefix("use_directory_urls:")
-                                .and_then(|value| value.split_whitespace().next())
-                                .is_some_and(|value| value.eq_ignore_ascii_case("false"))
-                        })
-                    });
+                site.mkdocs_directory_urls |=
+                    mkdocs && !settings.as_ref().is_ok_and(|text| directory_urls_off(text));
                 site.custom |= settings.map_or(true, |text| {
                     text.lines().any(|line| {
                         // The search of a theme has a pattern in brackets.
@@ -813,90 +816,25 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
     site
 }
 
-/// Documentation generators let links omit the extension or name the output.
-fn page_names(target: &Path, extensions: &[&str]) -> Vec<PathBuf> {
-    let mut names = vec![target.to_owned()];
-    let html = has_extension(target, &["html"]);
-    for extension in extensions {
-        let mut appended = target.as_os_str().to_owned();
-        appended.push(format!(".{extension}"));
-        names.push(appended.into());
-        if html {
-            names.push(target.with_extension(extension));
-        }
-    }
-    names
-}
-
-// Extra site pages can rule out a repair, never supply one.
-const PUBLISHED: [&str; 6] = ["md", "mdx", "markdown", "mkd", "mkdn", "mdown"];
-
-fn index_name(file: &Path) -> bool {
-    file.file_stem()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| matches!(s, "index" | "_index") || s.eq_ignore_ascii_case("README"))
-}
-
-fn is_index_page(file: &Path) -> bool {
-    has_extension(file, &PUBLISHED) && index_name(file)
-}
-
-/// A page other than the source match that the published address may open.
-/// Many generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
-fn page_of_address(
-    tree: &Tree<'_>,
-    file: &Path,
-    path: &str,
-    source: Option<&Path>,
-) -> io::Result<Option<PathBuf>> {
-    let root = tree.root();
-    let extensions = source.map_or(&MARKDOWN[..], |_| &PUBLISHED);
-    let folder = file.parent().unwrap_or(root);
-    let page = file.with_extension("");
-    let index = index_name(file);
-    let addresses: &[&Path] = match (source, file.file_stem().and_then(|s| s.to_str())) {
-        (_, Some("index" | "README" | "..")) => &[folder],
-        (Some(_), Some(s)) if index || s.eq_ignore_ascii_case("_index") => &[folder, &page],
-        _ if index => &[folder],
-        _ => &[&page],
+/// The page that `path` leads to from the address of `file` on a site. Many
+/// generators show `a.md` at `/a/`, so that `../b/` in it is `b.md`.
+fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) -> Option<PathBuf> {
+    let address = |file: &Path| match file.file_stem()?.to_str()? {
+        "index" | "_index" | "README" => file.parent().map(Path::to_owned),
+        _ => Some(file.with_extension("")),
     };
-    let (mut pages, mut folders) = (Vec::new(), Vec::new());
-    for target in addresses.iter().filter_map(|a| join_inside(root, a, path)) {
-        pages.extend(page_names(&target, extensions));
-        folders.push(target.clone());
-        if has_extension(&target, &["html", "htm"]) {
-            if has_extension(&target, &["htm"]) {
-                pages.extend(extensions.iter().map(|ext| target.with_extension(ext)));
-            }
-            let name = target.file_stem().and_then(|s| s.to_str());
-            if name.is_some_and(|s| s.eq_ignore_ascii_case("index")) {
-                // Both b.md and b/README.md can be published at b/index.html.
-                let folder = target.parent().unwrap_or(root);
-                pages.extend(page_names(folder, extensions));
-                folders.push(folder.to_owned());
-            } else if !matches!(name, Some("." | "..")) {
-                folders.push(target.with_extension(""));
-            }
+    let target = join_inside(tree.root(), &address(file)?, path)?;
+    let mut pages = Vec::new();
+    for extension in MARKDOWN {
+        let mut page = target.clone().into_os_string();
+        page.push(format!(".{extension}"));
+        pages.push(page.into());
+        for index in ["index", "_index", "README"] {
+            pages.push(target.join(format!("{index}.{extension}")));
         }
     }
-    for page in pages {
-        if has_extension(&page, extensions)
-            && !tree.is_linked(root, &page)
-            && let Place::At(real) = tree.place(&page)
-            && Some(real.as_path()) != source
-            && tree.is_file(&real)
-        {
-            return Ok(Some(real));
-        }
-    }
-    for folder in folders {
-        let mut indexes = tree.index_pages(&folder)?;
-        indexes.retain(|p| has_extension(p, extensions) && Some(p.as_path()) != source);
-        if let Some(page) = indexes.into_iter().min() {
-            return Ok(Some(page));
-        }
-    }
-    Ok(None)
+    let page = pages.into_iter().find(|page| tree.has(tree.root(), page))?;
+    cache.site(tree, file).found.then_some(page)
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
@@ -941,7 +879,16 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         }
     };
 
-    let candidates = page_names(&target, &MARKDOWN);
+    // Documentation generators let links omit the extension or name the output.
+    let mut candidates = vec![target.clone()];
+    for extension in MARKDOWN {
+        let mut appended = target.clone().into_os_string();
+        appended.push(format!(".{extension}"));
+        candidates.push(appended.into());
+        if has_extension(&target, &["html"]) {
+            candidates.push(target.with_extension(extension));
+        }
+    }
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in &candidates {
@@ -977,12 +924,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
             )
-        } else if let Some(page) = page_of_address(tree, file, &path, None).transpose()
-            && cache.site(tree, file).found
-        {
-            let Ok(page) = page else {
-                return Verdict::Unverified("the site directory cannot be read".into());
-            };
+        } else if let Some(page) = page_of_address(tree, file, &path, cache) {
             Verdict::Unverified(format!(
                 "file not found, but it may be the address of {} on the site",
                 page.strip_prefix(root).unwrap_or(&page).display()
@@ -1003,6 +945,12 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             "#{wanted} may be a route of a page that runs as an application"
         ));
     }
+    // MkDocs resolves source links from the file, but site addresses from
+    // the published page. Joining the path loses a trailing directory marker.
+    let last = path.rsplit(std::path::is_separator).next();
+    let site_address = !path.is_empty()
+        && (target != real || matches!(last, Some("" | "." | "..")))
+        && cache.site(tree, file).mkdocs_directory_urls;
     let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
         let mut anchors = if has_extension(&real, &["mdx"]) {
@@ -1017,15 +965,21 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         anchors.hexo = site.hexo;
         Some(anchors)
     });
-    let Some(anchors) = anchors else {
-        return Verdict::Unverified("the target file cannot be read".into());
-    };
-    if anchors.contains(&wanted) {
+    if anchors.as_ref().is_some_and(|a| a.contains(&wanted)) {
         return Verdict::Ok;
     }
     let name = |real: &Path| {
         let name = real.strip_prefix(root).unwrap_or(real);
         name.to_string_lossy().into_owned()
+    };
+    if site_address {
+        return Verdict::Unverified(format!(
+            "with MkDocs directory URLs this link may open a page other than {}",
+            name(&real)
+        ));
+    }
+    let Some(anchors) = anchors else {
+        return Verdict::Unverified("the target file cannot be read".into());
     };
     // GitHub starts at the root of the repository, a site at its own root.
     let elsewhere = rooted && matches!(tree, Tree::Disk(_)) && !is_repository(root);
@@ -1112,28 +1066,13 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
                     "no anchor #{wanted} in {name}; #{anchor} may be right, but {why}"
                 ));
             }
-            let repair = Verdict::Fix {
+            Verdict::Fix {
                 new: format!("{before}#{anchor}"),
                 evidence: format!(
                     "{name} has no anchor #{wanted}; #{anchor} is the only anchor with the same \
                      letters and digits"
                 ),
-            };
-            // A relative site address starts at the published page. An explicit
-            // source file link starts at the folder of the source as usual.
-            if (target != real || path.ends_with('/'))
-                && cache.site(tree, file).directory_urls
-                && let Some(page) = page_of_address(tree, file, &path, Some(&real)).transpose()
-            {
-                let Ok(page) = page else {
-                    return Verdict::Unverified("the site directory cannot be read".into());
-                };
-                return Verdict::Unverified(format!(
-                    "the site address may open {} instead of {name}",
-                    page.strip_prefix(root).unwrap_or(&page).display()
-                ));
             }
-            repair
         }
         _ => match anchors.doubt(&wanted) {
             Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
