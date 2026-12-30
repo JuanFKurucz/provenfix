@@ -4,7 +4,7 @@
 //! page. This lists what is known to be plain text. A repair needs both: what
 //! nobody thought of costs a repair here, and not a document.
 
-use crate::extract::{Link, body_options, label, strip_bom, strip_front};
+use crate::extract::{Link, body_options, label, strip_bom, strip_front, within};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -52,6 +52,8 @@ pub(crate) struct Page {
     /// Text to search for a displayed address, regardless of which target it names.
     rst_text: String,
     rst_shown: Mutex<HashMap<String, bool>>,
+    /// Interpreted text between single backticks, whatever its role.
+    rst_interpreted: Vec<Range<usize>>,
     /// The lines of reST targets, and where the destination of each one starts.
     rst_targets: Vec<(Range<usize>, usize)>,
 }
@@ -158,12 +160,23 @@ impl Page {
     /// is certain, and lines that hold nothing but a target.
     fn rst(source: &str) -> Self {
         let (mut at, body) = strip_bom(source);
-        let mut page = Self::default();
+        let mut page = Self {
+            rst_interpreted: rst_interpreted(source),
+            ..Self::default()
+        };
+        let mut ranges = page.rst_interpreted.iter();
+        let mut next = ranges.next();
         let mut start = 0;
-        for (i, part) in source.split('`').enumerate() {
+        for part in source.split('`') {
             let end = start + part.len();
             let after = &source[end..];
-            let name = i > 0 && (after.starts_with("`_") || after.starts_with("`:"));
+            let before = &source[..start];
+            let literal = before.ends_with("``") && after.starts_with("``");
+            let paired = next.is_some_and(|range| range.contains(&start));
+            if next.is_some_and(|range| range.end == end) {
+                next = ranges.next();
+            }
+            let name = paired && (after.starts_with("`_") || after.starts_with("`: "));
             let text = match part.rsplit_once('<') {
                 Some((label, url))
                     if !label.trim().is_empty()
@@ -178,9 +191,8 @@ impl Page {
                 page.shown.links.push(start..start + text.len());
             }
             // A scheme outside backquotes marks an address we can edit independently.
-            let literal = source[..start].ends_with("``") && after.starts_with("``");
             let text = text.replace('\\', "").to_ascii_lowercase();
-            if name || literal || i % 2 == 1 {
+            if paired || literal {
                 for word in text.split_inclusive(char::is_whitespace) {
                     let start = word.find(char::is_alphanumeric).unwrap_or(0);
                     page.rst_text.push_str(&word[..start]);
@@ -297,7 +309,14 @@ impl Page {
             return Some("its place in the document is not clear");
         };
         if rst {
-            let embedded = before.ends_with('<') && after.starts_with(">`_");
+            let embedded = before.ends_with('<')
+                && after.strip_prefix(">`_").is_some_and(|rest| {
+                    let tail = rest.strip_prefix('_').unwrap_or(rest);
+                    !tail.starts_with(|c: char| c == '_' || c.is_alphanumeric())
+                });
+            if link.bare && !embedded && within(&self.rst_interpreted, range.start) {
+                return Some("the address is in interpreted text");
+            }
             let targets = &self.rst_targets;
             let next = targets.partition_point(|(line, _)| line.end <= range.start);
             let target = targets
@@ -424,6 +443,36 @@ impl Page {
         (!plain || text.to_ascii_lowercase().replace(' ', "-") != new)
             .then_some("the heading has more than plain words")
     }
+}
+
+/// The first eligible close ends the earliest open backtick in the paragraph.
+/// If none closes it, none can close a later opener in that paragraph either.
+fn rst_interpreted(source: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut open = None;
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            open = None;
+        }
+        for (i, _) in line.match_indices('`') {
+            let before = line[..i].chars().next_back().unwrap_or(' ');
+            let after = line[i + 1..].chars().next().unwrap_or(' ');
+            if matches!(before, '\\' | '`') || after == '`' {
+                continue;
+            }
+            if let Some(start) = open {
+                if !before.is_whitespace() && !after.is_alphanumeric() {
+                    ranges.push(start..offset + i);
+                    open = None;
+                }
+            } else if !before.is_alphanumeric() && !after.is_whitespace() {
+                open = Some(offset + i + 1);
+            }
+        }
+        offset += line.len();
+    }
+    ranges
 }
 
 /// A second scheme can be part of the path or query.
