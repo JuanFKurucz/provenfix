@@ -65,6 +65,29 @@ fn strict_check_preserves_clean_and_broken_exit_codes() {
     );
 }
 
+#[test]
+fn an_escaped_anchor_needs_a_manual_correction() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("a.md");
+    let original = b"[x](#Set\\_up)\n\n## Set up\n";
+    fs::write(&path, original).unwrap();
+
+    let check = run(dir.path(), &["check"]);
+    assert_eq!(check.status.code(), Some(1));
+    let text = String::from_utf8(check.stdout).unwrap();
+    assert!(text.contains("BROKEN a.md:1"), "{text}");
+    assert!(
+        text.contains("should be #set-up") && text.contains("edit by hand"),
+        "{text}"
+    );
+
+    let dry = run(dir.path(), &["fix", "--dry-run"]);
+    assert!(dry.status.success());
+    assert!(dry.stdout.is_empty());
+    assert!(run(dir.path(), &["fix", "--write"]).status.success());
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
 #[cfg(unix)]
 #[test]
 fn preview_patch_preserves_literal_filenames() {
