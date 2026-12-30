@@ -1850,6 +1850,46 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_site_address_may_lead_to_a_symlink_on_disk() {
+    use std::os::unix::fs::symlink;
+
+    let page = "[a](../guide/) [b](../book/) [c](../gone/) [d](../topic/) \
+                [e](../Guide/) [f](../dead/) [g](../away/)\n";
+    let dir = tree(&[
+        ("mkdocs.yml", "site_name: Test\n"),
+        ("docs/a.md", page),
+        ("README.md", ""),
+        ("chapters/index.md", ""),
+        ("docs/Topic.md", ""),
+    ]);
+    let docs = dir.path().join("docs");
+    symlink("../README.md", docs.join("guide.md")).unwrap();
+    symlink("../chapters", docs.join("book")).unwrap();
+    symlink("absent.md", docs.join("dead.md")).unwrap();
+    let outside = tree(&[("other.md", "")]);
+    symlink(outside.path().join("other.md"), docs.join("away.md")).unwrap();
+
+    let guide = if docs.join("Guide.md").try_exists().unwrap() {
+        'U'
+    } else {
+        'B'
+    };
+    let report = run(dir.path(), options()).await.unwrap();
+    let verdicts = report.findings.iter().map(|f| match f.verdict {
+        Verdict::Unverified(_) => 'U',
+        Verdict::Broken(_) => 'B',
+        _ => '?',
+    });
+    assert_eq!(
+        verdicts.collect::<String>(),
+        format!("UUBB{guide}BB"),
+        "{}",
+        report.render()
+    );
+}
+
 #[tokio::test]
 async fn mkdocs_site_addresses_do_not_prove_which_page_owns_an_anchor() {
     for (path, published, source) in [
