@@ -1,6 +1,6 @@
 //! Read raw Git blobs, including partially staged files, without a checkout.
 
-use super::{MARKDOWN, MAX_DOCUMENT, has_extension, is_document};
+use super::{MARKDOWN, MAX_DOCUMENT, Place, has_extension, is_document};
 use crate::Error;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -226,8 +226,14 @@ impl Index {
         (changed, unchanged)
     }
 
-    pub(super) fn contains(&self, path: &Path) -> bool {
-        self.is_file(path) || self.directories.contains(path)
+    pub(super) fn place(&self, path: &Path) -> Place {
+        if self.is_file(path) || self.directories.contains(path) {
+            Place::At(path.to_owned())
+        } else if self.excludes(path) {
+            Place::Unknown("the Git index has a symbolic link or a submodule on this path")
+        } else {
+            Place::Missing
+        }
     }
 
     /// Whether the path is, or is below, an entry that is not a regular file.

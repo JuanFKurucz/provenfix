@@ -80,12 +80,13 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
 /// Check local links in staged documents against the current Git index.
 /// Never read working-tree files, contact linked servers or apply edits.
 pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
-    let paths = index::changed_files(is_document)?;
+    let mut paths = index::changed_files(is_document)?;
     if paths.is_empty() {
         return Ok(Report::default());
     }
-    let tree = Tree::Index(Box::new(index::Index::load()?));
-    let paths = paths.into_iter().filter(|p| tree.is_file(p));
+    let index = index::Index::load()?;
+    paths.retain(|p| index.is_file(p));
+    let tree = Tree::Index(Box::new(index));
     Ok(finish(scan(&tree, paths, allow, None, None)?))
 }
 
@@ -207,12 +208,11 @@ impl Tree<'_> {
     fn place(&self, path: &Path) -> Place {
         match self {
             Self::Disk(root) => files::place(root, path),
-            Self::Index(index) if index.contains(path) => Place::At(path.to_owned()),
-            Self::Index(_) => Place::Missing,
+            Self::Index(index) => index.place(path),
         }
     }
 
-    /// Whether a path that was not found is a symbolic link or in a submodule.
+    /// Whether a missing path may be in a submodule that is not checked out.
     fn holds_no_text(&self, path: &Path) -> bool {
         match self {
             // Git leaves an empty folder for a submodule that is not checked out,
@@ -238,7 +238,7 @@ impl Tree<'_> {
                             .any(|modules| modules.is_ok_and(|m| m.is_file()))
                 })
             }
-            Self::Index(index) => index.excludes(path),
+            Self::Index(_) => false, // Already settled by Index::place.
         }
     }
 
@@ -263,10 +263,10 @@ impl Tree<'_> {
         }
     }
 
-    fn is_file(&self, path: &Path) -> bool {
+    fn is_file(&self, path: &Path) -> std::io::Result<bool> {
         match self {
-            Self::Disk(_) => path.is_file(),
-            Self::Index(index) => index.is_file(path),
+            Self::Disk(_) => path.metadata().map(|data| data.is_file()),
+            Self::Index(index) => Ok(index.is_file(path)),
         }
     }
 
@@ -824,7 +824,9 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         None => (url, None),
     };
     let path = before.split('?').next().unwrap_or_default();
-    let path = percent_decode_str(path).decode_utf8_lossy();
+    let Ok(path) = percent_decode_str(path).decode_utf8() else {
+        return Verdict::Unverified("the decoded file name is not valid UTF-8".into());
+    };
     let rooted = path.starts_with('/');
     let target = if path.is_empty() {
         file.to_path_buf()
@@ -862,6 +864,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         match tree.place(candidate) {
             Place::At(real) if !found.contains(&real) => found.push(real),
             Place::At(_) | Place::Missing => continue,
+            Place::Unknown(why) => return Verdict::Unverified(why.into()),
             // The same words for everything there, so that they say nothing of it.
             Place::Outside => {
                 return Verdict::Unverified(
@@ -904,8 +907,10 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         return Verdict::Ok;
     };
     let wanted = percent_decode_str(fragment).decode_utf8_lossy();
-    if !tree.is_file(&real) || !has_extension(&real, &MARKDOWN) {
-        return Verdict::Ok;
+    match tree.is_file(&real) {
+        Ok(true) if has_extension(&real, &MARKDOWN) => {}
+        Ok(_) => return Verdict::Ok,
+        Err(_) => return Verdict::Unverified("cannot tell whether the target is a file".into()),
     }
     if wanted.starts_with(['/', '!']) {
         return Verdict::Unverified(format!(
