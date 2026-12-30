@@ -194,6 +194,148 @@ fn incoming_compares_anchors_to_head_and_keeps_normal_staged_findings() {
 }
 
 #[test]
+fn incoming_omits_links_to_an_unchanged_oversized_target_but_strict_fails() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](big.md#start)\n");
+    repo.write("big.md", &"x".repeat(2 * 1024 * 1024 + 1));
+    repo.write("other.md", "# Before\n");
+    repo.commit();
+    repo.write("other.md", "# After\n");
+    repo.git(&["add", "other.md"]);
+
+    let plain = repo.check(0, &[]);
+    let strict = repo.check(3, &["--strict"]);
+    for text in [&plain, &strict] {
+        assert!(!text.contains("a.md:1"), "{text}");
+        assert!(
+            text.contains("SKIPPED big.md\n  larger than 2 MiB"),
+            "{text}"
+        );
+    }
+    assert!(
+        strict.contains("INCOMPLETE (--strict): 0 unverified, 0 blocked, 1 skipped"),
+        "{strict}"
+    );
+}
+
+#[test]
+fn incoming_omits_a_link_when_the_second_candidate_is_skipped_in_the_staged_scan() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b#start)\n");
+    repo.write("b.md", "# Other\n");
+    fs::write(repo.0.path().join("b.mdx"), [0xff]).unwrap();
+    repo.commit();
+    fs::write(repo.0.path().join("b.mdx"), [0xfe]).unwrap();
+    repo.git(&["add", "b.mdx"]);
+
+    let text = repo.check(3, &["--strict"]);
+    assert!(text.contains("SKIPPED b.mdx"), "{text}");
+    assert!(!text.contains("a.md:1"), "{text}");
+}
+
+#[test]
+fn incoming_reports_a_previously_working_link_to_a_now_oversized_target() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](big.md#start)\n");
+    repo.write("big.md", "# Start\n");
+    repo.commit();
+    repo.write("big.md", &"x".repeat(2 * 1024 * 1024 + 1));
+    repo.git(&["add", "big.md"]);
+
+    for text in [repo.check(0, &[]), repo.check(3, &["--strict"])] {
+        assert!(text.contains("SKIPPED big.md"), "{text}");
+        assert!(
+            text.contains("UNVERIFIED a.md:1\n  big.md#start\n  the target file cannot be read"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn incoming_reports_an_oversized_previous_target() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b.md#start)\n");
+    repo.write("b.md", &format!("# Start\n{}", "a".repeat(2 * 1024 * 1024)));
+    repo.commit();
+    repo.write("b.md", "# End\n");
+    repo.git(&["add", "b.md"]);
+
+    for text in [repo.check(0, &[]), repo.check(3, &["--strict"])] {
+        assert!(text.contains("UNVERIFIED a.md:1\n  b.md#start"), "{text}");
+        assert!(
+            text.contains("state before the commit could not be read"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn incoming_distinguishes_an_unreadable_target_from_a_mkdocs_address() {
+    let repo = Repo::new();
+    repo.write("mkdocs.yml", "site_name: Test\n");
+    repo.write("a.md", "[x](b#start)\n[y](c#start)\n");
+    fs::write(repo.0.path().join("b.md"), [0xff]).unwrap();
+    repo.write("c.md", "# Before\n");
+    repo.commit();
+    repo.git(&["rm", "b.md", "c.md"]);
+    let text = repo.check(3, &["--strict"]);
+    assert!(text.contains("UNVERIFIED a.md:1"), "{text}");
+    assert!(!text.contains("a.md:2"), "{text}");
+}
+
+#[test]
+fn incoming_omits_an_anchor_missing_in_both_versions() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b.md#start)\n");
+    repo.write("b.md", "# Before\n");
+    repo.commit();
+    repo.write("b.md", "# End\n");
+    repo.git(&["add", "b.md"]);
+    assert!(!repo.check(0, &["--strict"]).contains("a.md:1"));
+}
+
+#[test]
+fn incoming_omits_a_working_link_even_if_the_previous_target_was_unreadable() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b.md#start)\n");
+    fs::write(repo.0.path().join("b.md"), [0xff]).unwrap();
+    repo.commit();
+    repo.write("b.md", "# Start\n");
+    repo.git(&["add", "b.md"]);
+    assert!(!repo.check(0, &["--strict"]).contains("a.md:1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn incoming_omits_a_link_that_previously_targeted_a_symlink() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b.md#start)\n");
+    repo.write("other.md", "# Start\n");
+    std::os::unix::fs::symlink("other.md", repo.0.path().join("b.md")).unwrap();
+    repo.commit();
+    repo.git(&["rm", "b.md"]);
+    repo.write("b.md", "# End\n");
+    repo.git(&["add", "b.md"]);
+    assert!(!repo.check(0, &["--strict"]).contains("a.md:1"));
+}
+
+#[test]
+fn incoming_never_repairs_a_link_with_an_unreadable_previous_candidate() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b#Set_up)\n[y](b.mdx#start)\n");
+    repo.write("b.md", "# Before\n");
+    fs::write(repo.0.path().join("b.mdx"), [0xff]).unwrap();
+    repo.commit();
+    repo.git(&["rm", "b.mdx"]);
+    repo.write("b.md", "# Set up\n");
+    repo.git(&["add", "b.md"]);
+    let text = repo.check(3, &["--strict"]);
+    assert!(text.contains("UNVERIFIED a.md:1"), "{text}");
+    assert!(text.contains("UNVERIFIED a.md:2"), "{text}");
+    assert!(!text.contains("b#set-up"), "{text}");
+}
+
+#[test]
 fn incoming_has_no_baseline_on_first_commit_and_ignores_unrelated_changes() {
     let repo = Repo::new();
     repo.write("intro.md", "[broken](missing.md)\n");
