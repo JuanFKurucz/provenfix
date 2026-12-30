@@ -814,18 +814,22 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
 }
 
 /// Documentation generators let links omit the extension or name the output.
-fn source_names(target: &Path) -> Vec<PathBuf> {
+fn page_names(target: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut names = vec![target.to_owned()];
-    for extension in MARKDOWN {
+    let html = has_extension(target, &["html"]);
+    for extension in extensions {
         let mut appended = target.as_os_str().to_owned();
         appended.push(format!(".{extension}"));
         names.push(appended.into());
-        if has_extension(target, &["html"]) {
+        if html {
             names.push(target.with_extension(extension));
         }
     }
     names
 }
+
+// Extra site pages can rule out a repair, never supply one.
+const PUBLISHED: [&str; 6] = ["md", "mdx", "markdown", "mkd", "mkdn", "mdown"];
 
 fn index_name(file: &Path) -> bool {
     file.file_stem()
@@ -834,7 +838,7 @@ fn index_name(file: &Path) -> bool {
 }
 
 fn is_index_page(file: &Path) -> bool {
-    has_extension(file, &MARKDOWN) && index_name(file)
+    has_extension(file, &PUBLISHED) && index_name(file)
 }
 
 /// A page other than the source match that the published address may open.
@@ -846,33 +850,37 @@ fn page_of_address(
     source: Option<&Path>,
 ) -> io::Result<Option<PathBuf>> {
     let root = tree.root();
-    let address = if index_name(file) || file.file_stem().is_some_and(|s| s == "..") {
-        file.parent().unwrap_or(root).to_owned()
-    } else {
-        file.with_extension("")
+    let extensions = source.map_or(&MARKDOWN[..], |_| &PUBLISHED);
+    let folder = file.parent().unwrap_or(root);
+    let page = file.with_extension("");
+    let index = index_name(file);
+    let addresses: &[&Path] = match (source, file.file_stem().and_then(|s| s.to_str())) {
+        (_, Some("index" | "README" | "..")) => &[folder],
+        (Some(_), Some(s)) if index || s.eq_ignore_ascii_case("_index") => &[folder, &page],
+        _ if index => &[folder],
+        _ => &[&page],
     };
-    let Some(target) = join_inside(root, &address, path) else {
-        return Ok(None);
-    };
-    let mut pages = source_names(&target);
-    let mut folders = vec![target.clone()];
-    if has_extension(&target, &["html", "htm"]) {
-        // Only consider .htm as an alternative, never as proof for a repair.
-        if has_extension(&target, &["htm"]) {
-            pages.extend(MARKDOWN.map(|ext| target.with_extension(ext)));
-        }
-        let name = target.file_stem().and_then(|s| s.to_str());
-        if name.is_some_and(|s| s.eq_ignore_ascii_case("index")) {
-            // Both b.md and b/README.md can be published at b/index.html.
-            let folder = target.parent().unwrap_or(root);
-            pages.extend(source_names(folder));
-            folders.push(folder.to_owned());
-        } else if !matches!(name, Some("." | "..")) {
-            folders.push(target.with_extension(""));
+    let (mut pages, mut folders) = (Vec::new(), Vec::new());
+    for target in addresses.iter().filter_map(|a| join_inside(root, a, path)) {
+        pages.extend(page_names(&target, extensions));
+        folders.push(target.clone());
+        if has_extension(&target, &["html", "htm"]) {
+            if has_extension(&target, &["htm"]) {
+                pages.extend(extensions.iter().map(|ext| target.with_extension(ext)));
+            }
+            let name = target.file_stem().and_then(|s| s.to_str());
+            if name.is_some_and(|s| s.eq_ignore_ascii_case("index")) {
+                // Both b.md and b/README.md can be published at b/index.html.
+                let folder = target.parent().unwrap_or(root);
+                pages.extend(page_names(folder, extensions));
+                folders.push(folder.to_owned());
+            } else if !matches!(name, Some("." | "..")) {
+                folders.push(target.with_extension(""));
+            }
         }
     }
     for page in pages {
-        if has_extension(&page, &MARKDOWN)
+        if has_extension(&page, extensions)
             && !tree.is_linked(root, &page)
             && let Place::At(real) = tree.place(&page)
             && Some(real.as_path()) != source
@@ -882,12 +890,9 @@ fn page_of_address(
         }
     }
     for folder in folders {
-        let indexes = tree.index_pages(&folder)?;
-        if let Some(page) = indexes
-            .into_iter()
-            .filter(|p| Some(p.as_path()) != source)
-            .min()
-        {
+        let mut indexes = tree.index_pages(&folder)?;
+        indexes.retain(|p| has_extension(p, extensions) && Some(p.as_path()) != source);
+        if let Some(page) = indexes.into_iter().min() {
             return Ok(Some(page));
         }
     }
@@ -936,7 +941,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
         }
     };
 
-    let candidates = source_names(&target);
+    let candidates = page_names(&target, &MARKDOWN);
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in &candidates {
@@ -1116,8 +1121,7 @@ fn local(tree: &Tree<'_>, file: &Path, url: &str, editable: bool, cache: &mut Ca
             };
             // A relative site address starts at the published page. An explicit
             // source file link starts at the folder of the source as usual.
-            if !path.is_empty()
-                && !is_document(&target)
+            if (target != real || path.ends_with('/'))
                 && cache.site(tree, file).directory_urls
                 && let Some(page) = page_of_address(tree, file, &path, Some(&real)).transpose()
             {
