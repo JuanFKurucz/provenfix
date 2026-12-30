@@ -714,6 +714,25 @@ fn anchors() {
 }
 
 #[test]
+fn an_unreadable_id_in_raw_text_blocks_a_repair() {
+    // The second value is read, but parsers disagree on the character reference.
+    for id in ["{foo}", "\"a&#150;b\""] {
+        let page =
+            format!("<textarea><div id={id}></div></textarea>\n\n# Foo Bar\n\n[x](#foo_bar)\n");
+        assert_eq!(Anchors::of(&page).candidate("foo_bar"), None, "{page}");
+    }
+}
+
+#[test]
+fn an_html_heading_ends_at_either_case_of_the_closing_tag() {
+    for page in ["<h1>Intro</h1> after\n", "<h1>Intro</H1> after\n"] {
+        let anchors = Anchors::of(page);
+        assert!(anchors.contains("intro"), "{page}");
+        assert!(!anchors.contains("intro-after"), "{page}");
+    }
+}
+
+#[test]
 fn a_link_that_lost_a_sign_of_the_heading_is_not_repaired() {
     for (page, link) in [
         ("## Learn C#\n", "Learn_C"),
