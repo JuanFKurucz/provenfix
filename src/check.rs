@@ -860,18 +860,46 @@ fn ambiguous_address(tree: &Tree<'_>, file: &Path, path: &str) -> bool {
     if path.split(std::path::is_separator).any(|part| part == "..") {
         return true;
     }
-    // Keep ./b unless a page under /x/a/ could also answer it. A directory
-    // may have an index, and even a page we cannot repair can be the target.
-    let address = file.with_extension("");
-    if file.file_stem().is_some_and(|stem| stem == "index")
-        || matches!(tree.place(&address), Place::Missing)
-    {
+    if file.file_stem().is_some_and(|stem| stem == "index") {
         return false;
     }
-    let extensions = MARKDOWN.into_iter().chain(["astro", "mkd", "html", "rst"]);
-    page_candidates(&address.join(path), extensions)
-        .iter()
-        .any(|page| !matches!(tree.place(page), Place::Missing))
+    // b.html and b/index.html can both come from b.* or a page in b/.
+    let mut child = PathBuf::from(path);
+    if has_extension(&child, &["html"]) {
+        child.set_extension("");
+    }
+    if child.ends_with("index") && child.parent().and_then(Path::file_name).is_some() {
+        child.pop();
+    }
+    let (Some(parent), Some(name)) = (child.parent(), child.file_name()) else {
+        return true;
+    };
+    let folder = file.with_extension("").join(parent);
+    let folder = match tree.place(&folder) {
+        Place::Missing => return false,
+        Place::Unknown(_) | Place::Outside => return true,
+        Place::At(real) if matches!(tree.is_file(&real), Ok(true)) => return false,
+        Place::At(real) => real,
+    };
+    // A directory may have an index. Even extensions we cannot read count.
+    let matches = |entry: &std::ffi::OsStr| {
+        entry
+            .as_encoded_bytes()
+            .strip_prefix(name.as_encoded_bytes())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"."))
+    };
+    match tree {
+        Tree::Disk(_) => {
+            let Ok(mut entries) = folder.read_dir() else {
+                return true;
+            };
+            entries.any(|entry| match entry {
+                Ok(entry) => matches(&entry.file_name()),
+                Err(_) => true,
+            })
+        }
+        Tree::Index(index) => index.names(&folder).any(matches),
+    }
 }
 
 /// Whether other pages may include the file, by its name or that of a folder.
