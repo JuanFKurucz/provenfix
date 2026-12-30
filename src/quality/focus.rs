@@ -97,7 +97,7 @@ fn focused(word: &str, mut js: Tokens<'_>) -> bool {
 }
 
 /// The rest of the text, and whether `/` divides there. After signs and words that
-/// need a value it opens a regular expression. Last, whether a `.` came before: in
+/// need a value it opens a regular expression. Last, whether `.` or `#` came before: in
 /// `x.in / 2` the word is a name.
 #[derive(Clone, Copy)]
 struct Tokens<'a>(&'a str, bool, bool);
@@ -146,7 +146,14 @@ impl<'a> Tokens<'a> {
             let quote = &self.0[..1];
             while let Some(ch) = chars.next() {
                 if ch == '\\' {
-                    chars.next();
+                    if chars.next() == Some('\r') && chars.as_str().starts_with('\n') {
+                        chars.next();
+                    }
+                } else if ch == '\n' && first != '`' {
+                    // Recover at a statement boundary, without accepting a broken title.
+                    self.0 = chars.as_str();
+                    self.1 = false;
+                    return ";";
                 } else if ch == first {
                     self.0 = chars.as_str();
                     return quote;
@@ -157,24 +164,60 @@ impl<'a> Tokens<'a> {
         }
         let identifier =
             |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii();
+        // Keep simple JSX tags together: a slash in </p>, <A/> or <p>/ is
+        // not a regex. A comparison like x < /pattern/ still needs a value.
+        if let Some(tag) = self.0.strip_prefix('<') {
+            let name = |c| identifier(c) || matches!(c, '-' | '.' | ':');
+            let rest = if let Some(close) = tag.strip_prefix('/') {
+                close
+                    .trim_start_matches(name)
+                    .trim_start()
+                    .strip_prefix('>')
+            } else if !divides {
+                let end = tag.trim_start_matches(|c| name(c) || c.is_ascii_whitespace());
+                end.strip_prefix('>').or_else(|| end.strip_prefix("/>"))
+            } else {
+                None
+            };
+            if let Some(rest) = rest {
+                self.0 = rest;
+                return ">";
+            }
+        }
         let end = if identifier(first) {
             self.0.find(|c| !identifier(c)).unwrap_or(self.0.len())
+        } else if matches!(self.0.get(..2), Some("++" | "--" | "/>" | "<<")) {
+            2
+        } else if self.0.starts_with("...") {
+            3
         } else {
             first.len_utf8()
         };
         let (token, rest) = self.0.split_at(end);
         self.0 = rest;
-        self.2 = token == ".";
+        self.2 = matches!(token, "." | "#");
         if member && identifier(first) {
             return token;
         }
-        // Others, such as `}` and `<`, also come before `/` in JSX.
+        // Compound operators end in one of these signs. Postfix ++, -- and
+        // TypeScript's non-null assertion leave a value on the left of division.
         self.1 = !matches!(
             token,
             "(" | ","
                 | "="
                 | ":"
                 | "["
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | "<"
+                | "<<"
+                | ">"
+                | "~"
+                | "^"
+                | "..."
                 | "&"
                 | "|"
                 | "?"
@@ -184,7 +227,11 @@ impl<'a> Tokens<'a> {
                 | "typeof"
                 | "case"
                 | "in"
+                | "instanceof"
                 | "of"
+                | "new"
+                | "extends"
+                | "default"
                 | "delete"
                 | "void"
                 | "throw"
@@ -192,9 +239,7 @@ impl<'a> Tokens<'a> {
                 | "do"
                 | "await"
                 | "yield"
-        ) && !(token == "!" && !divides)
-            // The end of `=>`.
-            && !(token == ">" && !divides);
+        ) && (token != "!" || divides);
         token
     }
 }
@@ -232,6 +277,111 @@ describe.only("suite", () => {
             issues.iter().map(|i| i.line).collect::<Vec<_>>(),
             [2, 3, 5, 6, 6]
         );
+    }
+
+    fn assert_only_focus(text: &str, line: usize) {
+        let issues = findings("a.test.js", text);
+        assert_eq!(issues.len(), 1, "{text:?}");
+        assert_eq!(
+            (issues[0].code, issues[0].line),
+            ("TST001", line),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn a_regex_after_plus_does_not_hide_the_next_test() {
+        assert_only_focus(
+            r#"const n = 1 + /don't/.test(s);
+test.only("x", run);"#,
+            2,
+        );
+    }
+
+    #[test]
+    fn operators_and_keywords_that_need_a_value_allow_a_regex() {
+        let prefixes = "x+ x- x* x** x/ x% x<< x>> x>>> x< x> x<= x>= x== x!= x=== x!==
+            x& x| x^ x&& x|| x?? x= x+= x-= x*= x**= x/= x%= x<<= x>>= x>>>=
+            x&= x|= x^= x&&= x||= x??= x? x?y: x, x=> ! ~ [... in instanceof of
+            return throw case typeof void delete new await yield yield* do else extends default";
+        for prefix in prefixes.split_whitespace() {
+            let text =
+                format!("{prefix} /;test.only('fake', run);don't/;\ntest.only('real', run);");
+            assert_only_focus(&text, 2);
+        }
+        assert_only_focus("x</don't/; test.only('real', run);", 1);
+    }
+
+    #[test]
+    fn a_slash_in_a_regex_class_does_not_end_the_regex() {
+        let text = r#"x + /* ;test.only('comment', run); */ /[/];test.only('fake', run);don't/;
+test.only("real", run);"#;
+        assert_only_focus(text, 2);
+    }
+
+    #[test]
+    fn division_does_not_expose_a_call_inside_a_string() {
+        for value in [
+            "x",
+            "1",
+            "'x'",
+            "`x`",
+            "f()",
+            "xs[0]",
+            "{}",
+            "x++",
+            "x--",
+            "x!",
+            "x.in",
+            "x.instanceof",
+            "x.#default",
+            "x /* comment */",
+            "<A/>",
+            "<p>x</p>",
+        ] {
+            let text = format!(
+                "const n = {value} / \"a/;test.only('fake', run);\";\ntest.only('real', run);"
+            );
+            assert_only_focus(&text, 2);
+        }
+    }
+
+    #[test]
+    fn jsx_slashes_do_not_expose_calls_in_strings() {
+        for text in [
+            r#"<A new/>; const s = "a/;test.only('fake', run);";"#,
+            r#"<p>/ {"a/;test.only('fake', run);"}</p>"#,
+            r#"x + />;test.only('fake', run);/;"#,
+            r#"x<<y> /;test.only('fake', run);/;"#,
+            r#"x</foo/> /;test.only('fake', run);/;"#,
+            r#"x<// comment > ;test.only('fake', run);"#,
+        ] {
+            assert_only_focus(&format!("{text}\ntest.only('real', run);"), 2);
+        }
+    }
+
+    #[test]
+    fn only_templates_and_continued_strings_can_span_lines() {
+        for newline in ["\n", "\r\n"] {
+            for start in ["'unfinished", "\"unfinished", "'even\\\\"] {
+                let text = format!("{start}{newline}test.only('real', run);");
+                assert_only_focus(&text, 2);
+            }
+            for (start, end, quote) in [
+                ("'continued\\", "'", "\""),
+                ("\"continued\\", "\"", "'"),
+                ("`template", "`", "'"),
+            ] {
+                let text = format!(
+                    "{start}{newline}test.only({quote}fake{quote}, run);{end};{newline}test.only('real', run);"
+                );
+                assert_only_focus(&text, 3);
+            }
+            assert_only_focus(
+                &format!("test.only('broken{newline}, run); test.only('real', run);"),
+                2,
+            );
+        }
     }
 
     #[test]
