@@ -4,7 +4,7 @@
 //! page. This lists what is known to be plain text. A repair needs both: what
 //! nobody thought of costs a repair here, and not a document.
 
-use crate::extract::{Link, body_options, label, strip_bom, strip_front, within};
+use crate::extract::{Link, body_options, label, skip_blank_lines, strip_bom, strip_front, within};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -627,39 +627,56 @@ fn parse(
 fn plain_front(front: &str, body: &str) -> bool {
     let front = front.trim_end();
     if front.is_empty() {
-        return !body.starts_with("---");
+        return !skip_blank_lines(body).starts_with("---");
     }
-    let key = |line: &str| {
-        let key = line.split_once(':').map_or("", |(key, _)| key);
-        !key.is_empty()
-            && key
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_-\"'".contains(c))
-    };
-    let unpublished = |line: &str| {
-        let line = line.to_ascii_lowercase().replace([' ', '"', '\''], "");
-        [
-            "draft:true",
-            "unlisted:true",
-            "hidden:true",
-            "private:true",
-            "published:false",
-            "publish:false",
-        ]
-        .iter()
-        .any(|setting| line.starts_with(setting))
-    };
-    let lines: Vec<&str> = front.lines().map(str::trim_end).collect();
-    let [first, inner @ .., last] = lines.as_slice() else {
+    // A comment also ends at a lone carriage return.
+    let mut lines = front.split(['\r', '\n']).map(str::trim_ascii_end);
+    if lines.next() != Some("---") || lines.next_back() != Some("---") {
         return false;
-    };
-    let rule = |line: &str| line == "---";
-    rule(first)
-        && rule(last)
-        && inner
-            .iter()
-            .all(|line| line.is_empty() || line.starts_with([' ', '-', '#']) || key(line))
-        && !inner.iter().any(|line| unpublished(line))
+    }
+    let mut flag_indent = None;
+    for line in lines {
+        let text = line.trim_ascii_start();
+        if text.is_empty() || text.starts_with('#') {
+            continue;
+        }
+        // An indented line can continue a plain scalar.
+        let indent = line.len() - text.len();
+        if flag_indent.take().is_some_and(|previous| indent > previous) {
+            return false;
+        }
+        let (key, value) = line.split_once(':').unwrap_or_default();
+        let name = key
+            .trim_ascii()
+            .trim_matches(['"', '\''])
+            .to_ascii_lowercase();
+        let harmless = match name.as_str() {
+            "draft" | "unlisted" | "hidden" | "private" => ["false", "'false'", "\"false\""],
+            "published" | "publish" => ["true", "'true'", "\"true\""],
+            _ => {
+                let simple = !key.is_empty()
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_-\"'".contains(c));
+                if !line.starts_with([' ', '-']) && !simple {
+                    return false;
+                }
+                continue;
+            }
+        };
+        // Only a single boolean, optionally quoted and followed by a comment.
+        let mut words = value.split_ascii_whitespace();
+        let word = words.next().unwrap_or_default();
+        if !harmless.iter().any(|flag| word.eq_ignore_ascii_case(flag))
+            || words.next().is_some_and(|s| !s.starts_with('#'))
+        {
+            return false;
+        }
+        if !word.starts_with(['"', '\'']) {
+            flag_indent = Some(indent);
+        }
+    }
+    true
 }
 
 /// Whether a paragraph of one line may be the start of a sample, as `[code]` or
