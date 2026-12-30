@@ -425,6 +425,21 @@ fn a_site_address_may_lead_to_a_symlink_in_the_index() {
 }
 
 #[test]
+fn unrelated_children_in_the_index_still_allow_repairs() {
+    let repo = Repo::new();
+    repo.write("x/a.md", "[x](./b#set_up)\n");
+    repo.write("x/b.md", "## Set up\n");
+    repo.write("x/a/other.md", "");
+    repo.write("x/a/book.md", "");
+    repo.write("x/a/c/b.njk", "");
+    repo.git(&["add", "."]);
+    repo.write("x/a/b.ipynb", "<a id=\"set_up\"></a>\n");
+    let text = repo.check(1, &[]);
+    assert!(text.contains("FIX x/a.md:1"), "{text}");
+    assert!(text.contains("./b#set-up"), "{text}");
+}
+
+#[test]
 fn a_staged_symlink_takes_precedence_over_an_added_extension() {
     let repo = Repo::new();
     repo.write("target", "other.md");
