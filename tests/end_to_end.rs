@@ -1967,8 +1967,27 @@ async fn a_site_address_can_also_name_a_child_of_the_published_page() {
         ("./b", "x/b.md", "x/a/b.mkd"),
         ("./b", "x/b.md", "x/a/b.html"),
         ("./b", "x/b.md", "x/a/b.rst"),
+        ("./b", "x/b.md", "x/a/b.ipynb"),
+        ("./b", "x/b.md", "x/a/b.adoc"),
+        ("./b", "x/b.md", "x/a/b.njk"),
         ("b", "x/b.mdx", "x/a/b/index.md"),
         ("./b.html", "x/b.md", "x/a/b.html"),
+        ("./b.html", "x/b.md", "x/a/b/index.njk"),
+        ("./b.html", "x/b.md", "x/a/b.adoc"),
+        ("./b/index.html", "x/b/index.md", "x/a/b.md"),
+        ("./b/index.html", "x/b/index.md", "x/a/b/_index.adoc"),
+        ("./b/index", "x/b/index.md", "x/a/b.ipynb"),
+        ("./b/index", "x/b/index.md", "x/a/b/README.njk"),
+        ("./c/b", "x/c/b.md", "x/a/c/b.njk"),
+        ("./b.html", "x/b.md", "x/a/b.md"),
+        ("./b.html", "x/b.md", "x/a/b/index.md"),
+        ("./b/index.html", "x/b/index.md", "x/a/b/index.md"),
+        ("./b/index", "x/b/index.md", "x/a/b.md"),
+        ("./b/index", "x/b/index.md", "x/a/b/index.md"),
+        ("./v1.2", "x/v1.2.md", "x/a/v1.2.md"),
+        ("./v1.2", "x/v1.2.md", "x/a/v1.2/index.md"),
+        ("./v1.2.html", "x/v1.2.md", "x/a/v1.2.md"),
+        ("./c/b/index.html", "x/c/b/index.md", "x/a/c/b.adoc"),
     ] {
         let dir = tree(&[
             ("x/a.md", &format!("[x]({path}#set_up)\n")),
@@ -1983,6 +2002,31 @@ async fn a_site_address_can_also_name_a_child_of_the_published_page() {
             report.findings
         );
         assert!(fix::changes(&report).is_empty());
+
+        // Only the index still has the competing page.
+        let command = |program: &str, args: &[&str]| {
+            let out = Command::new(program)
+                .args(args)
+                .current_dir(dir.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .env("GIT_CONFIG_GLOBAL", dir.path().join("no-config"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{path} {published}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        command("git", &["init", "-q"]);
+        command("git", &["add", "."]);
+        fs::remove_file(dir.path().join(published)).unwrap();
+        let text = command(env!("CARGO_BIN_EXE_provenfix"), &["check", "--staged"]);
+        assert!(
+            text.contains("UNVERIFIED x/a.md:1"),
+            "{path} {published}: {text}"
+        );
+        assert!(!text.contains("#set-up"), "{path} {published}: {text}");
     }
 }
 
@@ -2012,6 +2056,8 @@ async fn exact_sources_and_unambiguous_siblings_still_allow_repairs() {
             ("docs/b.md", "## Set up\n"),
             ("docs/x/b.md", sibling),
             ("docs/x/a/other.md", ""),
+            ("docs/x/a/book.md", ""),
+            ("docs/x/a/c/b.njk", ""),
         ]);
         let report = run(dir.path(), options()).await.unwrap();
         let changes = fix::changes(&report);
