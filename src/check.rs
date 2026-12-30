@@ -837,6 +837,43 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
     None
 }
 
+/// Site generators let links omit the extension or name the output.
+fn page_candidates(
+    target: &Path,
+    extensions: impl IntoIterator<Item = &'static str>,
+) -> Vec<PathBuf> {
+    let mut candidates = vec![target.to_owned()];
+    for extension in extensions {
+        let mut appended = target.as_os_str().to_owned();
+        appended.push(format!(".{extension}"));
+        candidates.push(appended.into());
+        if has_extension(target, &["html"]) {
+            candidates.push(target.with_extension(extension));
+        }
+    }
+    candidates
+}
+
+/// From /x/a/, ../b can open /x/b even when the file lookup found /b.md.
+/// This does not depend on finding the generator's settings.
+fn ambiguous_address(tree: &Tree<'_>, file: &Path, path: &str) -> bool {
+    if path.split(std::path::is_separator).any(|part| part == "..") {
+        return true;
+    }
+    // Keep ./b unless a page under /x/a/ could also answer it. A directory
+    // may have an index, and even a page we cannot repair can be the target.
+    let address = file.with_extension("");
+    if file.file_stem().is_some_and(|stem| stem == "index")
+        || matches!(tree.place(&address), Place::Missing)
+    {
+        return false;
+    }
+    let extensions = MARKDOWN.into_iter().chain(["astro", "mkd", "html", "rst"]);
+    page_candidates(&address.join(path), extensions)
+        .iter()
+        .any(|page| !matches!(tree.place(page), Place::Missing))
+}
+
 /// Whether other pages may include the file, by its name or that of a folder.
 fn is_part(file: &Path) -> bool {
     const FOLDERS: [&str; 4] = ["includes", "partials", "snippets", "reusables"];
@@ -890,18 +927,10 @@ fn local(
         }
     };
 
-    // Documentation generators let links omit the extension or name the output.
-    let mut candidates = vec![target.clone()];
-    for extension in MARKDOWN {
-        let mut appended = target.clone().into_os_string();
-        appended.push(format!(".{extension}"));
-        candidates.push(appended.into());
-        if has_extension(&target, &["html"]) {
-            candidates.push(target.with_extension(extension));
-        }
-    }
+    let candidates = page_candidates(&target, MARKDOWN);
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
+    let mut inferred = false;
     for candidate in &candidates {
         match tree.place(candidate) {
             Place::At(real) if !found.contains(&real) => found.push(real),
@@ -917,6 +946,7 @@ fn local(
         if candidate == &target {
             break;
         }
+        inferred = true;
     }
     let Some(real) = found.first().cloned() else {
         return Ok(if rooted {
@@ -959,12 +989,10 @@ fn local(
             "#{wanted} may be a route of a page that runs as an application"
         )));
     }
-    // MkDocs resolves source links from the file, but site addresses from
-    // the published page. Joining the path loses a trailing directory marker.
+    // Joining the path loses a trailing directory marker, even on b.md/.
     let last = path.rsplit(std::path::is_separator).next();
-    let site_address = !path.is_empty()
-        && (target != real || matches!(last, Some("" | "." | "..")))
-        && cache.site(tree, file).mkdocs;
+    let directory = !path.is_empty() && matches!(last, Some("" | "." | ".."));
+    let mkdocs = !path.is_empty() && (target != real || directory) && cache.site(tree, file).mkdocs;
     let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
         let mut anchors = if has_extension(&real, &["mdx"]) {
@@ -986,9 +1014,11 @@ fn local(
         let name = real.strip_prefix(root).unwrap_or(real);
         name.to_string_lossy().into_owned()
     };
-    if site_address {
+    let site_address = !rooted && (directory || (inferred && ambiguous_address(tree, file, &path)));
+    if mkdocs || site_address {
+        let site = if mkdocs { "with MkDocs" } else { "on the site" };
         let why = format!(
-            "with MkDocs this link may open a page other than {}",
+            "{site} this link may open a page other than {}",
             name(&real)
         );
         return match anchors {
