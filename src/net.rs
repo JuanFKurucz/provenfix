@@ -370,13 +370,15 @@ impl Net {
     /// One request without following redirects, retried with backoff on
     /// rate limiting, gateway errors, timeouts and connection failures.
     async fn once(&self, method: &Method, url: &Url, lookup: bool) -> Result<Response, Failure> {
-        // Exercise both default ports in tests with one loopback server.
+        // Simulate two hosts and both schemes on one HTTP server in tests.
         #[cfg(test)]
         let mock = self
             .options
             .comparison_server
             .as_ref()
-            .filter(|_| url.host_str() == Some("127.0.0.1") && url.port().is_none())
+            .filter(|_| {
+                matches!(url.host_str(), Some("127.0.0.1" | "127.0.0.2")) && url.port().is_none()
+            })
             .map(|base| {
                 base.join(&format!("/{}{}", url.scheme(), url.path()))
                     .unwrap()

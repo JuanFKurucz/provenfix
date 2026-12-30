@@ -253,18 +253,20 @@ entities or an unquoted HTML attribute is reported, never rewritten.
 
 Every hop is 301 or 308 and the last answer is 200. Refused when:
 
+- any hop changes the host, apart from adding or removing `www.`, or changes
+  the port. Each scheme can use its default port;
 - the path changes. Only letter case, slashes at the ends, `index.html` and
-  `.html` may differ. For a site root, the host must stay the same too, apart
-  from `www.`;
+  `.html` may differ;
 - the original link or any redirect contains a `#fragment`;
 - the target looks like a sign-in or error page;
 - any hop goes from `https` back to `http`;
 - the target adds, removes or changes query parameters;
 - the target contains characters that could change the document's structure.
 
-A refused redirect is listed as `NOTE`. When only the path is in doubt, the new
-address is shown, so you can check it and change the link by hand. An `http` link
-can still get `https`, with the same path, by the next rule.
+A refused redirect is listed as `NOTE`. If the host, port or path is in doubt,
+the new address is shown so you can check it and change the link by hand.
+When only the path is in doubt, an `http` link can still get `https` by the
+next rule.
 
 ### `http` to `https`
 

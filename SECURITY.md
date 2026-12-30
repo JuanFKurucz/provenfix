@@ -44,9 +44,10 @@ Only the latest release and the `main` branch receive fixes.
 
 ### Residual risks
 
-- **A linked domain can change hands.** Its new owner can answer with a
-  permanent redirect to the same path on a host of their choice, and that is,
-  formally, proof.
+- **A linked domain can change hands.** Its new owner controls what readers
+  see there. For a permanent redirect's target to replace the link, every
+  hop must stay on the same host and port, apart from adding or removing
+  `www.` and using the default ports for `http` and `https`.
   Review the pull request before merging; every change shows its
   evidence.
 - Documents are listed first and read later, so the time between the check of a
