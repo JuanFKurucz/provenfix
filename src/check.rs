@@ -92,8 +92,9 @@ pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
 
 /// Check staged documents and newly broken local links from unchanged Markdown.
 /// Only links that resolved in HEAD qualify as incoming regressions. If the
-/// old target cannot be read, report the link as unverified. Neither snapshot
-/// consults the working copy, including for target anchors.
+/// old target cannot be read, report a failing link as unverified unless
+/// both reads fail. Neither snapshot consults the working copy, including
+/// for target anchors.
 pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let current = index::Index::load()?;
     let previous = index::Index::head()?;
@@ -338,8 +339,9 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let verdict = local(tree, &path, &link.url, link.editable, &mut cache)
-                    .unwrap_or_else(Verdict::Unverified);
+                let current = local(tree, &path, &link.url, link.editable, &mut cache);
+                let unreadable = current.is_err();
+                let verdict = current.unwrap_or_else(Verdict::Unverified);
                 let mut verdict = in_place(path.strip_prefix(root)?, verdict, &link);
                 if verdict == Verdict::Ok {
                     continue;
@@ -348,6 +350,8 @@ fn scan(
                     match local(old, &path, &link.url, false, &mut old_cache) {
                         Ok(Verdict::Ok) => {}
                         Ok(_) => continue,
+                        // Unreadable targets are listed as skipped unless Git fails only on the anchor read.
+                        Err(_) if unreadable => continue,
                         Err(_) => {
                             verdict = Verdict::Unverified(
                                 "the state before the commit could not be read".into(),
