@@ -331,32 +331,38 @@ chmod +x "$work/bin/incomplete-report"
 PROVENFIX="$work/bin/incomplete-report" run && fail "accepted missing final totals"
 only_lookup || fail "changed a PR with missing final totals"
 [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
-# With the anchor fixed by hand, only the legacy branch needs a site to answer.
+# With the anchor fixed by hand and its old address recorded, an outage is unrelated.
 cat >"$work/bin/unreachable-report" <<'EOF'
 #!/usr/bin/env bash
-printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  %s\n\n' "$REASON"
+printf 'BROKEN docs/a.md:3\n  https://down.example.test/\n  cannot connect (DNS, TCP or TLS failure)\n\n'
 printf '1 files, 1 links, 1 distinct external URLs: 0 fixable, 1 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
 EOF
 chmod +x "$work/bin/unreachable-report"
-REASON='cannot connect (DNS, TCP or TLS failure)' PROVENFIX="$work/bin/unreachable-report" run ||
+PROVENFIX="$work/bin/unreachable-report" run ||
   fail "an outage prevented closure after manual repair"
 [ ! -e "$GH_STATE" ] || fail "kept a PR during an unrelated outage"
 printf '%s\n' "$matching_pr" >"$GH_STATE"
 git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$legacy_head"
-for reason in \
-  'cannot connect (DNS, TCP or TLS failure)' \
-  'HTTP 404; GitHub lookup without a result: a reason that nobody has written yet' \
-  'answered without showing the page: http://a.example/ -> 202' \
-  'moved permanently, not rewritten: it redirects to what looks like a login or error page' \
-  '200, but https was not compared: timed out or connection broke off' \
-  '200, but https was not compared: answered 429'; do
+without_record() {
   : >"$GH_LOG"
-  REASON="$reason" PROVENFIX="$work/bin/unreachable-report" run && fail "accepted as proof: $reason"
-  grep -Fq 'a site could not be reached, keeping the pull request open' "$work/out.log" ||
-    fail "missing explanation: $reason"
-  only_lookup || fail "changed a PR: $reason"
-  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR: $reason"
-done
+  run && fail "accepted a commit without recorded addresses: $1"
+  grep -Fxq 'provenfix: no record of the old addresses in the commit, keeping the pull request open. Review it and close it by hand.' "$work/out.log" ||
+    fail "missing manual closure instructions: $1"
+  only_lookup || fail "changed the PR: $1"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR: $1"
+  [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$legacy_head" ] ||
+    fail "changed the branch: $1"
+}
+file='without showing the page.md'
+printf '[x](gone.md)\n' >"$file"
+git add "$file"
+git -c user.email= commit --quiet --message "broken local link"
+without_record "$file"
+grep -Fq "BROKEN $file:1" "$RUNNER_TEMP/provenfix-report.txt" || fail "missing file name in report"
+git rm --quiet "$file"
+git -c user.email= commit --quiet --message "restore clean report"
+without_record "clean report"
+echo "ok - without recorded addresses, review and close the PR by hand"
 git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
 # A run that was cut may miss earlier repairs, also when it found another one.
 cat >"$work/bin/cut-report" <<'EOF'
@@ -377,14 +383,6 @@ only_lookup || fail "changed a PR after a cut run"
 [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
   fail "changed the branch after a cut run"
 reset
-# An answer of the API is evidence, so the PR closes.
-git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$legacy_head"
-REASON='should be x (GitHub API: repository o/a is now o/b), but cannot be edited safely; edit by hand' \
-  PROVENFIX="$work/bin/unreachable-report" run || fail "took an answer of the API for a failure"
-[ ! -e "$GH_STATE" ] || fail "kept the PR open although the API answered"
-printf '%s\n' "$matching_pr" >"$GH_STATE"
-echo "ok - branches with only a scope still require answers before closing"
-git -C "$work/remote.git" update-ref refs/heads/provenfix/fixes "$remote_head"
 : >"$GH_LOG"
 GIT_TRACE="$work/trace.log" run || fail "clean run failed: $(cat "$work/out.log")"
 [ ! -e "$GH_STATE" ] || fail "managed pull request is still open"

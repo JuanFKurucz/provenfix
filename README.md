@@ -358,8 +358,9 @@ Behaviour:
   totals or a time limit reached still prevent closure. If an earlier
   address remains without a fix, the run fails and leaves the PR and branch
   unchanged. Even an example in a document can keep the PR open.
-  For older commits without recorded addresses, missing answers and
-  unverified links other than uncertain repairs still prevent closure.
+  If an older commit has no record of the old addresses and there are no
+  fixes, the run fails and leaves the PR and branch unchanged. Review the
+  PR and close it by hand.
   With no open PR and no
   changes, an incomplete scan still reports its findings and succeeds.
   Preview runs never close a PR.
