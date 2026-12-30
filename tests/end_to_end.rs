@@ -1740,22 +1740,35 @@ async fn mkdocs_site_addresses_do_not_prove_which_page_owns_an_anchor() {
 }
 
 #[tokio::test]
-async fn even_an_index_page_needs_an_exact_source_link() {
-    for settings in [
-        "site_name: Demo\n",
-        "use_directory_urls: false\nuse_directory_urls: true\n",
-        "extra: {\nuse_directory_urls: false\n}\n",
+async fn mkdocs_needs_exact_source_links_even_from_an_index_page() {
+    let index = "docs/x/index.md";
+    for (file, settings) in [
+        (index, "site_name: Demo\n"),
+        (
+            index,
+            "use_directory_urls: false\nuse_directory_urls: true\n",
+        ),
+        (index, "extra: {\nuse_directory_urls: false\n}\n"),
+        (
+            "docs/x/a.md",
+            "site_name: Demo\nuse_directory_urls: false\n",
+        ),
+        (
+            "docs/x/a.md",
+            "site_name: \"Demo\nuse_directory_urls: false\nmore: text\"\n",
+        ),
     ] {
         let dir = tree(&[
             ("docs/x/mkdocs.yaml", settings),
             (
-                "docs/x/index.md",
-                "[x](../b/#set_up) [y](../b.md/?q=1#set_up) [z](../b.md%2F#set_up)\n",
+                file,
+                "[x](../b/#set_up) [y](../b.md/?q=1#set_up) \
+                 [z](../b.md%2F#set_up) [h](../b.html#set_up)\n",
             ),
             ("docs/b.md", "## Set up\n"),
         ]);
         let report = run(dir.path(), options()).await.unwrap();
-        assert_eq!(report.findings.len(), 3);
+        assert_eq!(report.findings.len(), 4, "{settings}");
         for finding in &report.findings {
             assert!(
                 matches!(finding.verdict, Verdict::Unverified(_)),
@@ -1767,12 +1780,12 @@ async fn even_an_index_page_needs_an_exact_source_link() {
 }
 
 #[tokio::test]
-async fn exact_sources_and_sites_without_mkdocs_directory_urls_still_allow_repairs() {
+async fn exact_sources_and_sites_without_mkdocs_still_allow_repairs() {
     let off = "site_name: Demo # use_directory_urls\nuse_directory_urls: false # flat\n";
     for (settings, path) in [
         (("mkdocs.yml", ""), "../b.md"),
         (("mkdocs.yml", ""), ""),
-        (("mkdocs.yml", off), "../b/"),
+        (("mkdocs.yml", off), "../b.md"),
         (("other.yml", ""), "../b/"),
         (("astro.config.mjs", ""), "../b/"),
     ] {
