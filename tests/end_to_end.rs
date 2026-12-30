@@ -1674,6 +1674,78 @@ async fn an_address_of_the_site_is_not_a_missing_file() {
 }
 
 #[tokio::test]
+async fn a_site_address_may_open_another_page_than_the_anchor_repair_uses() {
+    let dir = tree(&[
+        ("mkdocs.yml", "site_name: Demo\nuse_directory_urls: true\n"),
+        ("docs/x/a.md", "[x](../b/#set_up)\n"),
+        ("docs/x/b.md", "<a id=\"set_up\"></a>\n"),
+        ("docs/b.md", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 1);
+    let Verdict::Unverified(why) = &report.findings[0].verdict else {
+        panic!("{:?}", report.findings);
+    };
+    let why = why.replace('\\', "/");
+    assert!(
+        why.contains("docs/x/b.md") && why.contains("docs/b.md"),
+        "{why}"
+    );
+    assert!(fix::changes(&report).is_empty());
+}
+
+#[tokio::test]
+async fn a_repair_still_uses_the_source_when_no_other_page_opens() {
+    let site = ("mkdocs.yml", "use_directory_urls: true\n");
+    for (settings, from, path) in [
+        (site, "docs/x/index.md", "../b/"),
+        (site, "docs/x/a.md", "../b.md"),
+        (
+            ("mkdocs.yml", "use_directory_urls: false\n"),
+            "docs/x/a.md",
+            "../b/",
+        ),
+        (("other.yml", ""), "docs/x/a.md", "../b/"),
+    ] {
+        let dir = tree(&[
+            settings,
+            (from, &format!("[x]({path}#set_up)\n")),
+            ("docs/x/b.md", "<a id=\"set_up\"></a>\n"),
+            ("docs/x/b.md.md", ""),
+            ("docs/b.md", "## Set up\n"),
+        ]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let changes = fix::changes(&report);
+        assert_eq!(
+            changes.len(),
+            1,
+            "{settings:?} {from} {path}: {:?}",
+            report.findings
+        );
+        assert_eq!(changes[0].after, format!("[x]({path}#set-up)\n"));
+    }
+}
+
+#[tokio::test]
+async fn a_page_added_at_the_site_address_stops_the_write() {
+    let link = "[x](../b/#set_up)\n";
+    let dir = tree(&[
+        ("mkdocs.yml", "use_directory_urls: true\n"),
+        ("docs/x/a.md", link),
+        ("docs/b.md", "## Set up\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    fs::write(dir.path().join("docs/x/b.md"), "<a id=\"set_up\"></a>\n").unwrap();
+    assert!(fix::write(dir.path(), &changes).is_err());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("docs/x/a.md")).unwrap(),
+        link
+    );
+}
+
+#[tokio::test]
 async fn anchors_of_more_generators_are_not_changed() {
     let page = "[x](#Set_up)\n\n## Set up\n";
     for (name, settings, page, fixed) in [
