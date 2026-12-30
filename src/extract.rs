@@ -416,8 +416,13 @@ fn statements(source: &str) -> Vec<Range<usize>> {
         // It may be in a list or a quote.
         let mark = |c: char| c.is_whitespace() || c.is_ascii_digit() || "-*+>.)".contains(c);
         let text = line.trim_start_matches(mark).trim_end();
-        let marks = text.len() - text.trim_start_matches(['`', '~']).len();
-        if !statement && marks > 2 && fence.is_empty() {
+        let marker = text.bytes().next().unwrap_or_default();
+        let marks = run_length(text.as_bytes(), marker);
+        if !statement
+            && fence.is_empty()
+            && marks >= 3
+            && (marker == b'~' || (marker == b'`' && !text[marks..].contains('`')))
+        {
             fence = &text[..marks];
         } else if marks == text.len() && !fence.is_empty() && text.starts_with(fence) {
             fence = "";

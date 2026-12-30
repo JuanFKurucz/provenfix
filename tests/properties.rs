@@ -640,6 +640,10 @@ fn links_in_code_of_site_generators_are_marked() {
     assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
     let source = "- ```sh\n  x\n  ```\n\nexport const a = '[y](y.md)'\n\n[x](x.md)\n";
     assert_eq!(marked(mdx(source)), ["unseen y.md", "x.md"]);
+    let source = "```a```\n\nimport '[x](x.md)'\n\nexport const a = '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["unseen x.md", "unseen y.md"]);
+    let source = "~~~`js`\n\nexport const a = 1\n~~~\n[x](x.md)\n\nimport '[y](y.md)'\n";
+    assert_eq!(marked(mdx(source)), ["x.md", "unseen y.md"]);
     // A label in capitals.
     let source = "[\u{1e9e}]\n\n[SS]: a.md#x\n";
     assert_eq!(marked(markdown(source)), ["a.md#x"]);
