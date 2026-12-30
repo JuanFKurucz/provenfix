@@ -16,6 +16,8 @@ pub struct Link {
     pub range: Range<usize>,
     /// The link destination.
     pub url: String,
+    /// Whether the address was found by scanning plain text.
+    pub bare: bool,
     /// Whether `range` may be replaced to change the destination.
     pub editable: bool,
     /// Whether it is where readers may see no link: in a block that a site may
@@ -94,10 +96,10 @@ fn confirm(found: &mut [Link], other: Vec<Link>) {
     let agreed: HashSet<_> = other
         .into_iter()
         .filter(|link| link.editable)
-        .map(|link| (link.range.start, link.url))
+        .map(|link| (link.range.start, link.url, link.bare))
         .collect();
     for link in found {
-        link.editable &= agreed.contains(&(link.range.start, link.url.clone()));
+        link.editable &= agreed.contains(&(link.range.start, link.url.clone(), link.bare));
     }
 }
 
@@ -931,6 +933,7 @@ pub fn rst(source: &str) -> Vec<Link> {
                 links.push(Link {
                     range: start + at..start + at + url.len(),
                     url: url.to_owned(),
+                    bare: false,
                     editable: !in_table,
                     unseen: false,
                 });
@@ -1223,6 +1226,7 @@ fn destination(body: &str, element: Range<usize>, after: Option<usize>, dest: &s
     });
     let range = found.unwrap_or(element.start..element.start);
     Link {
+        bare: false,
         editable: !range.is_empty() && &body[range.clone()] == dest,
         unseen: false,
         range,
@@ -1585,6 +1589,7 @@ pub(crate) fn html_attributes(
             let (url, unclear) = decode_references(value);
             ambiguous |= unclear;
             out.push(Link {
+                bare: false,
                 editable: quote.is_some() && !unclear && url == value,
                 unseen: false,
                 range: range.start + start..range.start + end,
@@ -1674,6 +1679,7 @@ fn bare_urls(
         out.push(Link {
             range: at..at + url.len(),
             url: url.to_owned(),
+            bare: true,
             editable,
             unseen: false,
         });

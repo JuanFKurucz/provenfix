@@ -1180,6 +1180,58 @@ async fn old_addresses_and_examples_are_left_alone() {
 }
 
 #[tokio::test]
+async fn only_a_markdown_destination_can_be_repaired_after_a_bracket() {
+    let server = redirect_server().await;
+    let url = format!("{}/old", server.uri());
+    let plain = "the address after ]( is plain text";
+    for name in ["a.md", "a.mdx"] {
+        for (page, reason) in [
+            ("See [manual][r](URL)\n\n[r]: b.md\n", Some(plain)),
+            ("See [outer [inner](b.md) `[` tail](URL)\n", Some(plain)),
+            (
+                "See URL here.\n",
+                Some("it is not written as a plain Markdown link"),
+            ),
+            (
+                "See <URL> here.\n",
+                Some("the text of the link shows the old address"),
+            ),
+            ("See [manual](URL)\n", None),
+            ("See [manual][r]\n\n[r]: URL\n", None),
+        ] {
+            let dir = TempDir::new().unwrap();
+            fs::write(dir.path().join(name), page.replace("URL", &url)).unwrap();
+            fs::write(dir.path().join("b.md"), "Manual\n").unwrap();
+            let options = provenfix::Options {
+                allow_loopback_for_tests: true,
+                host_interval: std::time::Duration::ZERO,
+                ..provenfix::Options::default()
+            };
+            let report = run(dir.path(), options).await.unwrap();
+            assert_eq!(
+                report.findings.len(),
+                1,
+                "{name}: {page}{}",
+                report.render()
+            );
+            let finding = &report.findings[0];
+            assert_eq!(finding.url, url);
+            match reason {
+                Some(reason) => assert!(
+                    matches!(&finding.verdict, Verdict::Uncertain(why) if why.contains(reason)),
+                    "{name}: {page}{}",
+                    report.render()
+                ),
+                None => assert!(
+                    matches!(finding.verdict, Verdict::Fix { .. }),
+                    "{name}: {page}"
+                ),
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_link_that_shows_the_old_address_keeps_its_destination() {
     let server = redirect_server().await;
     let url = format!("{}/old", server.uri());
@@ -1192,6 +1244,11 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
     let site = root.uri();
     let host = site.strip_prefix("http://").unwrap();
     for (name, page, refused, repairs) in [
+        ("a.md", "[https://SHORT](URL) [guide](URL)\n", 1, 1),
+        ("a.md", "[Docs (URL)](URL) [guide](URL)\n", 1, 1),
+        ("a.mdx", "[Docs (URL)][r]\n\n[r]: URL\n", 1, 0),
+        ("a.md", "[Docs (URL/other)](URL)\n", 0, 1),
+        ("a.md", "[Docs (URLer)](URL)\n", 0, 1),
         ("a.md", "[**URL**](URL) [guide](URL)\n", 1, 1),
         ("a.mdx", "[`SHORT/`](URL) [guide](URL)\n", 1, 1),
         (
@@ -1200,6 +1257,7 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
             1,
             1,
         ),
+        ("a.rst", "See [manual](URL) here.\n", 0, 1),
         ("a.rst", "See `URL <URL>`_ and `guide <URL>`_.\n", 3, 0),
         ("a.rst", "See `SHORT/?lang=en <URL?lang=en>`_.\n", 1, 0),
         (
