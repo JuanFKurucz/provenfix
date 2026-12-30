@@ -798,6 +798,9 @@ fn generator(tree: &Tree<'_>, file: &Path) -> Site {
 
 const INDEX_NAMES: [&str; 3] = ["index", "_index", "README"];
 
+// The same words for everything outside, so that they say nothing of it.
+const OUTSIDE_LINK: &str = "a symbolic link leads out of the scanned folder, so it was not checked";
+
 fn is_index(stem: &OsStr) -> bool {
     INDEX_NAMES
         .iter()
@@ -825,12 +828,16 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
             pages.push(target.join(format!("{index}.{extension}")));
         }
     }
+    // A page we can name inside is better evidence than a link we cannot follow.
+    let mut fallback = None;
     for page in pages {
-        let why = match tree.place(&page) {
-            Place::Unknown(why) => why.into(),
+        match tree.place(&page) {
+            Place::Outside => fallback = Some(OUTSIDE_LINK),
+            Place::Unknown(why) if matches!(tree, Tree::Index(_)) => fallback = Some(why),
+            Place::Unknown(why) => return Some(Verdict::Unverified(why.into())),
             // On case-insensitive disks a symlink may match different capitalization.
             Place::At(real) if real == page || tree.is_linked(tree.root(), &page) => {
-                match tree.is_file(&real) {
+                let why = match tree.is_file(&real) {
                     Ok(true) => {
                         let name = page.strip_prefix(tree.root()).unwrap_or(&page);
                         format!(
@@ -840,13 +847,13 @@ fn page_of_address(tree: &Tree<'_>, file: &Path, path: &str, cache: &mut Cache) 
                     }
                     Ok(false) => continue,
                     Err(_) => "cannot tell whether the target is a file".into(),
-                }
+                };
+                return Some(Verdict::Unverified(why));
             }
-            Place::At(_) | Place::Missing | Place::Outside => continue,
-        };
-        return Some(Verdict::Unverified(why));
+            Place::At(_) | Place::Missing => {}
+        }
     }
-    None
+    fallback.map(|why| Verdict::Unverified(why.into()))
 }
 
 /// Site generators let links omit the extension or name the output.
@@ -1026,12 +1033,7 @@ fn local(
             Place::At(real) if !found.contains(&real) => found.push(real),
             Place::At(_) | Place::Missing => continue,
             Place::Unknown(why) => return Ok(Verdict::Unverified(why.into())),
-            // The same words for everything there, so that they say nothing of it.
-            Place::Outside => {
-                return Ok(Verdict::Unverified(
-                    "a symbolic link leads out of the scanned folder, so it was not checked".into(),
-                ));
-            }
+            Place::Outside => return Ok(Verdict::Unverified(OUTSIDE_LINK.into())),
         }
         if candidate == &target {
             break;
