@@ -65,6 +65,21 @@ fn assert_positions(source: &str, links: &[Link]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+fn rewrite_link(source: &str) -> Option<String> {
+    markdown(source)
+        .into_iter()
+        .find(|l| l.editable && l.url == "http://a.test/x")
+        .map(|link| apply(source, &[(link.range, "https://b.test/y")]))
+}
+
+#[test]
+fn rewrites_a_plain_link_between_paragraphs() {
+    assert_eq!(
+        rewrite_link("A\r\n\r\nhttp://a.test/x\r\n\r\nB").as_deref(),
+        Some("A\r\n\r\nhttps://b.test/y\r\n\r\nB")
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 4000,
@@ -126,11 +141,9 @@ proptest! {
         after in "[^h]{0,40}",
     ) {
         let source = format!("{before}\r\n\r\nhttp://a.test/x\r\n\r\n{after}");
-        let links = markdown(&source);
-        if let Some(link) = links.iter().find(|l| l.editable && l.url == "http://a.test/x") {
-            let out = apply(&source, &[(link.range.clone(), "https://b.test/y")]);
-            prop_assert_eq!(&out[..link.range.start], &source[..link.range.start]);
-            prop_assert!(out.ends_with(&source[link.range.end..]));
+        if let Some(out) = rewrite_link(&source) {
+            let expected = format!("{before}\r\n\r\nhttps://b.test/y\r\n\r\n{after}");
+            prop_assert_eq!(out, expected);
         }
     }
 
