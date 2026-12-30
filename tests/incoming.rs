@@ -194,6 +194,64 @@ fn incoming_compares_anchors_to_head_and_keeps_normal_staged_findings() {
 }
 
 #[test]
+fn incoming_omits_links_to_an_unchanged_oversized_target_but_strict_fails() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](big.md#start)\n");
+    repo.write("big.md", &"x".repeat(2 * 1024 * 1024 + 1));
+    repo.write("other.md", "# Before\n");
+    repo.commit();
+    repo.write("other.md", "# After\n");
+    repo.git(&["add", "other.md"]);
+
+    let plain = repo.check(0, &[]);
+    let strict = repo.check(3, &["--strict"]);
+    for text in [&plain, &strict] {
+        assert!(!text.contains("a.md:1"), "{text}");
+        assert!(
+            text.contains("SKIPPED big.md\n  larger than 2 MiB"),
+            "{text}"
+        );
+    }
+    assert!(
+        strict.contains("INCOMPLETE (--strict): 0 unverified, 0 blocked, 1 skipped"),
+        "{strict}"
+    );
+}
+
+#[test]
+fn incoming_omits_a_link_when_the_second_candidate_is_skipped_in_the_staged_scan() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](b#start)\n");
+    repo.write("b.md", "# Other\n");
+    fs::write(repo.0.path().join("b.mdx"), [0xff]).unwrap();
+    repo.commit();
+    fs::write(repo.0.path().join("b.mdx"), [0xfe]).unwrap();
+    repo.git(&["add", "b.mdx"]);
+
+    let text = repo.check(3, &["--strict"]);
+    assert!(text.contains("SKIPPED b.mdx"), "{text}");
+    assert!(!text.contains("a.md:1"), "{text}");
+}
+
+#[test]
+fn incoming_reports_a_previously_working_link_to_a_now_oversized_target() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](big.md#start)\n");
+    repo.write("big.md", "# Start\n");
+    repo.commit();
+    repo.write("big.md", &"x".repeat(2 * 1024 * 1024 + 1));
+    repo.git(&["add", "big.md"]);
+
+    for text in [repo.check(0, &[]), repo.check(3, &["--strict"])] {
+        assert!(text.contains("SKIPPED big.md"), "{text}");
+        assert!(
+            text.contains("UNVERIFIED a.md:1\n  big.md#start\n  the target file cannot be read"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn incoming_reports_an_oversized_previous_target() {
     let repo = Repo::new();
     repo.write("a.md", "[x](b.md#start)\n");
