@@ -597,7 +597,10 @@ async fn benchmark(gate: bool) -> Result<bool, Fail> {
     if gate {
         println!("\nCases with a wrong edit: {}", wrong.len());
         println!("Cases with a false alarm: {}", alarms.len());
-        return Ok(wrong.is_empty() && alarms.is_empty());
+        if !wrong.is_empty() || !alarms.is_empty() {
+            return Ok(false);
+        }
+        // A clean run must still match both lists, so neither can have stale entries.
     }
     let mut same = true;
     for (file, what, found) in [

@@ -24,6 +24,9 @@ case "${1:-test}" in
     run bash scripts/test-open-pr.sh "$CARGO_TARGET_DIR/debug/provenfix"
     run bash scripts/test-release.sh
     ;;
+  release)
+    run cargo test --locked --test benchmark -- --gate
+    ;;
   supply-chain)
     run cargo deny --locked check
     run cargo audit --deny warnings
@@ -37,7 +40,7 @@ case "${1:-test}" in
       done
     ;;
   *)
-    echo 'usage: bash scripts/check.sh [test|supply-chain|staged]' >&2
+    echo 'usage: bash scripts/check.sh [test|release|supply-chain|staged]' >&2
     exit 2
     ;;
 esac
