@@ -2408,11 +2408,12 @@ async fn anchors_of_more_generators_are_not_changed() {
             let verdict = &report.findings[0].verdict;
             assert!(matches!(verdict, Verdict::Unverified(_)), "{link}");
         }
-        // A page outside is no page of the site.
+        // A site address that leads outside gets the same verdict as a direct link.
         let dir = tree(&[("mkdocs.yml", ""), ("c/d.md", "[x](../out/y/)\n")]);
         symlink(outside.path(), dir.path().join("c/out")).unwrap();
         let report = run(dir.path(), options()).await.unwrap();
-        assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+        let why = "a symbolic link leads out of the scanned folder, so it was not checked";
+        assert_eq!(report.findings[0].verdict, Verdict::Unverified(why.into()));
     }
     // Settings that are not UTF-8 may change the anchors.
     let dir = tree(&[("a.md", page)]);
