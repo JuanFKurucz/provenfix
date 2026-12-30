@@ -267,6 +267,23 @@ fn a_staged_link_to_a_symlink_or_submodule_is_not_broken() {
     repo.check(1, &[]);
 }
 
+#[test]
+fn a_staged_symlink_takes_precedence_over_an_added_extension() {
+    let repo = Repo::new();
+    repo.write("target", "other.md");
+    let blob = String::from_utf8(repo.git(&["hash-object", "-w", "target"])).unwrap();
+    let link = format!("120000,{},guide", blob.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+    repo.write("a.md", "[x](guide#Set_up)\n");
+    repo.write("guide.md", "## Set up\n");
+    repo.write("other.md", "## Set_up\n");
+    repo.git(&["add", "a.md", "guide.md", "other.md"]);
+    let text = repo.check(0, &[]);
+    assert!(text.contains("UNVERIFIED a.md:1"), "{text}");
+    assert!(text.contains("symbolic link"), "{text}");
+    assert!(!text.contains("guide#set-up"), "{text}");
+}
+
 /// A repair that is not certain does not block a commit, but it is listed.
 #[test]
 fn an_uncertain_repair_of_an_unchanged_page_is_listed() {
