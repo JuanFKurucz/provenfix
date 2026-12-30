@@ -50,6 +50,8 @@ pub struct Options {
     pub host_interval: Duration,
     /// Lets tests reach a mock server. The command line cannot set it.
     pub allow_loopback_for_tests: bool,
+    #[cfg(test)]
+    pub(crate) comparison_server: Option<Url>,
 }
 
 impl Default for Options {
@@ -66,6 +68,8 @@ impl Default for Options {
             backoff: Duration::from_millis(500),
             host_interval: Duration::from_millis(50),
             allow_loopback_for_tests: false,
+            #[cfg(test)]
+            comparison_server: None,
         }
     }
 }
@@ -366,6 +370,19 @@ impl Net {
     /// One request without following redirects, retried with backoff on
     /// rate limiting, gateway errors, timeouts and connection failures.
     async fn once(&self, method: &Method, url: &Url, lookup: bool) -> Result<Response, Failure> {
+        // Exercise both default ports in tests with one loopback server.
+        #[cfg(test)]
+        let mock = self
+            .options
+            .comparison_server
+            .as_ref()
+            .filter(|_| url.host_str() == Some("127.0.0.1") && url.port().is_none())
+            .map(|base| {
+                base.join(&format!("/{}{}", url.scheme(), url.path()))
+                    .unwrap()
+            });
+        #[cfg(test)]
+        let url = mock.as_ref().unwrap_or(url);
         self.guard(url)?;
         let gate = self.gate(url);
         let token = if lookup {
