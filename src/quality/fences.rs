@@ -61,11 +61,13 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
             && json
             && let Err(err) = serde_json::from_str::<serde_json::Value>(&body)
         {
-            // Parser limits alone do not prove that the example has invalid syntax.
-            let reason = err.to_string();
-            if reason.starts_with("recursion limit exceeded")
-                || reason.starts_with("number out of range")
-            {
+            if super::json::is_parser_limit(&err) {
+                out.push(Issue::warning(
+                    file,
+                    line,
+                    "JSON003",
+                    "A nesting or number limit prevented a full check of this JSON example.",
+                ));
                 continue;
             }
             out.push(Issue::error(

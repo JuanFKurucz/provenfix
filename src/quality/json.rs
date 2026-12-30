@@ -46,7 +46,7 @@ fn without_comments(text: &str) -> String {
     while at < out.len() {
         let rest = &text.as_bytes()[at..];
         let comment = if rest.starts_with(b"//") {
-            let end = rest.iter().position(|&byte| byte == b'\n');
+            let end = rest.iter().position(|&byte| matches!(byte, b'\r' | b'\n'));
             Some(end.unwrap_or(rest.len()))
         } else if rest.starts_with(b"/*") {
             let end = rest[2..].windows(2).position(|part| part == b"*/");
@@ -120,6 +120,15 @@ fn allows_comments(file: &File) -> bool {
         || file.path.parent().is_some_and(|p| p.ends_with(".vscode"))
 }
 
+pub(super) fn is_parser_limit(error: &serde_json::Error) -> bool {
+    // serde_json 1.0.157 groups both private error codes with syntax errors.
+    if !error.is_syntax() {
+        return false;
+    }
+    let reason = error.to_string();
+    reason.starts_with("recursion limit exceeded") || reason.starts_with("number out of range")
+}
+
 fn check_record(file: &File, text: &str, offset: usize, out: &mut Vec<Issue>) {
     let Err(mut error) = serde_json::from_str::<Unique>(text) else {
         return;
@@ -145,8 +154,7 @@ fn check_record(file: &File, text: &str, offset: usize, out: &mut Vec<Issue>) {
 
     let line = offset + error.line().max(1);
     let column = error.column().max(1);
-    let reason = error.to_string();
-    if reason.starts_with("recursion limit exceeded") || reason.starts_with("number out of range") {
+    if is_parser_limit(&error) {
         out.push(Issue::warning(
             file,
             line,
