@@ -177,10 +177,16 @@ pub(crate) fn protection(file: &Path) -> Option<&'static str> {
         Some((name, _)) => name,
         None => &stem,
     };
-    ["LICENSE", "LICENCE", "COPYING", "NOTICE"]
+    let suffixed = ["LICENSE", "LICENCE", "COPYING", "NOTICE"]
         .iter()
-        .any(|base| name.eq_ignore_ascii_case(base))
-        .then_some("this is a protected license or notice file")
+        .any(|base| name.eq_ignore_ascii_case(base));
+    let whole = stem.to_ascii_uppercase().replace('_', "-");
+    let whole = whole.strip_prefix("THIRD-PARTY-").unwrap_or(&whole);
+    let exact = matches!(
+        whole,
+        "UNLICENSE" | "LICENSE" | "LICENSES" | "LICENCE" | "LICENCES" | "NOTICE" | "NOTICES"
+    );
+    (suffixed || exact).then_some("this is a protected license or notice file")
 }
 
 /// What a walk found.
