@@ -215,6 +215,18 @@ fn preview_patch_preserves_literal_filenames() {
     assert_eq!(fs::read(nested).unwrap(), original);
 }
 
+#[test]
+fn the_readme_and_the_website_list_the_same_exit_codes() {
+    let rows = |text: &'static str| -> Vec<_> {
+        let table = text.lines().map(str::trim_end);
+        let table = table.skip_while(|l| !l.starts_with("| Command | 0 |"));
+        table.take_while(|l| l.starts_with('|')).collect()
+    };
+    let website = rows(include_str!("../website/pages/reference/exit-codes.md"));
+    assert_eq!(website.len(), 7);
+    assert_eq!(rows(include_str!("../README.md")), website);
+}
+
 /// What was found and why must not get lost when a document cannot be written.
 #[test]
 fn a_failed_write_still_shows_the_report() {
