@@ -1060,6 +1060,84 @@ async fn local_links_and_minimal_edits() {
 }
 
 #[tokio::test]
+async fn only_the_project_guide_gets_a_patch() {
+    let protected = [
+        "LICENSE.md",
+        "COPYING.md",
+        "vendor/guide.md",
+        "node_modules/guide.md",
+        "docs/third_party/lib/guide.md",
+        "third-party/guide.md",
+        "docs/LiCeNcE-en.markdown",
+        "docs/notice.fr.md",
+        "docs/COPYING_extra.md",
+        "docs/Vendor/guide.md",
+    ];
+    let mut files = protected.map(|name| (name, OWN)).to_vec();
+    files.push(("docs/guide.md", OWN));
+    let dir = tree(&files);
+    let report = run(dir.path(), options()).await.unwrap();
+    let text = report.render();
+    assert_eq!(report.files, files.len());
+    assert!(text.contains("1 fixable, 10 broken"), "{text}");
+    for file in protected {
+        assert!(text.contains(&format!("BROKEN {file}:2")), "{text}");
+    }
+    assert_eq!(text.matches("should be #one-two").count(), protected.len());
+    assert!(text.contains("protected license or notice file"), "{text}");
+    assert!(text.contains("protected third-party folder"), "{text}");
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    assert!(fix::diff(&changes).contains("+++ b/docs/guide.md"));
+    fix::write(dir.path(), &changes).unwrap();
+    for file in protected {
+        assert_eq!(
+            fs::read(dir.path().join(file)).unwrap(),
+            OWN.as_bytes(),
+            "{file}"
+        );
+    }
+    let after = fs::read_to_string(dir.path().join("docs/guide.md")).unwrap();
+    assert_eq!(after, OWN.replace("#One_Two", "#one-two"));
+}
+
+#[tokio::test]
+async fn a_web_repair_in_a_protected_document_is_a_note() {
+    let server = MockServer::start().await;
+    reply(&server, "/guide", moved(301, "/guide/")).await;
+    reply(&server, "/guide/", ok()).await;
+    let url = format!("{}/guide", server.uri());
+    let page = format!(".. _guide: {url}\n");
+    let dir = tree(&[("NOTICE.rst", &page)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let text = report.render();
+    assert!(text.contains("NOTE NOTICE.rst:1"), "{text}");
+    assert!(text.contains(&format!("should be {url}/")), "{text}");
+    assert!(text.contains("301") && text.contains("protected"), "{text}");
+    assert!(!report.has_problems());
+    assert!(fix::changes(&report).is_empty());
+}
+
+#[tokio::test]
+async fn protection_uses_whole_names_below_the_scan_root() {
+    let dir = tree(&[
+        ("vendor/repo/LICENSE.md", HEADING),
+        ("vendor/repo/licenses.md", "[x](LICENSE.md#One_Two)\n"),
+        ("vendor/repo/vendor-tools/NOTICE-.md", OWN),
+        ("vendor/repo/NOTICE/guide.md", OWN),
+        ("vendor/repo/lib/vendor/guide.md", OWN),
+    ]);
+    let root = dir.path().join("vendor/repo");
+    let report = run(&root, options()).await.unwrap();
+    let text = report.render();
+    assert!(text.contains("BROKEN lib/vendor/guide.md"), "{text}");
+    assert!(text.contains("3 fixable, 1 broken"), "{text}");
+    fix::write(&root, &fix::changes(&report)).unwrap();
+    let after = fs::read_to_string(root.join("licenses.md")).unwrap();
+    assert_eq!(after, "[x](LICENSE.md#one-two)\n");
+}
+
+#[tokio::test]
 async fn literal_user_content_anchors_and_aliases_need_no_repair() {
     let page = "# User Content Install\n\n## Usage\n\n\
                 [a](#user-content-install) [b](#user-content-user-content-install)\n\
@@ -1229,6 +1307,26 @@ async fn writing_refuses_a_file_that_changed() {
 
 const HEADING: &str = "# One Two\n";
 const OWN: &str = "# One Two\n[x](#One_Two)\n";
+
+#[tokio::test]
+async fn a_caller_cannot_redirect_a_write_to_a_protected_file() {
+    let dir = tree(&[("a.md", OWN), ("b.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    fs::create_dir(dir.path().join("vendor")).unwrap();
+    for file in ["LICENSE.md", "vendor/guide.md"] {
+        fs::write(dir.path().join(file), OWN).unwrap();
+        let mut changes = fix::changes(&report);
+        changes[1].file = std::path::Path::new(file);
+        let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+        assert!(
+            why.contains("protected") && why.contains("nothing written"),
+            "{why}"
+        );
+        for name in ["a.md", "b.md", file] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), OWN);
+        }
+    }
+}
 
 #[tokio::test]
 async fn one_changed_file_stops_every_write() {

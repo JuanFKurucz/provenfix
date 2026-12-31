@@ -151,8 +151,6 @@ fn excluded(name: &str) -> bool {
             | ".hg"
             | ".svn"
             | ".worktrees"
-            | "vendor"
-            | "node_modules"
             | "target"
             | "dist"
             | "coverage"
@@ -160,7 +158,7 @@ fn excluded(name: &str) -> bool {
             | "venv"
             | "__pycache__"
             | ".next"
-    )
+    ) || crate::files::dependency_folder(name)
 }
 
 pub(crate) fn supported(path: &Path) -> bool {
