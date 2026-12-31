@@ -101,16 +101,8 @@ pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let previous = index::Index::head()?;
     let (changed, unchanged) = current.documents(&previous);
     let tree = Tree::Index(Box::new(current));
-    let mut report = scan(&tree, changed, allow, None, None)?;
-    if !unchanged.is_empty() {
-        let before = Tree::Index(Box::new(previous));
-        let extra = scan(&tree, unchanged, allow, None, Some(&before))?;
-        report.files += extra.files;
-        report.links += extra.links;
-        report.skipped.extend(extra.skipped);
-        report.findings.extend(extra.findings);
-        report.originals.extend(extra.originals);
-    }
+    let before = Tree::Index(Box::new(previous));
+    let report = scan(&tree, changed, allow, None, Some((&before, unchanged)))?;
     Ok(finish(report))
 }
 
@@ -286,7 +278,7 @@ fn scan(
     paths: impl IntoIterator<Item = PathBuf>,
     allow: &[String],
     mut remote: Option<&mut Vec<(PathBuf, usize, Link)>>,
-    baseline: Option<&Tree<'_>>,
+    incoming: Option<(&Tree<'_>, Vec<PathBuf>)>,
 ) -> Result<Report, Error> {
     let mut report = Report::default();
     let mut cache = Cache::default();
@@ -294,7 +286,14 @@ fn scan(
     let mut defined = HashSet::new();
     let root = tree.root();
 
-    for path in paths {
+    // Both groups define labels in the index. Only unchanged pages need a
+    // comparison with HEAD, whose targets never contribute labels.
+    let with_incoming = incoming.is_some();
+    let direct = paths.into_iter().map(|path| (path, None));
+    let incoming = incoming
+        .into_iter()
+        .flat_map(|(before, paths)| paths.into_iter().map(move |path| (path, Some(before))));
+    for (path, baseline) in direct.chain(incoming) {
         let relative = path.strip_prefix(root)?.to_path_buf();
         let source = match tree.read(&path) {
             Ok(source) => source,
@@ -382,10 +381,12 @@ fn scan(
             continue;
         }
         let why = format!("but MyST finds the label `({label})=` of a page");
+        // A page may not belong to the site. In incoming mode, a literal
+        // label like (guide.md#intro)= must not hide a lost heading either.
+        // Without that file, the whole text can only be a label.
+        let anchor = finding.url.starts_with('#') || (with_incoming && finding.url.contains('#'));
         match &finding.verdict {
-            // The page may not belong to the site, like most READMEs.
-            Verdict::Broken(_) if finding.url.starts_with('#') => {}
-            Verdict::Broken(evidence) => {
+            Verdict::Broken(evidence) if !anchor || evidence == NO_FILE => {
                 finding.verdict = Verdict::Unverified(format!("{evidence}, {why}"));
             }
             Verdict::Fix { new, evidence } => {
@@ -398,6 +399,9 @@ fn scan(
 
     Ok(report)
 }
+
+/// The evidence of a broken link to a file that does not exist.
+const NO_FILE: &str = "file not found";
 
 /// GitHub shows the text of a template in an issue or a pull request, so its
 /// relative links do not start at its folder.
@@ -1060,7 +1064,7 @@ fn local(
             )
         } else {
             page_of_address(tree, file, &path, cache)
-                .unwrap_or_else(|| Verdict::Broken("file not found".into()))
+                .unwrap_or_else(|| Verdict::Broken(NO_FILE.into()))
         });
     };
     let Some(fragment) = fragment else {
