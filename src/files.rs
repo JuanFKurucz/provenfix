@@ -181,11 +181,14 @@ pub(crate) fn protection(file: &Path) -> Option<&'static str> {
         .iter()
         .any(|base| name.eq_ignore_ascii_case(base));
     let whole = stem.to_ascii_uppercase().replace('_', "-");
-    let whole = whole.strip_prefix("THIRD-PARTY-").unwrap_or(&whole);
-    let exact = matches!(
-        whole,
-        "UNLICENSE" | "LICENSE" | "LICENSES" | "LICENCE" | "LICENCES" | "NOTICE" | "NOTICES"
-    );
+    let exact = match whole.strip_prefix("THIRD-PARTY-") {
+        Some(rest) => matches!(
+            rest,
+            "LICENSE" | "LICENSES" | "LICENCE" | "LICENCES" | "NOTICE" | "NOTICES"
+        ),
+        // A page called LICENSES can be a normal one.
+        None => matches!(whole.as_str(), "UNLICENSE" | "NOTICES"),
+    };
     (suffixed || exact).then_some("this is a protected license or notice file")
 }
 

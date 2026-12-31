@@ -71,8 +71,8 @@ Local targets outside the tree are never opened as files or changed.
 Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
 them. It ignores case and the last extension. The name can also end in `-`,
 `.` or `_` followed by more text, as in `LICENSE-MIT.md`. `UNLICENSE`,
-`LICENSES`, `NOTICES` and names such as `THIRD-PARTY-NOTICES` or
-`third_party_licenses` are protected too, but only without more text.
+`NOTICES` and names such as `THIRD-PARTY-NOTICES` or `third_party_licenses`
+are protected too, but only without more text.
 
 The same rule applies to files under `vendor`, `third_party`, `third-party` or
 `node_modules`, in any case. Only folders below `ROOT` count. The report shows the suggested

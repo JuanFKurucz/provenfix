@@ -1068,7 +1068,6 @@ async fn only_the_project_guide_gets_a_patch() {
         "NOTICES.md",
         "docs/Third-Party-Notices.mdx",
         "third_party_licenses.md",
-        "LICENSES.md",
         "license-guide.md",
         "vendor/guide.md",
         "node_modules/guide.md",
@@ -1085,7 +1084,7 @@ async fn only_the_project_guide_gets_a_patch() {
     let report = run(dir.path(), options()).await.unwrap();
     let text = report.render();
     assert_eq!(report.files, files.len());
-    assert!(text.contains("1 fixable, 16 broken"), "{text}");
+    assert!(text.contains("1 fixable, 15 broken"), "{text}");
     for file in protected {
         assert!(text.contains(&format!("BROKEN {file}:2")), "{text}");
     }
