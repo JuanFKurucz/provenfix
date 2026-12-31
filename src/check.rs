@@ -319,6 +319,8 @@ fn scan(
         let mut counted = 0;
         let first_finding = report.findings.len();
         let page = OnceCell::new();
+        // A page can have the same link many times.
+        let mut checked = HashMap::new();
         for link in links {
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
@@ -341,7 +343,10 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let current = local(tree, &path, &link.url, link.editable, &mut cache);
+                let current = checked
+                    .entry((link.url.clone(), link.editable))
+                    .or_insert_with(|| local(tree, &path, &link.url, link.editable, &mut cache))
+                    .clone();
                 let unreadable = current.is_err();
                 let verdict = current.unwrap_or_else(Verdict::Unverified);
                 let mut verdict = in_place(path.strip_prefix(root)?, verdict, &link);
@@ -651,18 +656,22 @@ fn is_local(url: &str) -> bool {
 
 /// Joins without touching the file system; `None` when it climbs above `root`.
 fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
-    let mut out = base.to_path_buf();
+    // Below the root, because Windows reads a whole `\\?\` path again for each part added.
+    let mut out = base.strip_prefix(root).ok()?.to_path_buf();
     for part in Path::new(relative).components() {
         match part {
             Component::Normal(name) => out.push(name),
             Component::CurDir => {}
-            Component::ParentDir if out != root => {
-                out.pop();
-            }
+            Component::ParentDir if out.pop() => {}
             _ => return None,
         }
     }
-    Some(out)
+    // Joining an empty path would add a separator at the end.
+    Some(if out.as_os_str().is_empty() {
+        root.to_owned()
+    } else {
+        root.join(out)
+    })
 }
 
 /// What the settings of the site that holds a page say.
