@@ -53,7 +53,9 @@ Replace `<full commit SHA>` with a commit of provenfix that you have read.
 
 There is at most one pull request, from the branch `provenfix/fixes`. Its text lists each changed link with the reason. Do not commit to that branch: the Action builds it again from the base.
 
-When nothing is left to repair, the Action closes the pull request and keeps the branch. If some links could not be checked, it leaves the pull request open and the run fails.
+When a run finds no fixes, the Action checks the old addresses recorded in the repair commit. If any remain in tracked documents under `path`, the run fails and leaves the pull request and branch unchanged. If all are gone, the Action closes the pull request and keeps the branch. It can do this even if another link is unverified or a site is down.
+
+Skipped files, blocked requests, missing totals or reaching the time limit prevent closure. If the repair commit has no record of the old addresses, the pull request stays open. You must close it by hand.
 
 **Read the pull request before you merge it.** The owner of a site that you link to decides where its address redirects.
 
