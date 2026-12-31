@@ -94,6 +94,9 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
+If `check` finds no documents in the working tree, it warns and exits 0.
+With `--strict` it exits 3.
+
 `fix` writes nothing unless you add `--write`. `--dry-run` asks for that default
 by name, and the two cannot go together.
 If a document or the target of a local link changes while `fix --write` runs, or a

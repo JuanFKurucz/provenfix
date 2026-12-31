@@ -156,9 +156,16 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             }
             out.write_all(report.render().as_bytes())?;
             let mut code = u8::from(report.has_problems());
-            if strict && let Some(why) = report.incomplete() {
-                writeln!(out, "INCOMPLETE (--strict): {why}")?;
-                if code == 0 {
+            if (strict || report.no_documents)
+                && let Some(why) = report.incomplete()
+            {
+                let label = if strict {
+                    "INCOMPLETE (--strict)"
+                } else {
+                    "WARNING"
+                };
+                writeln!(out, "{label}: {why}")?;
+                if strict && code == 0 {
                     code = 3;
                 }
             }
