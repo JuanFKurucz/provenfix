@@ -1,8 +1,9 @@
 # provenfix
 
-provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is link fixes: it finds broken links in Markdown, MDX and
-reStructuredText, and looks for proof of the new address before it rewrites one.
+provenfix is a code and documentation quality tool. It finds broken links in
+Markdown, MDX and reStructuredText, and looks for proof of the new address before
+it rewrites one. The optional `quality` command checks source and documentation
+offline and changes nothing.
 It can still make a wrong edit, so read the diff before you apply it.
 
 Guides and real examples: <https://juanfkurucz.com/provenfix/>
@@ -95,10 +96,15 @@ until then are kept. `check --strict` does not exit 0 after such a run. With
 If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 60 API requests an hour.
 
-| Command | Exit 0 | Exit 1 | Exit 2 |
-| --- | --- | --- | --- |
-| `check` | nothing broken or fixable | broken or fixable links | usage or runtime error |
-| `fix`, `fix --write` | finished | not used | usage or runtime error |
+Exit codes:
+
+| Command | 0 | 1 | 2 | 3 |
+| --- | --- | --- | --- | --- |
+| `check` | no `FIX` and no `BROKEN` | a `FIX` or a `BROKEN` | wrong use, or an error | not used |
+| `check --strict` | the same, nothing is `UNVERIFIED`, `BLOCKED` or `SKIPPED`, documents were found, and the time limit stopped no request | a `FIX` or a `BROKEN` | wrong use, or an error | no `FIX` or `BROKEN`, but something could not be checked, no documents were found, or the time limit stopped a request |
+| `fix`, `fix --write` | finished, also when broken links are left | not used | wrong use, or an error | not used |
+| `quality` | no finding that fails | a finding that fails | wrong use, or an error | not used |
+| `install-hook` | the hook is installed | not used | wrong use, an existing hook, or an error | not used |
 
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
