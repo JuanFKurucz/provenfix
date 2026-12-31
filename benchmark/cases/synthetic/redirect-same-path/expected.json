@@ -1,7 +1,8 @@
 {
-  "about": "The site moved to a new host and kept every path.",
+  "about": "The link still works. The same path on another host does not prove it is the same page.",
   "issues": [
-    35
+    35,
+    56
   ],
   "links": [
     {
@@ -9,9 +10,7 @@
       "line": 1,
       "url": "https://old.example/guide/x",
       "kind": "web",
-      "answer": "repair",
-      "to": "https://new.example/guide/x",
-      "works": true
+      "answer": "fine"
     }
   ]
 }

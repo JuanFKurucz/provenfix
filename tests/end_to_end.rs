@@ -116,6 +116,46 @@ async fn permanent_redirects() {
 }
 
 #[tokio::test]
+async fn a_permanent_redirect_off_site_leaves_the_link_alone() {
+    let site = MockServer::start().await;
+    let other = MockServer::start().await;
+    // A different host on the same port. The scanner skips .test names.
+    let destination = format!("http://localhost:{}/x", site.address().port());
+    Mock::given(path("/x"))
+        .and(wiremock::matchers::header(
+            "host",
+            site.address().to_string(),
+        ))
+        .respond_with(moved(301, &destination))
+        .mount(&site)
+        .await;
+    reply(&site, "/x", ok()).await;
+
+    // A second port stands for another site, as in the benchmark.
+    let port = format!("{}/port", other.uri());
+    reply(&site, "/port", moved(301, &port)).await;
+    reply(&other, "/port", ok()).await;
+    let middle = format!("{}/middle", other.uri());
+    reply(&site, "/back", moved(308, &middle)).await;
+    let back = format!("{}/back.html", site.uri());
+    reply(&other, "/middle", moved(301, &back)).await;
+    reply(&site, "/back.html", ok()).await;
+
+    for (path, target) in [("/x", destination), ("/port", port), ("/back", back)] {
+        let link = format!("[x]({}{path})\n", site.uri());
+        let dir = tree(&[("a.md", &link)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let text = report.render();
+        assert!(text.contains("NOTE a.md:1"), "{text}");
+        assert!(text.contains(&format!("301 {target} -> 200")), "{text}");
+        if path == "/back" {
+            assert!(text.contains(&middle), "{text}");
+        }
+        assert_eq!(fix::diff(&fix::changes(&report)), "");
+    }
+}
+
+#[tokio::test]
 async fn an_explicit_rst_target_keeps_its_trailing_underscore() {
     let server = MockServer::start().await;
     reply(&server, "/guide_", moved(301, "/guide_/")).await;
@@ -196,7 +236,16 @@ fn redirect_destinations() {
     assert!(judge("https://a.test/x", "https://login.a.test/x").is_err());
     assert!(judge("https://a.test/x", "https://a.test/errors/404.html").is_err());
     assert!(judge("https://a.test/auth/x", "https://a.test/auth/x/").is_ok());
-    assert!(judge("http://a.test/x", "https://b.test/x").is_ok());
+    assert!(judge("http://a.test/x", "https://b.test/x").is_err());
+    assert!(judge("https://a.test/x", "https://b.test/x").is_err());
+    assert!(judge("https://docs.a.test/x", "https://a.test/x").is_err());
+    assert!(judge("https://a.test/x", "https://a.test:8443/x").is_err());
+    assert!(judge("https://a.test:8443/x", "https://a.test:9443/x").is_err());
+    let from = Url::parse("https://a.test/x").unwrap();
+    let away = Url::parse("https://b.test/x").unwrap();
+    let back = Url::parse("https://a.test/x.html").unwrap();
+    assert!(judge_target(&from, &back, [&away, &back].into_iter()).is_err());
+    assert!(judge_target(&from, &away, std::iter::empty()).is_err());
     assert!(judge("https://a.test/x", "https://a.test/y#section").is_err());
     assert_eq!(
         judge("https://a.test/x", "https://a.test/y?a=1"),
@@ -213,6 +262,13 @@ fn redirect_destinations() {
     assert!(judge("https://a.test/x?a=1", "https://a.test/x/?a=1").is_ok());
 
     for (from, to) in [
+        ("http://a.test/x", "https://a.test/x"),
+        ("http://a.test:80/x", "https://a.test:443/x"),
+        ("http://a.test/x", "https://www.a.test/x"),
+        ("http://www.a.test/x", "https://a.test/x"),
+        ("https://a.test/x", "https://www.a.test/x"),
+        ("https://www.a.test/x", "https://a.test/x"),
+        ("https://a.test:8443/x", "https://a.test:8443/x/"),
         ("https://a.test/x", "https://a.test/x.html"),
         ("https://a.test/x.htm", "https://a.test/x/"),
         ("https://a.test/x/", "https://a.test/x/index.html"),

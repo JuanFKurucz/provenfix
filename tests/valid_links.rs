@@ -6,7 +6,7 @@ use provenfix::{Report, Verdict, fix, run};
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
-use wiremock::matchers::any;
+use wiremock::matchers::{any, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const HEADING: &str = "# Getting Started\n\n";
@@ -1237,8 +1237,12 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
     let url = format!("{}/old", server.uri());
     let short = url.strip_prefix("http://").unwrap();
     let root = MockServer::start().await;
-    Mock::given(any())
-        .respond_with(ResponseTemplate::new(301).insert_header("location", server.uri()))
+    Mock::given(path("/"))
+        .respond_with(ResponseTemplate::new(301).insert_header("location", "/index.html"))
+        .mount(&root)
+        .await;
+    Mock::given(path("/index.html"))
+        .respond_with(ResponseTemplate::new(200))
         .mount(&root)
         .await;
     let site = root.uri();

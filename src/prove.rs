@@ -74,6 +74,9 @@ pub fn judge_target<'a>(
 ) -> Result<(), &'static str> {
     let mut secure = original.scheme() == "https";
     for hop in hops {
+        if !same_host(original, hop) {
+            return Err("the new address is not shown to be the same page");
+        }
         if secure && hop.scheme() != "https" {
             return Err("the redirect downgrades https to http");
         }
@@ -103,9 +106,32 @@ pub fn judge_target<'a>(
     Ok(())
 }
 
-/// Whether two addresses name the same page: the same path, apart from letter
-/// case, slashes at the ends, `index.html` and `.html`. A site root says
-/// nothing, so there the host must be the same too, apart from `www.`.
+/// A different port can serve a different site. `Url::port` leaves out each
+/// scheme's default port, so a normal http to https redirect still qualifies.
+fn same_host(a: &Url, b: &Url) -> bool {
+    fn host(url: &Url) -> &str {
+        let host = url.host_str().unwrap_or_default();
+        host.strip_prefix("www.").unwrap_or(host)
+    }
+    host(a) == host(b) && a.port() == b.port()
+}
+
+/// A chain can leave the site and come back. Keep the whole trace for review.
+fn host_change(original: &Url, chain: &Chain) -> Option<String> {
+    chain
+        .hops
+        .iter()
+        .any(|hop| !same_host(original, &hop.to))
+        .then(|| {
+            format!(
+                "the redirect changes host or port: {}",
+                chain.trace(original.as_str())
+            )
+        })
+}
+
+/// On the same host, allow letter case, slashes at the ends, `index.html`
+/// and `.html` to differ.
 fn same_path(a: &Url, b: &Url) -> bool {
     fn page(url: &Url) -> String {
         let path = trimmed_path(url).to_ascii_lowercase();
@@ -116,12 +142,7 @@ fn same_path(a: &Url, b: &Url) -> bool {
         let page = path.strip_suffix(".html").or(path.strip_suffix(".htm"));
         page.unwrap_or(&path).to_owned()
     }
-    let host = |url: &Url| {
-        let host = url.host_str().unwrap_or_default();
-        host.strip_prefix("www.").unwrap_or(host).to_owned()
-    };
-    let page_a = page(a);
-    page_a == page(b) && (!page_a.is_empty() || host(a) == host(b))
+    same_host(a, b) && page(a) == page(b)
 }
 
 fn unchanged_query(original: &Url, target: &Url) -> Result<(), &'static str> {
@@ -159,9 +180,12 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
     let (status, moved) = (chain.status(), !chain.hops.is_empty());
     let permanently_moved =
         moved && status == 200 && chain.hops.iter().all(|h| matches!(h.status, 301 | 308));
-    // The final request URL omits fragments, but each resolved Location keeps
-    // them. Refuse before another repair rule can bypass this evidence.
+    // Refuse before another repair rule can bypass this evidence.
     if permanently_moved {
+        if let Some(why) = host_change(&url, &chain) {
+            return Verdict::Notice(format!("moved permanently, not rewritten: {why}"));
+        }
+        // The final request URL omits fragments, but each resolved Location keeps them.
         if let Some(fragment) = chain.hops.iter().find_map(|hop| hop.to.fragment()) {
             return Verdict::Notice(format!(
                 "moved permanently, not rewritten: the redirect introduces fragment #{fragment}"
@@ -624,6 +648,47 @@ mod tests {
             &report.findings[0].verdict,
             Verdict::Fix { new, .. } if new == "https://127.0.0.1/a"
         ));
+    }
+
+    #[tokio::test]
+    async fn temporary_redirects_to_the_same_page_off_site_upgrade_only_the_scheme() {
+        use wiremock::matchers::{method, path};
+
+        let server = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .and(path("/http/a"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let target = "https://127.0.0.2/page";
+        for route in ["/http/a", "/https/a"] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", target))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/https/page"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            comparison_server: Some(Url::parse(&server.uri()).unwrap()),
+            host_interval: Duration::ZERO,
+            ..Options::default()
+        })
+        .unwrap();
+        assert_eq!(
+            external(&net, "http://127.0.0.1/a").await,
+            Verdict::Fix {
+                new: "https://127.0.0.1/a".into(),
+                evidence: format!("both schemes end at {target} with 200"),
+            }
+        );
     }
 
     #[tokio::test]
