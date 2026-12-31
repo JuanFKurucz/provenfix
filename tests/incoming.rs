@@ -246,13 +246,18 @@ fn a_staged_myst_label_cannot_hide_a_broken_link_to_a_named_page() {
     let repo = Repo::new();
     repo.write("rules.md", "# Size\n");
     repo.commit();
-    repo.write("guide.md", "[x](rules.md#gone)\n");
-    repo.write("labels.md", "(rules.md#gone)=\n");
+    repo.write("guide.md", "[x](rules.md#gone)\n[y](foo#bar)\n");
+    repo.write("labels.md", "(rules.md#gone)=\n(foo#bar)=\n");
     repo.git(&["add", "guide.md", "labels.md"]);
 
     let text = repo.check(1, &[]);
     assert!(
         text.contains("BROKEN guide.md:1\n  rules.md#gone\n"),
+        "{text}"
+    );
+    // No file has this name, so only the label can be meant.
+    assert!(
+        text.contains("UNVERIFIED guide.md:2\n  foo#bar\n"),
         "{text}"
     );
 }

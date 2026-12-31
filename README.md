@@ -187,7 +187,7 @@ an unstaged fix cannot hide a broken commit.
   Add `--incoming` to catch a deleted file or changed heading that breaks a
   link in an unchanged page. With `--incoming`, changed and unchanged pages
   share MyST labels. Only labels in the index count. A label cannot excuse
-  a broken link to a heading in a named file.
+  a broken link to a heading in a file that exists.
   Run `provenfix check` for a complete working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
   Links to symlinks and into submodules are `UNVERIFIED`. With no staged

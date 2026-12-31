@@ -383,10 +383,10 @@ fn scan(
         let why = format!("but MyST finds the label `({label})=` of a page");
         // A page may not belong to the site. In incoming mode, a literal
         // label like (guide.md#intro)= must not hide a lost heading either.
-        let keep_broken =
-            finding.url.starts_with('#') || (with_incoming && finding.url.contains('#'));
+        // Without that file, the whole text can only be a label.
+        let anchor = finding.url.starts_with('#') || (with_incoming && finding.url.contains('#'));
         match &finding.verdict {
-            Verdict::Broken(evidence) if !keep_broken => {
+            Verdict::Broken(evidence) if !anchor || evidence == NO_FILE => {
                 finding.verdict = Verdict::Unverified(format!("{evidence}, {why}"));
             }
             Verdict::Fix { new, evidence } => {
@@ -399,6 +399,9 @@ fn scan(
 
     Ok(report)
 }
+
+/// The evidence of a broken link to a file that does not exist.
+const NO_FILE: &str = "file not found";
 
 /// GitHub shows the text of a template in an issue or a pull request, so its
 /// relative links do not start at its folder.
@@ -1061,7 +1064,7 @@ fn local(
             )
         } else {
             page_of_address(tree, file, &path, cache)
-                .unwrap_or_else(|| Verdict::Broken("file not found".into()))
+                .unwrap_or_else(|| Verdict::Broken(NO_FILE.into()))
         });
     };
     let Some(fragment) = fragment else {
