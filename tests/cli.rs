@@ -158,6 +158,33 @@ fn protected_links_are_reported_without_a_patch_or_a_write() {
 
 #[cfg(unix)]
 #[test]
+fn reports_keep_a_backslash_that_is_part_of_a_name() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    for name in ["docs/a.md", "docs\\a.md"] {
+        fs::write(dir.path().join(name), "# One Two\n\n[x](#One_Two)\n").unwrap();
+    }
+    for name in ["docs/bad.md", "docs\\bad.md"] {
+        fs::write(dir.path().join(name), b"\xff\n").unwrap();
+    }
+    let output = run(dir.path(), &["check"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "FIX docs/a.md:3\n",
+        "FIX docs\\a.md:3\n",
+        "SKIPPED docs/bad.md\n",
+        "SKIPPED docs\\bad.md\n",
+    ] {
+        assert_eq!(text.matches(line).count(), 1, "{line}{text}");
+    }
+    let preview = run(dir.path(), &["fix", "--dry-run"]);
+    let patch = String::from_utf8(preview.stdout).unwrap();
+    assert!(patch.contains("+++ b/docs/a.md\n"), "{patch}");
+    assert!(patch.contains(r#"+++ "b/docs\\a.md""#), "{patch}");
+}
+
+#[cfg(unix)]
+#[test]
 fn preview_patch_preserves_literal_filenames() {
     let original = b"# One Two\n\n[x](#One_Two)\n";
     let files = [
@@ -213,6 +240,45 @@ fn preview_patch_preserves_literal_filenames() {
         assert_eq!(fs::read(preview.path().join(name)).unwrap(), expected);
     }
     assert_eq!(fs::read(nested).unwrap(), original);
+}
+
+/// The steps of website/pages/guide/first-check.md.
+#[test]
+fn a_saved_patch_applies_from_the_checked_folder() {
+    let original = "# One Two\n\n[x](#One_Two)\n";
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let git = |folder: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "core.autocrlf=false"])
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {error}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let docs = root.join("docs");
+    fs::create_dir(&docs).unwrap();
+    fs::write(root.join("guide.md"), original).unwrap();
+    fs::write(docs.join("guide.md"), original).unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs"]);
+
+    let preview = run(root, &["fix", "docs"]);
+    assert_eq!(preview.status.code(), Some(0));
+    fs::write(root.join("links.diff"), preview.stdout).unwrap();
+    assert_eq!(git(root, &["diff"]), "");
+
+    git(&docs, &["apply", "../links.diff"]);
+    let repaired = fs::read(docs.join("guide.md")).unwrap();
+    assert_eq!(repaired, b"# One Two\n\n[x](#one-two)\n");
+    assert_eq!(fs::read_to_string(root.join("guide.md")).unwrap(), original);
+    assert_eq!(git(root, &["diff", "--name-only"]), "docs/guide.md\n");
 }
 
 /// What was found and why must not get lost when a document cannot be written.
