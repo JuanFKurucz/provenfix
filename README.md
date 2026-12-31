@@ -356,8 +356,9 @@ Behaviour:
   changing files or the remote. The repair commit records the old addresses.
   When a run finds no fixes, it closes the PR and leaves the branch in place
   if all those addresses have disappeared from tracked documents under
-  `path`, even if a site is down. Skipped files, blocked requests, missing
-  totals or a time limit reached still prevent closure. If an earlier
+  `path`, even if a site is down. The run must scan at least one document.
+  Skipped files, blocked requests, missing totals or a time limit reached
+  still prevent closure. If an earlier
   address remains without a fix, the run fails and leaves the PR and branch
   unchanged. Even an example in a document can keep the PR open.
   If an older commit has no record of the old addresses and there are no
