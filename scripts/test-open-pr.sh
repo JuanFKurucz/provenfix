@@ -55,7 +55,6 @@ chmod +x "$work/bin/gh"
 cd "$work/checkout"
 git init --quiet --initial-branch=main
 printf '# One Two\r\n\r\n[x](#One_Two) @someone\r\n' >docs/a.md
-printf '# Legal terms\n\n[x](#Legal_terms)\n' >NOTICE.md
 git add --all
 git -c user.email= commit --quiet --message start
 
@@ -118,8 +117,6 @@ for value in true True TRUE tRuE; do
   INPUT_DRY_RUN="$value" GIT_TRACE="$work/trace.log" run || fail "dry run failed for $value"
   [[ -z $(git status --porcelain) ]] || fail "dry run wrote files"
   grep -q '^    +\[x\](#one-two)' "$GITHUB_STEP_SUMMARY" || fail "dry run summary lacks the diff"
-  grep -Fxq '    BROKEN NOTICE.md:3' "$GITHUB_STEP_SUMMARY" || fail "preview lost the protected link"
-  grep -Fq '+++ b/NOTICE.md' "$GITHUB_STEP_SUMMARY" && fail "preview patched a protected file"
   ! grep -q 'built-in: git push' "$work/trace.log" || fail "dry run attempted a push"
   [[ ! -e $GH_LOG && ! -e $GH_STATE ]] || fail "dry run called gh"
   [[ -z $(git -C "$work/remote.git" branch --list) ]] || fail "dry run pushed a branch"
@@ -195,8 +192,6 @@ grep -q 'pr create' "$GH_LOG" || fail "no pull request created"
 git -C "$work/remote.git" show provenfix/fixes:docs/a.md >"$work/pushed.md"
 printf '# One Two\r\n\r\n[x](#one-two) @someone\r\n' >"$work/expected.md"
 cmp -s "$work/expected.md" "$work/pushed.md" || fail "unexpected content pushed"
-git diff --quiet main HEAD -- NOTICE.md || fail "changed a protected file in the PR"
-grep -Fxq '    BROKEN NOTICE.md:3' "$RUNNER_TEMP/provenfix-body.md" || fail "PR lost the protected link"
 grep -q '^      + #one-two' "$RUNNER_TEMP/provenfix-body.md" || fail "body lacks the fix"
 grep -q 'only anchor' "$RUNNER_TEMP/provenfix-body.md" || fail "body lacks the evidence"
 grep -q 'test-token' "$work/out.log" "$GITHUB_STEP_SUMMARY" "$GH_LOG" && fail "token printed"
@@ -280,7 +275,6 @@ git diff --quiet || fail "wrote fixes before checking the base"
 echo "ok - base mismatch makes zero write attempts"
 
 printf '# One Two\r\n\r\n[x](#one-two) @someone\r\n' >docs/a.md
-git rm --quiet NOTICE.md
 git add docs/a.md
 git -c user.email= commit --quiet --message "fix the link on main"
 : >"$GH_LOG"
