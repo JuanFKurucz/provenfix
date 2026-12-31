@@ -194,6 +194,31 @@ fn incoming_compares_anchors_to_head_and_keeps_normal_staged_findings() {
 }
 
 #[test]
+fn protected_staged_and_incoming_repairs_stay_broken() {
+    let repo = Repo::new();
+    repo.write("vendor/readme.md", "[x](../guide.md#set_up)\n");
+    repo.write("guide.md", "# set_up\n");
+    repo.commit();
+    repo.write("guide.md", "# Set up\n");
+    repo.write("NOTICE.md", "[x](guide.md#set_up)\n");
+    repo.git(&["add", "."]);
+    let staged = repo.run(env!("CARGO_BIN_EXE_provenfix"), &["check", "--staged"]);
+    assert_eq!(staged.status.code(), Some(1));
+    let text = String::from_utf8(staged.stdout).unwrap();
+    assert!(text.contains("BROKEN NOTICE.md:1"), "{text}");
+    assert!(text.contains("should be guide.md#set-up"), "{text}");
+    assert!(text.contains("0 fixable, 1 broken"), "{text}");
+
+    let incoming = repo.check(1, &[]);
+    assert!(incoming.contains("BROKEN vendor/readme.md:1"), "{incoming}");
+    assert!(
+        incoming.contains("should be ../guide.md#set-up"),
+        "{incoming}"
+    );
+    assert!(incoming.contains("0 fixable, 2 broken"), "{incoming}");
+}
+
+#[test]
 fn incoming_omits_links_to_an_unchanged_oversized_target_but_strict_fails() {
     let repo = Repo::new();
     repo.write("a.md", "[x](big.md#start)\n");

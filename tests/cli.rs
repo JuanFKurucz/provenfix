@@ -88,6 +88,34 @@ fn an_escaped_anchor_needs_a_manual_correction() {
     assert_eq!(fs::read(path).unwrap(), original);
 }
 
+#[test]
+fn protected_links_are_reported_without_a_patch_or_a_write() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("licence.md");
+    let original = b"[x](#Set_up)\n\n## Set up\n";
+    fs::write(&path, original).unwrap();
+
+    let check = run(dir.path(), &["check"]);
+    assert_eq!(check.status.code(), Some(1));
+    let text = String::from_utf8(check.stdout).unwrap();
+    assert!(text.contains("BROKEN licence.md:1"), "{text}");
+    assert!(
+        text.contains("should be #set-up") && text.contains("edit by hand"),
+        "{text}"
+    );
+    assert!(text.contains("0 fixable, 1 broken"), "{text}");
+    for args in [&["fix"][..], &["fix", "--dry-run"]] {
+        let preview = run(dir.path(), args);
+        assert!(preview.status.success());
+        assert!(preview.stdout.is_empty());
+        assert_eq!(preview.stderr, text.as_bytes());
+    }
+    let write = run(dir.path(), &["fix", "--write"]);
+    assert!(write.status.success());
+    assert_eq!(write.stdout, text.as_bytes());
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
 #[cfg(unix)]
 #[test]
 fn preview_patch_preserves_literal_filenames() {
