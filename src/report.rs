@@ -86,6 +86,15 @@ pub(crate) fn clean(text: &str) -> String {
     text.chars().map(show).collect()
 }
 
+/// A path with `/` between folders. On Unix a backslash is part of the name.
+fn file_label(file: &std::path::Path) -> String {
+    clean(
+        &file
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/"),
+    )
+}
+
 /// A diff for people, with `?` for the signs that a terminal does not show.
 pub fn readable(diff: &str) -> String {
     let show = |c| {
@@ -150,7 +159,7 @@ impl Report {
                     continue;
                 }
                 *count += 1;
-                let file = clean(&finding.file.to_string_lossy().replace('\\', "/"));
+                let file = file_label(&finding.file);
                 let url = clean(&finding.url);
                 // Writing to a String cannot fail.
                 let _ = writeln!(out, "{label} {file}:{}", finding.line);
@@ -163,7 +172,7 @@ impl Report {
             }
         }
         for (file, why) in &self.skipped {
-            let file = clean(&file.to_string_lossy().replace('\\', "/"));
+            let file = file_label(file);
             let _ = writeln!(out, "SKIPPED {file}\n  {}", clean(why));
         }
         if self.cut_short > 0 {
