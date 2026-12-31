@@ -194,6 +194,84 @@ fn incoming_compares_anchors_to_head_and_keeps_normal_staged_findings() {
 }
 
 #[test]
+fn a_staged_link_sees_a_myst_label_in_an_unchanged_page() {
+    let repo = Repo::new();
+    repo.write("rules.md", "(labels/size)=\n# Size\n");
+    repo.commit();
+    repo.write("guide.md", "[x](labels/size)\n");
+    repo.git(&["add", "guide.md"]);
+    repo.write("rules.md", "# Only on disk\n");
+
+    for text in [repo.check(0, &[]), repo.check(3, &["--strict"])] {
+        assert!(
+            text.contains("UNVERIFIED guide.md:1\n  labels/size\n"),
+            "{text}"
+        );
+        assert!(text.contains("MyST finds the label"), "{text}");
+        assert!(text.contains("2 files, 1 links"), "{text}");
+    }
+}
+
+#[test]
+fn incoming_links_see_only_the_staged_myst_labels() {
+    let repo = Repo::new();
+    repo.write("rules.md", "(old)=\n# Before\n");
+    repo.write(
+        "guide.md",
+        "[a](size)\n[b](missing)\n[c](old)\n[d](rules.md#before)\n",
+    );
+    // The bare links resolved to files in HEAD. The last link reads the old page.
+    for name in ["size", "missing", "old"] {
+        repo.write(name, "target");
+    }
+    repo.commit();
+    repo.git(&["rm", "size", "missing", "old"]);
+    repo.write("rules.md", "(size)=\n(rules.md#before)=\n# After\n");
+    repo.git(&["add", "rules.md"]);
+    repo.write("rules.md", "(old)=\n# Before\n");
+
+    let text = repo.check(1, &["--strict"]);
+    assert!(text.contains("UNVERIFIED guide.md:1\n  size\n"), "{text}");
+    assert!(text.contains("BROKEN guide.md:2\n  missing\n"), "{text}");
+    assert!(text.contains("BROKEN guide.md:3\n  old\n"), "{text}");
+    assert!(
+        text.contains("BROKEN guide.md:4\n  rules.md#before\n"),
+        "{text}"
+    );
+    assert!(text.contains("0 fixable, 3 broken, 1 unverified"), "{text}");
+}
+
+#[test]
+fn a_staged_myst_label_cannot_hide_a_broken_link_to_a_named_page() {
+    let repo = Repo::new();
+    repo.write("rules.md", "# Size\n");
+    repo.commit();
+    repo.write("guide.md", "[x](rules.md#gone)\n");
+    repo.write("labels.md", "(rules.md#gone)=\n");
+    repo.git(&["add", "guide.md", "labels.md"]);
+
+    let text = repo.check(1, &[]);
+    assert!(
+        text.contains("BROKEN guide.md:1\n  rules.md#gone\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_unchanged_myst_label_rules_out_a_staged_heading_repair() {
+    let repo = Repo::new();
+    repo.write("rules.md", "(size_rule)=\n# Other\n");
+    repo.commit();
+    repo.write("guide.md", "[x](#Size_Rule)\n\n## Size rule\n");
+    repo.git(&["add", "guide.md"]);
+
+    let text = repo.check(1, &[]);
+    assert!(text.contains("BROKEN guide.md:1"), "{text}");
+    assert!(text.contains("#size-rule may be right"), "{text}");
+    assert!(!text.contains("FIX "), "{text}");
+}
+
+#[test]
 fn incoming_omits_links_to_an_unchanged_oversized_target_but_strict_fails() {
     let repo = Repo::new();
     repo.write("a.md", "[x](big.md#start)\n");
