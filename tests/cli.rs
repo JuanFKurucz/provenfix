@@ -158,6 +158,33 @@ fn protected_links_are_reported_without_a_patch_or_a_write() {
 
 #[cfg(unix)]
 #[test]
+fn reports_keep_a_backslash_that_is_part_of_a_name() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    for name in ["docs/a.md", "docs\\a.md"] {
+        fs::write(dir.path().join(name), "# One Two\n\n[x](#One_Two)\n").unwrap();
+    }
+    for name in ["docs/bad.md", "docs\\bad.md"] {
+        fs::write(dir.path().join(name), b"\xff\n").unwrap();
+    }
+    let output = run(dir.path(), &["check"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "FIX docs/a.md:3\n",
+        "FIX docs\\a.md:3\n",
+        "SKIPPED docs/bad.md\n",
+        "SKIPPED docs\\bad.md\n",
+    ] {
+        assert_eq!(text.matches(line).count(), 1, "{line}{text}");
+    }
+    let preview = run(dir.path(), &["fix", "--dry-run"]);
+    let patch = String::from_utf8(preview.stdout).unwrap();
+    assert!(patch.contains("+++ b/docs/a.md\n"), "{patch}");
+    assert!(patch.contains(r#"+++ "b/docs\\a.md""#), "{patch}");
+}
+
+#[cfg(unix)]
+#[test]
 fn preview_patch_preserves_literal_filenames() {
     let original = b"# One Two\n\n[x](#One_Two)\n";
     let files = [
