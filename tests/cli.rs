@@ -15,6 +15,45 @@ fn run(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn check_warns_when_the_working_tree_has_no_documents() {
+    let dir = TempDir::new().unwrap();
+    for ignored in [false, true] {
+        if ignored {
+            fs::write(dir.path().join(".ignore"), "doc.md\n").unwrap();
+            fs::write(dir.path().join("doc.md"), "# Ignored\n").unwrap();
+        }
+        let plain = run(dir.path(), &["check"]);
+        assert_eq!(plain.status.code(), Some(0));
+        let text = String::from_utf8(plain.stdout).unwrap();
+        assert!(text.contains("WARNING: no documents found"), "{text}");
+
+        let strict = run(dir.path(), &["check", "--strict"]);
+        assert_eq!(strict.status.code(), Some(3));
+        let text = String::from_utf8(strict.stdout).unwrap();
+        assert!(
+            text.contains("INCOMPLETE (--strict): no documents found"),
+            "{text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skipped_ignore_file_does_not_count_as_a_document() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("docs");
+    fs::create_dir(&root).unwrap();
+    fs::write(dir.path().join("rules"), "*.md\n").unwrap();
+    std::os::unix::fs::symlink("../rules", root.join(".ignore")).unwrap();
+
+    let strict = run(&root, &["check", "--strict"]);
+    assert_eq!(strict.status.code(), Some(3));
+    let text = String::from_utf8(strict.stdout).unwrap();
+    assert!(text.contains("SKIPPED .ignore"), "{text}");
+    assert!(text.contains("no documents found"), "{text}");
+}
+
+#[test]
 fn strict_check_reports_each_kind_of_incomplete_scan() {
     for (content, label, counts) in [
         (
@@ -42,6 +81,7 @@ fn strict_check_reports_each_kind_of_incomplete_scan() {
         assert_eq!(strict.status.code(), Some(3));
         let text = String::from_utf8(strict.stdout).unwrap();
         assert!(text.contains(label), "{text}");
+        assert!(!text.contains("no documents found"), "{text}");
         assert!(text.contains(&format!("INCOMPLETE (--strict): {counts}")));
         assert_eq!(fs::read(dir.path().join("doc.md")).unwrap(), content);
     }
@@ -85,6 +125,34 @@ fn an_escaped_anchor_needs_a_manual_correction() {
     assert!(dry.status.success());
     assert!(dry.stdout.is_empty());
     assert!(run(dir.path(), &["fix", "--write"]).status.success());
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn protected_links_are_reported_without_a_patch_or_a_write() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("licence.md");
+    let original = b"[x](#Set_up)\n\n## Set up\n";
+    fs::write(&path, original).unwrap();
+
+    let check = run(dir.path(), &["check"]);
+    assert_eq!(check.status.code(), Some(1));
+    let text = String::from_utf8(check.stdout).unwrap();
+    assert!(text.contains("BROKEN licence.md:1"), "{text}");
+    assert!(
+        text.contains("should be #set-up") && text.contains("edit by hand"),
+        "{text}"
+    );
+    assert!(text.contains("0 fixable, 1 broken"), "{text}");
+    for args in [&["fix"][..], &["fix", "--dry-run"]] {
+        let preview = run(dir.path(), args);
+        assert!(preview.status.success());
+        assert!(preview.stdout.is_empty());
+        assert_eq!(preview.stderr, text.as_bytes());
+    }
+    let write = run(dir.path(), &["fix", "--write"]);
+    assert!(write.status.success());
+    assert_eq!(write.stdout, text.as_bytes());
     assert_eq!(fs::read(path).unwrap(), original);
 }
 
