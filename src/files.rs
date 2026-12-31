@@ -180,8 +180,8 @@ pub(crate) fn protection(file: &Path) -> Option<&'static str> {
     let suffixed = ["LICENSE", "LICENCE", "COPYING", "NOTICE"]
         .iter()
         .any(|base| name.eq_ignore_ascii_case(base));
-    let whole = stem.to_ascii_uppercase().replace('_', "-");
-    let exact = match whole.strip_prefix("THIRD-PARTY-") {
+    let whole = stem.to_ascii_uppercase().replace(['_', '-', ' '], "");
+    let exact = match whole.strip_prefix("THIRDPARTY") {
         Some(rest) => matches!(
             rest,
             "LICENSE" | "LICENSES" | "LICENCE" | "LICENCES" | "NOTICE" | "NOTICES"
