@@ -40,6 +40,8 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         Some(&mut remote),
         None,
     )?;
+    // A skipped ignore file is not a document.
+    report.no_documents = report.files == 0 && report.skipped.is_empty();
     report.skipped.extend(files.skipped);
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();

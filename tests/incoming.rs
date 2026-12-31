@@ -76,6 +76,20 @@ impl Repo {
 }
 
 #[test]
+fn strict_check_allows_an_empty_index_but_flags_an_empty_working_tree() {
+    let repo = Repo::new();
+    let binary = env!("CARGO_BIN_EXE_provenfix");
+    let staged = repo.run(binary, &["check", "--strict", "--staged"]);
+    assert_eq!(staged.status.code(), Some(0), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(repo.check(0, &["--strict"]).is_empty());
+
+    let tree = repo.run(binary, &["check", "--strict"]);
+    assert_eq!(tree.status.code(), Some(3), "{tree:?}");
+    assert!(String::from_utf8_lossy(&tree.stdout).contains("no documents found"));
+}
+
+#[test]
 fn explain_distinguishes_no_changes_code_and_removed_targets() {
     let repo = Repo::new();
     let invalid = repo.run(env!("CARGO_BIN_EXE_provenfix"), &["check", "--explain"]);
