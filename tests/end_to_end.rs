@@ -1064,6 +1064,12 @@ async fn only_the_project_guide_gets_a_patch() {
     let protected = [
         "LICENSE.md",
         "COPYING.md",
+        "Unlicense.markdown",
+        "NOTICES.md",
+        "docs/Third-Party-Notices.mdx",
+        "third_party_licenses.md",
+        "ThirdPartyNotices.md",
+        "license-guide.md",
         "vendor/guide.md",
         "node_modules/guide.md",
         "docs/third_party/lib/guide.md",
@@ -1074,12 +1080,12 @@ async fn only_the_project_guide_gets_a_patch() {
         "docs/Vendor/guide.md",
     ];
     let mut files = protected.map(|name| (name, OWN)).to_vec();
-    files.push(("docs/guide.md", OWN));
+    files.push(("docs/notices-guide.md", OWN));
     let dir = tree(&files);
     let report = run(dir.path(), options()).await.unwrap();
     let text = report.render();
     assert_eq!(report.files, files.len());
-    assert!(text.contains("1 fixable, 10 broken"), "{text}");
+    assert!(text.contains("1 fixable, 16 broken"), "{text}");
     for file in protected {
         assert!(text.contains(&format!("BROKEN {file}:2")), "{text}");
     }
@@ -1088,7 +1094,7 @@ async fn only_the_project_guide_gets_a_patch() {
     assert!(text.contains("protected third-party folder"), "{text}");
     let changes = fix::changes(&report);
     assert_eq!(changes.len(), 1);
-    assert!(fix::diff(&changes).contains("+++ b/docs/guide.md"));
+    assert!(fix::diff(&changes).contains("+++ b/docs/notices-guide.md"));
     fix::write(dir.path(), &changes).unwrap();
     for file in protected {
         assert_eq!(
@@ -1097,7 +1103,7 @@ async fn only_the_project_guide_gets_a_patch() {
             "{file}"
         );
     }
-    let after = fs::read_to_string(dir.path().join("docs/guide.md")).unwrap();
+    let after = fs::read_to_string(dir.path().join("docs/notices-guide.md")).unwrap();
     assert_eq!(after, OWN.replace("#One_Two", "#one-two"));
 }
 
