@@ -36,7 +36,9 @@ GitHub Actions runs both commands on every pull request and on `main`. A pull
 request from outside the project waits for a maintainer, who reads it before
 allowing the run. Before merging, verify that the run and the independent review
 belong to the current head of the pull request. The label `try-action`
-on a pull request runs the Action once in preview, on a page made for the trial.
+on a pull request runs the Action with its default preview on a page made for
+the trial. It also runs `bash scripts/check.sh release`, which requires zero
+wrong edits and zero false alarms in the benchmark. It creates no release.
 It runs the code of that pull request, so read it first. The label does nothing
 on a pull request from a fork. To run it again, remove the label and add it back.
 

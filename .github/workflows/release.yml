@@ -14,7 +14,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo test --locked
+      - run: bash scripts/check.sh release
       - run: cargo build --locked --release
       - run: |
           mkdir dist
@@ -25,8 +25,8 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
-  # Signs and publishes. Runs no code from the repository or its dependencies.
-  publish:
+  # Attach the signed build to a draft. A maintainer reviews it before publication.
+  draft:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -41,6 +41,6 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
         env:
           GH_TOKEN: ${{ github.token }}

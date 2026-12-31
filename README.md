@@ -1,15 +1,17 @@
 # provenfix
 
-provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is link fixes: it finds broken links in Markdown, MDX and
-reStructuredText, and looks for proof of the new address before it rewrites one.
-It can still make a wrong edit, so read the diff before you apply it.
+provenfix finds broken links in Markdown, MDX and reStructuredText. It shows
+the evidence for each proposed repair. For example, it can replace
+`#Getting_Started` with `#getting-started` when only one heading matches.
+It can still make a wrong edit, so read the diff before applying it.
 
-Guides and real examples: <https://juanfkurucz.com/provenfix/>
+The [GitHub Action](#github-action) previews the patch in the run summary.
+With write access and `dry-run: "false"` it can keep the repairs in one pull
+request. You can also [run the CLI](#use) or
+[check staged links offline](#git-pre-commit-hook).
 
-There is also a GitHub Action that keeps one pull request with the fixes open. It
-has not been run on GitHub yet
-([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
+[Guides and examples](https://juanfkurucz.com/provenfix/) ·
+[Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Action license](EULA.md)
 
 The project was called linkmender. If you used it under that name, update the
 command and the `uses:` line, and close any pull request left open from the
@@ -311,13 +313,16 @@ so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
-The Action has not been run on GitHub yet
-([#1](https://github.com/JuanFKurucz/provenfix/issues/1)). Its script is tested
-only on a local repository, with a stand-in for `gh`. What follows is how it is
-meant to work.
+Start with a read-only preview. Save this workflow as
+`.github/workflows/provenfix.yml` on your default branch and choose **Actions →
+provenfix → Run workflow**. It also runs weekly. The example pins a development
+commit. Review the commit before using it.
 
-The Action only previews unless you set `dry-run: "false"`. Open the run summary
-to inspect the evidence and patch before granting write access.
+Even a preview contacts linked sites. URLs and surrounding text can appear in
+the summary. Check the [privacy policy](PRIVACY.md) before scanning private
+documents. The script has tests with a local Git remote and a stand-in for
+`gh`. **Testing creation and updates of a real pull request is still pending**
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
 
 ```yaml
 name: provenfix
@@ -338,10 +343,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JuanFKurucz/provenfix@<full commit SHA> # pin the commit you reviewed
+      - uses: JuanFKurucz/provenfix@7bf11472a9799e597589680b1524d0df703b6db2 # development snapshot
         with:
           dry-run: "true"
 ```
+
+Open the run summary to inspect the evidence and patch. A successful preview
+can still report broken links. To fail a check on broken links, use
+`provenfix check`.
 
 To maintain a repair PR, set `dry-run: "false"`, change `contents` to
 `write` and add `pull-requests: write` under `permissions`. Keep the same
@@ -400,11 +409,12 @@ Behaviour:
   a run fails.
 - The PR body is limited to 60,000 bytes. Totals and visible counts precede
   complete findings. If the repairs and their evidence cannot all fit, the
-  run stops before pushing. Narrow `path` and rerun. For truncated job output,
-  run `provenfix fix` locally with the same path and allow list.
-- GitHub does not start other workflows for pull requests opened with
-  `github.token`. If required checks must run, close and reopen the pull request
-  or pass a token of your own.
+  run stops before pushing. Review and merge or close any open repair PR
+  before narrowing `path`. For truncated job output, run `provenfix fix`
+  locally with the same path and allow list.
+- When the default token opens or updates a pull request, GitHub can hold
+  its checks for approval. After reviewing the changes, someone with write
+  access can select **Approve workflows to run** on the pull request.
 - The action runs on `schedule`, `workflow_dispatch` and `push`, and only on
   github.com. On `pull_request` it only previews, and it
   stops if `dry-run` is `false`. To maintain a pull request,
@@ -599,11 +609,11 @@ servers answer; rate limits never turn into changes.
 
 ## Releases
 
-No release has been published yet; [install from source](#install).
+No release has been published yet. [Install from source](#install).
 
-The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
-publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run yet.
+On a `v*` tag the release workflow checks the benchmark and builds the Linux
+x86_64 binary. It prepares a draft with the archive and `SHA256SUMS` and
+attests to their origin. See the [release checklist](docs/marketplace.md).
 
 ## Roadmap
 
