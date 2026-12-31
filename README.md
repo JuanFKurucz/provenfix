@@ -68,6 +68,15 @@ provenfix fix --write [ROOT]        # apply the fixes, print the report
 those of the folders above, up to the top of the repository.
 Local targets outside the tree are never opened as files or changed.
 
+Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
+them. It ignores case and the last extension. The name can also end in `-`,
+`.` or `_` followed by more text, as in `LICENSE-MIT.md`.
+
+The same rule applies to files under `vendor`, `third_party`, `third-party` or
+`node_modules`, in any case. Only folders below `ROOT` count. The report shows the suggested
+replacement and the reason for leaving the link alone. It does not count the
+link as fixable.
+
 `--allow PREFIX`, repeatable, leaves every link starting with `PREFIX` alone.
 The prefix is compared with the link as written:
 

@@ -154,6 +154,35 @@ pub(crate) fn top(root: &Path) -> Option<usize> {
     root.ancestors().position(is_repository)
 }
 
+/// Dependency folders that the quality checks skip.
+pub(crate) fn dependency_folder(name: &str) -> bool {
+    matches!(name, "vendor" | "node_modules")
+}
+
+/// Why a document below the scanned root must be left for a person to edit.
+/// Both the index and the disk walk supply paths relative to that root.
+pub(crate) fn protection(file: &Path) -> Option<&'static str> {
+    if file
+        .parent()?
+        .iter()
+        .filter_map(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .any(|name| dependency_folder(&name) || matches!(&*name, "third_party" | "third-party"))
+    {
+        return Some("this document is in a protected third-party folder");
+    }
+    let stem = file.file_stem()?.to_string_lossy();
+    let name = match stem.split_once(['-', '.', '_']) {
+        Some((_, "")) => return None,
+        Some((name, _)) => name,
+        None => &stem,
+    };
+    ["LICENSE", "LICENCE", "COPYING", "NOTICE"]
+        .iter()
+        .any(|base| name.eq_ignore_ascii_case(base))
+        .then_some("this is a protected license or notice file")
+}
+
 /// What a walk found.
 pub(crate) struct Files {
     /// Regular files, sorted.

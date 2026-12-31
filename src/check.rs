@@ -438,6 +438,14 @@ fn is_template(file: &Path) -> bool {
 }
 
 fn finish(mut report: Report) -> Report {
+    // Wait until all doubts have been resolved, including labels on other pages.
+    for finding in &mut report.findings {
+        if let Verdict::Fix { new, evidence } = &finding.verdict
+            && let Some(why) = files::protection(&finding.file)
+        {
+            finding.verdict = refused(&finding.url, new, evidence, why);
+        }
+    }
     report
         .findings
         .sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
@@ -449,6 +457,16 @@ fn finish(mut report: Report) -> Report {
         .collect();
     report.originals.retain(|file, _| fixed.contains(file));
     report
+}
+
+fn refused(url: &str, new: &str, evidence: &str, reason: &str) -> Verdict {
+    let why = format!("should be {new} ({evidence}), but {reason}; edit by hand");
+    // An old web address still redirects; a missing anchor is broken.
+    if is_web(url) {
+        Verdict::Notice(why)
+    } else {
+        Verdict::Broken(why)
+    }
 }
 
 /// Adds a finding. `doubt` is why its place may not be text of the document, and
@@ -469,14 +487,7 @@ fn push(
             ))
         }
         Verdict::Fix { new, evidence } if !link.editable => {
-            let why =
-                format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
-            // An old web address still redirects; a missing anchor is broken.
-            if is_web(&link.url) {
-                Verdict::Notice(why)
-            } else {
-                Verdict::Broken(why)
-            }
+            refused(&link.url, &new, &evidence, "cannot be edited safely")
         }
         Verdict::Fix { new, evidence } => match doubt {
             Some(why) => Verdict::Uncertain(format!("{new} may be right ({evidence}), but {why}")),
