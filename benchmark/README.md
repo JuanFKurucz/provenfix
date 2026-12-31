@@ -12,11 +12,15 @@ of a case is not the one in [known-wrong.txt](known-wrong.txt), or the number of
 false alarms is not the one in [known-false-alarms.txt](known-false-alarms.txt):
 a new mistake fails, and so does a fixed one that is still listed. Fewer repairs
 or fewer broken links found do not fail, so compare the table too. Before a
-release both lists must be empty:
+release both lists must be empty. Run the same check as the release workflow
+from the repository root:
 
 ```sh
-cargo test --locked --test benchmark -- --gate
+bash scripts/check.sh release
 ```
+
+This runs `cargo test --locked --test benchmark -- --gate`. Any wrong edit or
+false alarm blocks packaging, even if it is listed.
 
 ## The numbers
 
