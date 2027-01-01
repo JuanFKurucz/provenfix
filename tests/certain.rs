@@ -503,7 +503,7 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         (
             "a.rst",
             "FIX",
-            "See `guide <URL>`_ and :ref:`guide <x>`.\n\n.. _other: BASE/\n   a\n",
+            "See `guide <URL>`_ here.\n\nSee :ref:`guide <x>`.\n\n.. _other: BASE/\n   a\n",
         ),
         (
             "a.rst",
