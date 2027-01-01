@@ -26,6 +26,8 @@ description: "The full list of known limits of provenfix, a link checker for doc
   is gone. Local links are checked as usual.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
+- In reST, if one link must keep its address, the links with a name and the same
+  address keep it too, because a name with two addresses breaks other links.
 - A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a

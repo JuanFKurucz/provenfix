@@ -457,6 +457,7 @@ fn finish(mut report: Report) -> Report {
             finding.verdict = refused(&finding.url, new, evidence, why);
         }
     }
+    hold_shared_names(&mut report);
     report
         .findings
         .sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
@@ -468,6 +469,43 @@ fn finish(mut report: Report) -> Report {
         .collect();
     report.originals.retain(|file, _| fixed.contains(file));
     report
+}
+
+/// A name in reST that gets two addresses breaks every link that uses it. So when
+/// one link keeps its address, those with a name and the same address keep it too.
+fn hold_shared_names(report: &mut Report) {
+    let originals = &report.originals;
+    let named = |finding: &Finding| {
+        has_extension(&finding.file, &["rst"])
+            && originals
+                .get(&finding.file)
+                .is_some_and(|source| names_target(source, &finding.range))
+    };
+    let kept: HashSet<(PathBuf, String)> = report
+        .findings
+        .iter()
+        .filter(|f| !matches!(f.verdict, Verdict::Fix { .. }) && named(f))
+        .map(|f| (f.file.clone(), f.url.clone()))
+        .collect();
+    for finding in &mut report.findings {
+        if let Verdict::Fix { new, evidence } = &finding.verdict
+            && named(finding)
+            && kept.contains(&(finding.file.clone(), finding.url.clone()))
+        {
+            finding.verdict = Verdict::Uncertain(format!(
+                "{new} may be right ({evidence}), but another link with this address stays as it is"
+            ));
+        }
+    }
+}
+
+/// Whether the address at `range` is in `` `name <address>`_ `` or `.. _name: address`.
+fn names_target(source: &str, range: &std::ops::Range<usize>) -> bool {
+    let (Some(before), Some(after)) = (source.get(..range.start), source.get(range.end..)) else {
+        return false;
+    };
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    line.trim_start().starts_with(".. _") || after.starts_with(">`_") && !after.starts_with(">`__")
 }
 
 fn refused(url: &str, new: &str, evidence: &str, reason: &str) -> Verdict {
