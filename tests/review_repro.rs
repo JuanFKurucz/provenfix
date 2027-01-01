@@ -41,7 +41,13 @@ async fn rst_links_with_one_name_are_changed_together_or_not_at_all() {
         .mount(&server)
         .await;
     let page = format!("See `guide <{old}>`_ first.\n\n- `guide <{old}>`_\n\nAgain `guide`_.\n");
-    let report = scan(&[("a.rst", &page)]).await;
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("a.rst"), &page).unwrap();
+    let options = Options {
+        allow_loopback_for_tests: true,
+        ..Options::default()
+    };
+    let report = run(dir.path(), options).await.unwrap();
     println!("{:?}", found(&report));
     let diff = fix::diff(&fix::changes(&report));
     println!("{diff}");
@@ -49,7 +55,7 @@ async fn rst_links_with_one_name_are_changed_together_or_not_at_all() {
         .lines()
         .filter(|l| l.starts_with("+") && l.contains("/a/>"))
         .count();
-    assert!(changed == 0 || changed == 2, "{changed} of 2 links changed");
+    assert!(changed == 2, "{changed} of 2 links changed");
 }
 
 #[tokio::test]
