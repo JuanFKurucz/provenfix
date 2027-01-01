@@ -442,6 +442,29 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.rst", "FIX", "A stray `mark.\n\nSee URL here.\n"),
         ("a.rst", "FIX", "A literal \\`.\n\nSee URL here.\n"),
         ("a.rst", "FIX", "See `guide <URL>`__ here.\n"),
+        // A name with two addresses breaks every link that uses it, so all its
+        // links change, or none.
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "- `guide <URL>`_\n\n.. _guide: URL\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "FIX FIX",
+            "See `guide <URL>`_ first.\n\nThen `guide <URL>`_.\n",
+        ),
+        (
+            "a.rst",
+            "FIX UNCERTAIN",
+            "See `guide <URL>`__ first.\n\n- `guide <URL>`__\n",
+        ),
+        ("a.rst", "FIX UNCERTAIN", "See URL first.\n\n- URL\n"),
         ("a.rst", "UNCERTAIN", "Use foo`bar and (`curl URL`) now.\n"),
         ("a.rst", "UNCERTAIN", "Run `curl <URL>` here.\n"),
         ("a.rst", "UNCERTAIN", "Run `curl <URL>`_suffix here.\n"),
