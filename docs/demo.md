@@ -43,4 +43,15 @@ Only one heading has the same letters as `#Getting_Started`, without case and
 signs. Two headings match `#ReSign` (`#re-sign` and `#resign`), so the
 author must choose one. The escaped destination on line 6 also needs a
 manual edit. After `fix --write`, a second preview produces an empty patch, even
-though the ambiguous link remains broken.
+though both links remain broken.
+
+## Finish the repair by hand
+
+In this guide, “Signing” means signing again. Choose `#re-sign` for line 3
+and replace the escaped fragment on line 6 with `#install-steps`. The demo
+makes these two edits in its temporary copy and shows both results.
+
+- `provenfix check` exits 0. All three heading links now work.
+- `provenfix check --strict` exits 3. The scan is still incomplete because
+  `api.html` may be generated later (`UNVERIFIED`) and the documentation
+  address is `BLOCKED`.
