@@ -66,7 +66,7 @@ Guides: [check a folder](https://juanfkurucz.com/provenfix/guide/first-check/), 
 
 ### How do I install it?
 
-With Rust 1.101 or newer: `cargo install --locked --git https://github.com/JuanFKurucz/provenfix`. There is no release yet, so it builds from source.
+With Rust 1.88 or newer: `cargo install --locked --git https://github.com/JuanFKurucz/provenfix`. There is no release yet, so it builds from source.
 
 ### How do I check a folder for broken links?
 
