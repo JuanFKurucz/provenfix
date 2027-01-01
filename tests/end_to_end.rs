@@ -1801,8 +1801,7 @@ async fn an_address_without_a_scheme_is_listed_and_not_requested() {
     let s = MockServer::start().await;
     let address = s.uri().replace("http:", "");
     let md = format!("[x]({address}/gone) and [y](//example.com/page)\n");
-    let rst = format!("`x <{address}/gone>`_\n");
-    let dir = tree(&[("a.md", &md), ("b.rst", &rst)]);
+    let dir = tree(&[("a.md", &md), ("b.mdx", &md)]);
     let report = run(dir.path(), options()).await.unwrap();
     assert_eq!(report.findings.len(), 2, "{}", report.render());
     for finding in &report.findings {
