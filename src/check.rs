@@ -506,7 +506,10 @@ fn names_target(source: &str, range: &std::ops::Range<usize>) -> bool {
         return false;
     };
     let line = before.rsplit('\n').next().unwrap_or_default();
-    line.trim_start().starts_with(".. _") || after.starts_with(">`_") && !after.starts_with(">`__")
+    // A byte order mark is not white space, and `.. __:` has no name.
+    let line = line.trim_start_matches('\u{feff}').trim_start();
+    line.starts_with(".. _") && !line.starts_with(".. __:")
+        || after.starts_with(">`_") && !after.starts_with(">`__")
 }
 
 fn refused(url: &str, new: &str, evidence: &str, reason: &str) -> Verdict {
