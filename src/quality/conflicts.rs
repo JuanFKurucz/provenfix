@@ -89,6 +89,13 @@ mod tests {
     }
 
     #[test]
+    fn reports_a_conflict_on_the_line_that_opens_a_fence() {
+        let text =
+            "<<<<<<< HEAD\n```bash\ncargo run\n=======\n```sh\ncargo test\n>>>>>>> topic\n```\n";
+        assert_eq!(findings("a.md", text).len(), 1);
+    }
+
+    #[test]
     fn ignores_documented_hunks_but_checks_after_the_fence() {
         let hunk = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs";
         let text = format!("Café\n~~~~txt\n{hunk}\n~~~\n~~~~\n```\n{hunk}\n```\n{hunk}");
