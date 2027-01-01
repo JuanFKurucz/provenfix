@@ -462,7 +462,8 @@ redirect. **Read the pull request before merging it.**
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
 - In reST, if any link must keep its address, the links with a name and the same
-  address keep it too, because a name with two addresses breaks other links.
+  address keep it too, because a name with two addresses breaks other links. So
+  do they if the page gives the name an address in another place.
 - A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a
