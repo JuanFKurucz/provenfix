@@ -456,6 +456,26 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         (
             "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n.. _guide:\n   URL\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n- .. _guide: URL\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "..  _guide: URL\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            ".. _guide:\n   URL\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
             "FIX FIX",
             "See `guide <URL>`_ first.\n\nThen `guide <URL>`_.\n",
         ),

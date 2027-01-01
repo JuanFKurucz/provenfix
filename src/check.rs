@@ -472,7 +472,8 @@ fn finish(mut report: Report) -> Report {
 }
 
 /// A name in reST that gets two addresses breaks every link that uses it. So when
-/// one link keeps its address, those with a name and the same address keep it too.
+/// any link keeps its address, those with a name and the same address keep it too.
+/// The link that keeps it may have a name in a form that is not recognised here.
 fn hold_shared_names(report: &mut Report) {
     let originals = &report.originals;
     let named = |finding: &Finding| {
@@ -484,7 +485,7 @@ fn hold_shared_names(report: &mut Report) {
     let kept: HashSet<(PathBuf, String)> = report
         .findings
         .iter()
-        .filter(|f| !matches!(f.verdict, Verdict::Fix { .. }) && named(f))
+        .filter(|f| !matches!(f.verdict, Verdict::Fix { .. }))
         .map(|f| (f.file.clone(), f.url.clone()))
         .collect();
     for finding in &mut report.findings {
