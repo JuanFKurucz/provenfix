@@ -527,14 +527,14 @@ fn rst_name(source: &str, range: &std::ops::Range<usize>) -> Option<(String, boo
     let (before, after) = (source.get(..range.start)?, source.get(range.end..)?);
     if after.starts_with(">`_") {
         let text = before.strip_suffix('<')?.rsplit('`').next()?;
-        return Some((same_name(text), !after.starts_with(">`__")));
+        return Some((rst_key(text), !after.starts_with(">`__")));
     }
     let line = before.rsplit('\n').next().unwrap_or_default();
     // A byte order mark is not white space.
     let line = line.trim_start_matches('\u{feff}').trim_start();
     let text = line.strip_prefix(".. _")?.trim_end().strip_suffix(':')?;
     // `.. __: address` has no name.
-    (text != "_").then(|| (same_name(text), true))
+    (text != "_").then(|| (rst_key(text), true))
 }
 
 /// How often a page gives each name an address, in any spelling that can be one.
@@ -547,20 +547,20 @@ fn rst_names(source: &str) -> HashMap<String, usize> {
         if let Some((name, _)) = part.split_once(" <")
             && !role
         {
-            *names.entry(same_name(name)).or_default() += 1;
+            *names.entry(rst_key(name)).or_default() += 1;
         }
         role = part.ends_with(':');
     }
     for part in text.split(".. _").skip(1) {
         if let Some((name, _)) = part.split_once(": ") {
-            *names.entry(same_name(name)).or_default() += 1;
+            *names.entry(rst_key(name)).or_default() += 1;
         }
     }
     names
 }
 
 /// reST ignores case and the kind of white space in a name. Marks may surround it.
-fn same_name(text: &str) -> String {
+fn rst_key(text: &str) -> String {
     let words: Vec<_> = text.trim_matches('`').split_whitespace().collect();
     words.join(" ").to_lowercase()
 }
