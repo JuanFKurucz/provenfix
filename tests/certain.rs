@@ -484,6 +484,27 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "FIX UNCERTAIN",
             "See x__.\n\n.. __: URL\n\n- `guide <URL>`_\n",
         ),
+        // An address over two lines is not read as a link, but it has the name too.
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n.. _guide: BASE/\n   a\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `My guide <URL>`_ first.\n\n..  _`my  Guide`:\n   BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `guide <URL>`_ first.\n\nThen `guide\n<BASE/\na>`_ again.\n",
+        ),
+        (
+            "a.rst",
+            "FIX",
+            "See `guide <URL>`_ and :ref:`guide <x>`.\n\n.. _other: BASE/\n   a\n",
+        ),
         (
             "a.rst",
             "FIX FIX",
@@ -666,7 +687,9 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         ("a.rst", "", "Run::\n\n`get` URL\n"),
     ] {
-        let page = page.replace("URL", &format!("{base}/a"));
+        let page = page
+            .replace("URL", &format!("{base}/a"))
+            .replace("BASE", &base);
         let options = Options {
             allow_loopback_for_tests: true,
             backoff: Duration::from_millis(1),

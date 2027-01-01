@@ -471,45 +471,98 @@ fn finish(mut report: Report) -> Report {
     report
 }
 
-/// A name in reST that gets two addresses breaks every link that uses it. So when
-/// any link keeps its address, those with a name and the same address keep it too.
-/// The link that keeps it may have a name in a form that is not recognised here.
+/// A name in reST that gets two addresses breaks every link that uses it. So a link
+/// with a name keeps its address when any link with the same address keeps it, or when
+/// the page gives the name an address in more places than those to change. The second
+/// rule sees what was never read as a link, such as an address over two lines.
 fn hold_shared_names(report: &mut Report) {
     let originals = &report.originals;
-    let named = |finding: &Finding| {
-        has_extension(&finding.file, &["rst"])
-            && originals
-                .get(&finding.file)
-                .is_some_and(|source| names_target(source, &finding.range))
-    };
-    let kept: HashSet<(PathBuf, String)> = report
+    let names: Vec<Option<(String, bool)>> = report
         .findings
         .iter()
-        .filter(|f| !matches!(f.verdict, Verdict::Fix { .. }))
-        .map(|f| (f.file.clone(), f.url.clone()))
+        .map(|finding| {
+            let fix = matches!(finding.verdict, Verdict::Fix { .. });
+            (fix && has_extension(&finding.file, &["rst"]))
+                .then(|| rst_name(originals.get(&finding.file)?, &finding.range))?
+        })
         .collect();
-    for finding in &mut report.findings {
+    let mut kept = HashSet::new();
+    let mut changed: HashMap<(PathBuf, String), usize> = HashMap::new();
+    let mut given = HashMap::new();
+    for (finding, name) in report.findings.iter().zip(&names) {
+        if !matches!(finding.verdict, Verdict::Fix { .. }) {
+            kept.insert((finding.file.clone(), finding.url.clone()));
+        }
+        if let Some((name, _)) = name {
+            *changed
+                .entry((finding.file.clone(), name.clone()))
+                .or_default() += 1;
+            given
+                .entry(finding.file.clone())
+                .or_insert_with(|| rst_names(&originals[&finding.file]));
+        }
+    }
+    for (finding, name) in report.findings.iter_mut().zip(names) {
         if let Verdict::Fix { new, evidence } = &finding.verdict
-            && named(finding)
-            && kept.contains(&(finding.file.clone(), finding.url.clone()))
+            && let Some((name, true)) = name
         {
+            let places = given[&finding.file].get(&name).copied().unwrap_or_default();
+            let other = if kept.contains(&(finding.file.clone(), finding.url.clone())) {
+                "address"
+            } else if places > changed[&(finding.file.clone(), name)] {
+                "name"
+            } else {
+                continue;
+            };
             finding.verdict = Verdict::Uncertain(format!(
-                "{new} may be right ({evidence}), but another link with this address stays as it is"
+                "{new} may be right ({evidence}), but another link with this {other} stays as it is"
             ));
         }
     }
 }
 
-/// Whether the address at `range` is in `` `name <address>`_ `` or `.. _name: address`.
-fn names_target(source: &str, range: &std::ops::Range<usize>) -> bool {
-    let (Some(before), Some(after)) = (source.get(..range.start), source.get(range.end..)) else {
-        return false;
-    };
+/// The text of the link in `` `text <address>`_ `` or `.. _text: address` with its
+/// address at `range`, and whether the page can use it as a name.
+fn rst_name(source: &str, range: &std::ops::Range<usize>) -> Option<(String, bool)> {
+    let (before, after) = (source.get(..range.start)?, source.get(range.end..)?);
+    if after.starts_with(">`_") {
+        let text = before.strip_suffix('<')?.rsplit('`').next()?;
+        return Some((same_name(text), !after.starts_with(">`__")));
+    }
     let line = before.rsplit('\n').next().unwrap_or_default();
-    // A byte order mark is not white space, and `.. __:` has no name.
+    // A byte order mark is not white space.
     let line = line.trim_start_matches('\u{feff}').trim_start();
-    line.starts_with(".. _") && !line.starts_with(".. __:")
-        || after.starts_with(">`_") && !after.starts_with(">`__")
+    let text = line.strip_prefix(".. _")?.trim_end().strip_suffix(':')?;
+    // `.. __: address` has no name.
+    (text != "_").then(|| (same_name(text), true))
+}
+
+/// How often a page gives each name an address, in any spelling that can be one.
+fn rst_names(source: &str) -> HashMap<String, usize> {
+    let text = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut names = HashMap::new();
+    let mut role = false;
+    for part in text.split('`') {
+        // `` :ref:`text <target>` `` is not a link with a name.
+        if let Some((name, _)) = part.split_once(" <")
+            && !role
+        {
+            *names.entry(same_name(name)).or_default() += 1;
+        }
+        role = part.ends_with(':');
+    }
+    for part in text.split(".. _").skip(1) {
+        if let Some((name, _)) = part.split_once(": ") {
+            *names.entry(same_name(name)).or_default() += 1;
+        }
+    }
+    names
+}
+
+/// reST ignores case and the kind of white space in a name. Marks may surround it.
+fn same_name(text: &str) -> String {
+    let words: Vec<_> = text.trim_matches('`').split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 fn refused(url: &str, new: &str, evidence: &str, reason: &str) -> Verdict {
