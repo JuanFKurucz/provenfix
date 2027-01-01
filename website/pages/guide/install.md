@@ -4,7 +4,7 @@ description: "How to install provenfix, a broken link checker for documentation,
 
 # Install
 
-provenfix is a work in progress. There is no release yet, so provenfix is built from source. You need [Rust](https://rust-lang.org/tools/install/) 1.88 or newer.
+provenfix is a work in progress. There is no release yet, so provenfix is built from source. You need [Rust](https://rust-lang.org/tools/install/) 1.101 or newer.
 
 ```sh
 cargo install --locked --git https://github.com/JuanFKurucz/provenfix

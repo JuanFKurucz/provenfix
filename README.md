@@ -37,7 +37,7 @@ the same result.
 
 ## Install
 
-provenfix needs Rust 1.88 or newer.
+provenfix needs Rust 1.101 or newer.
 
 ```sh
 cargo install --locked --git https://github.com/JuanFKurucz/provenfix
