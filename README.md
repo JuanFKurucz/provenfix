@@ -299,11 +299,11 @@ branch:
 - the link names a branch, and the API redirects that branch to the current
   default branch.
 
-A link to a GitHub user that answers 404 stays `BROKEN`, with a hint: the old name
-does not prove who has the new one.
-
 The rewritten link must then answer 200 directly. A branch that is merely
 missing proves nothing. The rest of the link, including `#L10`, is kept.
+
+A link to a GitHub user that answers 404 stays `BROKEN`, with a hint: the old name
+does not prove who has the new one.
 
 ### Heading anchors
 
