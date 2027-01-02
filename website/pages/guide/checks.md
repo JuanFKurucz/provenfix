@@ -25,7 +25,7 @@ The old address redirects, and all of this is true:
 - no address in the chain has a `#fragment`, and none goes from `https` back to `http`;
 - the last address does not have a new word such as `login` or `404` in it. Only the address is read here, not the page, so an error page that answers 200 can pass.
 
-If a permanent redirect goes to another path, you get a `NOTE`, as in the [IEEE example](../examples.md#pycryptodome). A temporary redirect that works is not reported.
+If a permanent redirect goes to another path, you get a `NOTE`, as in the [IEEE example](../examples.md#pycryptodome). A temporary redirect from a page to the front page of the same site is a `NOTE` too, because the page may be gone. Any other temporary redirect that works is not reported.
 
 ## `http` to `https`
 
@@ -34,7 +34,7 @@ provenfix asks for both addresses, and both must answer 200. Then one of these m
 - both end at the same `https` address;
 - neither redirects, and both give exactly the same content, up to 2 MiB.
 
-Only `http` changes to `https`. An address with a port, such as `:8080`, gets no repair.
+Only `http` changes to `https`. If both end at another path of the same site, the report says so and asks you to check that address. An address with a port, such as `:8080`, gets no repair.
 
 ## A new name on GitHub
 

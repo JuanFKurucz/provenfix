@@ -120,6 +120,67 @@ async fn permanent_redirects() {
 }
 
 #[tokio::test]
+async fn a_temporary_redirect_to_the_front_page_is_a_note() {
+    let (site, other) = (MockServer::start().await, MockServer::start().await);
+    let base = site.uri();
+    reply(&site, "/", ok()).await;
+    reply(&site, "/deep", ok()).await;
+    reply(&other, "/", ok()).await;
+    for status in [302, 303, 307] {
+        reply(&site, &format!("/{status}"), moved(status, "/")).await;
+    }
+    reply(&site, "/mixed", moved(301, "/302")).await;
+    for (path, trace) in [
+        ("/302", format!("{base}/302 -> 302 {base}/ -> 200")),
+        ("/303", format!("{base}/303 -> 303 {base}/ -> 200")),
+        ("/307", format!("{base}/307 -> 307 {base}/ -> 200")),
+        (
+            "/mixed",
+            format!("{base}/mixed -> 301 {base}/302 -> 302 {base}/ -> 200"),
+        ),
+    ] {
+        let dir = tree(&[("a.md", &format!("[x]({base}{path})\n"))]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let text = report.render();
+        assert!(text.contains("NOTE a.md:1"), "{path}: {text}");
+        assert!(text.contains("front page"), "{text}");
+        assert!(text.contains(&trace), "{text}");
+        assert!(fix::changes(&report).is_empty());
+        // Neither `check` nor `check --strict` fails.
+        assert!(!report.has_problems());
+        assert_eq!(report.incomplete(), None);
+    }
+
+    reply(&site, "/to-deep", moved(302, "/deep")).await;
+    reply(&site, "/index.html", moved(302, "/")).await;
+    reply(&site, "/away", moved(302, &other.uri())).await;
+    // Only HEAD is sent to the front page, so a reader sees the right page.
+    Mock::given(method("HEAD"))
+        .and(path("/head"))
+        .respond_with(moved(302, "/"))
+        .mount(&site)
+        .await;
+    reply(&site, "/head", ok()).await;
+    for path in ["", "/", "/to-deep", "/index.html", "/away", "/head"] {
+        let verdict = check_one(options(), &format!("{base}{path}")).await;
+        assert_eq!(verdict, Verdict::Ok, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_front_page_of_another_site_is_not_asked_again() {
+    let (site, other) = (MockServer::start().await, MockServer::start().await);
+    reply(&site, "/away", moved(302, &other.uri())).await;
+    Mock::given(method("HEAD"))
+        .respond_with(ok())
+        .mount(&other)
+        .await;
+    reply(&other, "/", ResponseTemplate::new(403)).await;
+    let verdict = check_one(options(), &format!("{}/away", site.uri())).await;
+    assert_eq!(verdict, Verdict::Ok);
+}
+
+#[tokio::test]
 async fn a_permanent_redirect_off_site_leaves_the_link_alone() {
     let site = MockServer::start().await;
     let other = MockServer::start().await;

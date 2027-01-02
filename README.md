@@ -285,11 +285,15 @@ the new address is shown so you can check it and change the link by hand.
 When only the path is in doubt, an `http` link can still get `https` by the
 next rule.
 
+A link to a page that a temporary redirect takes to the front page of the same
+site is a `NOTE` too, and is never rewritten: the page may be gone.
+
 ### `http` to `https`
 
 Both are fetched. Either both end at the same `https` address with 200, or both
 answer 200 directly with identical, non-empty bodies. Only the scheme changes.
-A permanent redirect to another site is never such proof.
+A permanent redirect to another site is never such proof. If both end at another
+path of the same site, the evidence says so and asks you to check that address.
 
 ### GitHub renames
 
