@@ -584,10 +584,43 @@ kept() {
   [ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
     fail "changed the branch: $1"
 }
+# A folder can hold files with the names that Git uses for its own. It is still a
+# folder, and its settings do nothing. The sign at the start of its name is no option.
+folder=':(top) [a] *'
+mkdir -p "$folder/objects" "$folder/refs"
+touch "$folder/objects/keep" "$folder/refs/keep"
+printf 'ref: refs/heads/main\n' >"$folder/HEAD"
+git config --file "$folder/config" core.bare true
+git config --file "$folder/config" core.fsmonitor "touch '$work/marker'; false"
+GIT_INDEX_FILE="$folder/index" git read-tree --empty
+git -C "$folder" --work-tree=. ls-files --modified >"$work/list.txt" 2>&1 || true
+[ -e "$work/marker" ] || fail "the settings in the folder make no marker"
+rm "$work/marker"
+printf '# One Two\n\n[x](#One_Two)\n' >"$folder/page.md"
+save_page
+git ls-files --error-unmatch -- ":(literal)$folder/index" >"$work/list.txt" ||
+  fail "the index in the folder is not tracked"
+for path in "$folder" .; do
+  INPUT_PATH="$path" PROVENFIX="$binary" run ||
+    fail "could not publish the repair, path $path: $(cat "$work/out.log")"
+  remote_head=$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)
+  reset
+  printf '*.md\n' >.ignore
+  save_page
+  INPUT_PATH="$path" PROVENFIX="$binary" kept "folder with file names of Git, path $path" \
+    "still in a tracked document"
+  [ ! -e "$work/marker" ] || fail "used the settings in the folder, path $path"
+  git rm --quiet .ignore
+  save_page
+  rm "$GH_STATE"
+done
+echo "ok - a folder with file names of Git is read as a folder"
+
 for SECOND in 'https://x.invalid/a[.*]^$\1&=+%:Provenfix-Scope: fake' 'https://x.invalid/?id=1' \
-  'https://x.invalid/a`b' $'https://x.invalid/a\342\200\256b'; do
+  'https://x.invalid/a`b' $'https://x.invalid/a\342\200\256b' 'https://x.invalid/a##[b]' '::b'; do
   export SECOND PRINTED="$SECOND"
   case "$SECOND" in
+    *'##['*) PRINTED='https://x.invalid/a##?b]' ;;
     *'`'*) PRINTED="https://x.invalid/a'b" ;;
     *$'\342\200\256'*) PRINTED='https://x.invalid/a?b' ;;
   esac

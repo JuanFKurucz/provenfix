@@ -36,8 +36,11 @@ cd "$workspace"
 # to the log.
 git_log="$RUNNER_TEMP/provenfix-git.txt"
 : >"$git_log"
+# Run Git only from the top of the workspace. Only authed_git uses the network.
+export GIT_NO_LAZY_FETCH=1
 safe_git() {
-  git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@" 2>>"$git_log"
+  env -u GH_TOKEN git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -c safe.bareRepository=explicit "$@" 2>>"$git_log"
 }
 
 args=("$root")
@@ -140,7 +143,7 @@ base=$(safe_git symbolic-ref --quiet --short HEAD) || die "check out a branch, n
 
 remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
 authed_git() {
-  GIT_CONFIG_COUNT=2 \
+  GIT_NO_LAZY_FETCH=0 GIT_CONFIG_COUNT=2 \
     GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="" \
     GIT_CONFIG_KEY_1="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_1="$header" \
     safe_git "$@"
@@ -235,11 +238,12 @@ record="Provenfix-Old: $record"
 # Read regular tracked documents after --write. A confirmed repair may
 # itself have removed an earlier address (for example a local fragment).
 documents() {
-  local entry file LC_ALL=C
-  safe_git -C "$root" ls-files --stage -z -- . |
+  local entry file folder=${root#"$workspace"} LC_ALL=C
+  folder=${folder#/}
+  safe_git --literal-pathspecs ls-files --stage -z -- "${folder:-.}" |
     while IFS= read -r -d '' entry; do
       [[ $entry == 100* ]] || continue
-      file=$root/${entry#*$'\t'}
+      file=$workspace/${entry#*$'\t'}
       case "${file,,}" in
         *.md|*.mdx|*.markdown|*.rst) ;;
         *) continue ;;
@@ -258,6 +262,7 @@ unconfirmed() {
     function clean(s) {
       gsub(/`/, "\047", s)
       gsub(/[[:cntrl:]]|\302[\200-\237]|\330\234|\342\200[\216\217\250-\256]|\342\201[\246-\251]/, "?", s)
+      gsub(/##\[/, "##?", s)
       return s
     }
     FILENAME == ARGV[1] {
