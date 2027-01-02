@@ -241,8 +241,22 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
             None if api_note.is_some() => Verdict::Notice(noted("redirects elsewhere".into())),
             None => Verdict::Ok,
         },
-        _ => non_200(status, noted(chain.trace(raw))),
+        _ => {
+            let mut trace = noted(chain.trace(raw));
+            if status == 404 && !moved && is_profile(net, &url) {
+                trace.push_str(
+                    "; if this is a GitHub user, the name may have changed: \
+                     GitHub does not redirect links to an old name",
+                );
+            }
+            non_200(status, trace)
+        }
     }
+}
+
+/// `https://github.com/name`. The old name does not prove who has the new one.
+fn is_profile(net: &Net, url: &Url) -> bool {
+    url.origin() == net.options().github_web.origin() && plain_segment(trimmed_path(url))
 }
 
 fn non_200(status: u16, trace: String) -> Verdict {
@@ -294,6 +308,9 @@ async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdic
         )),
         Err(ComparisonError::OriginalRequest(why)) => Some(request_failed(&why, Some(&seen))),
         Err(ComparisonError::Proof(why)) => Some(not_compared(&seen, &why)),
+        Err(ComparisonError::Moved(trace)) => Some(Verdict::Notice(format!(
+            "moved permanently, not rewritten: the redirect changes host or port: {trace}"
+        ))),
     }
 }
 
@@ -316,12 +333,14 @@ enum ComparisonError {
     OriginalRequest(Failure),
     OriginalStatus(u16, String),
     Proof(Failure),
+    /// Only GET shows that a scheme leaves the site for good.
+    Moved(String),
 }
 
 /// `None` means GET confirmed the original page but showed no repair.
 /// An unreachable `https` counts as no repair because many hosts have none.
 async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, ComparisonError> {
-    use ComparisonError::{OriginalRequest, OriginalStatus, Proof};
+    use ComparisonError::{Moved, OriginalRequest, OriginalStatus, Proof};
 
     let page = net
         .follow(Method::GET, plain)
@@ -336,9 +355,14 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
         Err(Failure::Unreachable) => return Ok(None),
         answer => answer.map_err(Proof)?,
     };
-    same_page(page, tls.settled().map_err(Proof)?)
-        .await
-        .map_err(Proof)
+    let tls = tls.settled().map_err(Proof)?;
+    for (from, chain) in [(plain, &page), (secure, &tls)] {
+        let leaves = chain.hops.iter().find(|hop| !same_host(from, &hop.to));
+        if page.url == tls.url && leaves.is_some_and(|hop| matches!(hop.status, 301 | 308)) {
+            return Err(Moved(chain.trace(from.as_str())));
+        }
+    }
+    same_page(page, tls).await.map_err(Proof)
 }
 
 /// Evidence that two followed requests show one page: both end at the same
@@ -650,8 +674,9 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn temporary_redirects_to_the_same_page_off_site_upgrade_only_the_scheme() {
+    /// What a link gets when HEAD shows the page, but GET sends both schemes to
+    /// another site with these statuses.
+    async fn off_site(statuses: [u16; 2]) -> Verdict {
         use wiremock::matchers::{method, path};
 
         let server = MockServer::start().await;
@@ -661,10 +686,10 @@ mod tests {
             .mount(&server)
             .await;
         let target = "https://127.0.0.2/page";
-        for route in ["/http/a", "/https/a"] {
+        for (route, status) in ["/http/a", "/https/a"].into_iter().zip(statuses) {
             Mock::given(method("GET"))
                 .and(path(route))
-                .respond_with(ResponseTemplate::new(302).insert_header("location", target))
+                .respond_with(ResponseTemplate::new(status).insert_header("location", target))
                 .expect(1)
                 .mount(&server)
                 .await;
@@ -682,13 +707,26 @@ mod tests {
             ..Options::default()
         })
         .unwrap();
+        external(&net, "http://127.0.0.1/a").await
+    }
+
+    #[tokio::test]
+    async fn only_a_temporary_redirect_off_site_lets_the_scheme_change() {
         assert_eq!(
-            external(&net, "http://127.0.0.1/a").await,
+            off_site([302, 302]).await,
             Verdict::Fix {
                 new: "https://127.0.0.1/a".into(),
-                evidence: format!("both schemes end at {target} with 200"),
+                evidence: "both schemes end at https://127.0.0.2/page with 200".into(),
             }
         );
+        for statuses in [[301, 301], [308, 308], [301, 302], [302, 301]] {
+            let verdict = off_site(statuses).await;
+            assert!(
+                matches!(&verdict, Verdict::Notice(why)
+                    if why.contains("changes host or port") && why.contains("127.0.0.2")),
+                "{statuses:?}: {verdict:?}"
+            );
+        }
     }
 
     #[tokio::test]
