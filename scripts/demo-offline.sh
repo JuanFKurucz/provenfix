@@ -58,5 +58,31 @@ grep -Fxq 'BROKEN guide.md:3' "$work/again.report" ||
   fail 'the ambiguous link was not marked broken after the repair'
 grep -Fxq '  no anchor #ReSign in guide.md' "$work/again.report" ||
   fail 'the ambiguous fragment was not reported after the repair'
-printf 'Fixed #Getting_Started. Left #ReSign for review. Second preview is empty.\n'
+grep -Fxq 'BROKEN guide.md:6' "$work/again.report" ||
+  fail 'the escaped link was not marked broken after the repair'
+printf 'Fixed #Getting_Started. Left the ambiguous and escaped links for review. Second preview is empty.\n'
+
+# Here the author means signing again. Only the author can make this choice.
+printf '\nManual edit: choose #re-sign and replace the escaped fragment with #install-steps.\n'
+sed 's/#ReSign/#re-sign/; s/#Install\\_Steps/#install-steps/' "$work/expected/guide.md" >"$work/fixture/guide.md"
+
+status=0
+"$binary" check "$work/fixture" >"$work/final.report" || status=$?
+cat "$work/final.report"
+[[ $status == 0 ]] || fail "expected check to exit 0, got $status"
+printf 'check exited %s\n' "$status"
+if grep -Eq '^(BROKEN|FIX) ' "$work/final.report"; then
+  fail 'the guide still has broken or fixable links'
+fi
+for finding in 'UNVERIFIED guide.md:4' 'BLOCKED guide.md:5'; do
+  grep -Fxq "$finding" "$work/final.report" || fail "missing $finding after the manual edit"
+done
+
+status=0
+"$binary" check --strict "$work/fixture" >"$work/strict.report" || status=$?
+cat "$work/strict.report"
+[[ $status == 3 ]] || fail "expected check --strict to exit 3, got $status"
+printf 'check --strict exited %s\n' "$status"
+printf 'INCOMPLETE (--strict): 1 unverified, 1 blocked, 0 skipped\n' >>"$work/final.report"
+diff -u "$work/final.report" "$work/strict.report" || fail 'unexpected strict report'
 printf 'Offline repair demo: all checks passed\n'
