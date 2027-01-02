@@ -1796,6 +1796,25 @@ async fn allowed_prefixes_are_left_alone() {
     assert!(s.received_requests().await.unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn an_address_without_a_scheme_is_listed_and_not_requested() {
+    let s = MockServer::start().await;
+    let address = s.uri().replace("http:", "");
+    let md = format!("[x]({address}/gone) and [y](//example.com/page)\n");
+    let dir = tree(&[("a.md", &md), ("b.mdx", &md)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 2, "{}", report.render());
+    for finding in &report.findings {
+        assert_eq!(finding.url, format!("{address}/gone"));
+        assert!(
+            matches!(&finding.verdict, Verdict::Unverified(why) if why.contains("no scheme")),
+            "{}",
+            report.render()
+        );
+    }
+    assert!(s.received_requests().await.unwrap().is_empty());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn symlinks_do_not_escape_the_root() {
