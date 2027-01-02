@@ -755,6 +755,62 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
 }
 
 #[tokio::test]
+async fn a_self_closing_tag_in_mdx_hides_nothing_after_it() {
+    for name in ["script", "style", "textarea", "pre"] {
+        for (tag, line) in [
+            (format!("<{name} src=\"x.js\" />"), 3),
+            (format!("<{name}\n  src=\"x.js\"\n/>"), 4),
+        ] {
+            let source = format!("{HEADING}{tag}\n\n{LINK}\n[gone](gone.md)\n");
+            let last = source.lines().count();
+            let expected = [
+                &format!("BROKEN {line} x.js")[..],
+                // Another reading hides it, so it is not edited.
+                &format!("BROKEN {} #Getting_Started", last - 2),
+                &format!("BROKEN {last} gone.md"),
+            ];
+            assert_unedited("a.mdx", &source, &expected).await;
+            // In HTML the element goes on.
+            assert_unedited("a.md", &source, &expected[..1]).await;
+            let source = format!("[x](#setup)\n\n{tag}\n\n## Setup\n");
+            let expected = format!("BROKEN {line} x.js");
+            assert_unedited("a.mdx", &source, &[&expected]).await;
+        }
+        // These are open.
+        for tag in [
+            format!("<{name} title=\"/>\">"),
+            format!("<{name}>{{\"<b />\"}}"),
+        ] {
+            let source = format!("{tag}\n\n[x](gone.md)\n\n</{name}>\n");
+            assert_unedited("a.mdx", &source, &[]).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_id_in_spread_properties_gives_no_edit() {
+    for id in [
+        "<a {...{id: \"Getting_Started\"}}></a>",
+        "<a {...{ 'id': 'Getting_Started' }} />",
+        "<Anchor\n  {...{id: \"Getting_Started\"}}\n/>",
+    ] {
+        for page in [
+            format!("{id}\n\n{HEADING}"),
+            format!("{HEADING}{id}\n\n"),
+            format!("{HEADING}<div>\n{id}\n</div>\n\n"),
+        ] {
+            let (_, diff) = outcome("a.mdx", &format!("{page}{LINK}")).await;
+            assert_eq!(diff, "", "{page}");
+            // The link may come first, or be in another file.
+            let (_, diff) = outcome("a.mdx", &format!("{LINK}\n{page}")).await;
+            assert_eq!(diff, "", "{page}");
+            let report = scan(&[("a.mdx", &page), ("b.md", "[x](a.mdx#Getting_Started)\n")]).await;
+            assert!(fix::changes(&report).is_empty(), "{page}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_tag_closed_on_the_next_line_gives_no_edit() {
     for id in ["\"Getting_Started\"", "Getting_Started"] {
         let source = format!("<a id={id}\n></a>\n\n{HEADING}{LINK}");
