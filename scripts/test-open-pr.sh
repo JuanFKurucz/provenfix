@@ -318,19 +318,36 @@ for kind in skipped unverified blocked; do
   [[ -z $(git status --porcelain) ]] || fail "$kind scan changed the checkout"
 done
 git rm --quiet docs/incomplete.md
+# The old address is gone and the scope still matches, but there is no document.
+git mv docs/a.md docs/a.txt
+git -c user.email= commit --quiet --message "remove the last document"
+: >"$GH_LOG"
+run && fail "closed the PR after scanning no documents"
+grep -q '^0 files, 0 links, ' "$RUNNER_TEMP/provenfix-report.txt" || fail "expected zero documents"
+grep -Fq 'incomplete scan or missing totals' "$work/out.log" || fail "missing empty scan explanation"
+only_lookup || fail "changed a PR after scanning no documents"
+[ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "lost the PR after an empty scan"
+[ "$(git -C "$work/remote.git" rev-parse refs/heads/provenfix/fixes)" = "$remote_head" ] ||
+  fail "empty scan changed the remote branch"
+git mv docs/a.txt docs/a.md
 git -c user.email= commit --quiet --message "restore complete scan"
 # Even a successful command can leave incomplete output. The last line must
 # prove that the report is complete before the Action can close the PR.
 cat >"$work/bin/incomplete-report" <<'EOF'
 #!/usr/bin/env bash
-printf '1 files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n'
-printf 'report truncated\n'
+if [ -n "$COUNT" ]; then
+  printf '%s files, 1 links, 0 distinct external URLs: 0 fixable, 0 broken, 0 unverified (0 uncertain repairs), 0 blocked, 0 notes, 0 files skipped; unverified links fail only with check --strict\n' "$COUNT"
+fi
+if [ "$COUNT" = 1 ]; then printf 'report truncated\n'; fi
 EOF
 chmod +x "$work/bin/incomplete-report"
-: >"$GH_LOG"
-PROVENFIX="$work/bin/incomplete-report" run && fail "accepted missing final totals"
-only_lookup || fail "changed a PR with missing final totals"
-[ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR without final totals"
+for count in '' 1 00 01; do
+  : >"$GH_LOG"
+  COUNT="$count" PROVENFIX="$work/bin/incomplete-report" run && fail "accepted invalid totals: $count"
+  grep -Fq 'incomplete scan or missing totals' "$work/out.log" || fail "missing totals diagnostic: $count"
+  only_lookup || fail "changed a PR with invalid totals: $count"
+  [ "$(cat "$GH_STATE")" = "$matching_pr" ] || fail "closed the PR with invalid totals: $count"
+done
 # With the anchor fixed by hand and its old address recorded, an outage is unrelated.
 cat >"$work/bin/unreachable-report" <<'EOF'
 #!/usr/bin/env bash
