@@ -674,32 +674,27 @@ mod tests {
         ));
     }
 
-    /// What a link gets when HEAD shows the page, but GET sends both schemes to
-    /// another site with these statuses.
-    async fn off_site(statuses: [u16; 2]) -> Verdict {
+    /// What `http://127.0.0.1/a` gets with these redirects, each with the scheme
+    /// and path that it answers. Everything else is a page. `head` tells whether
+    /// HEAD shows the redirects too.
+    async fn redirected(head: bool, routes: &[(&str, u16, &str)]) -> Verdict {
         use wiremock::matchers::{method, path};
 
         let server = MockServer::start().await;
-        Mock::given(method("HEAD"))
-            .and(path("/http/a"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-        let target = "https://127.0.0.2/page";
-        for (route, status) in ["/http/a", "/https/a"].into_iter().zip(statuses) {
-            Mock::given(method("GET"))
-                .and(path(route))
-                .respond_with(ResponseTemplate::new(status).insert_header("location", target))
-                .expect(1)
+        let page = || ResponseTemplate::new(200).set_body_string("page");
+        if !head {
+            Mock::given(method("HEAD"))
+                .respond_with(page())
                 .mount(&server)
                 .await;
         }
-        Mock::given(method("GET"))
-            .and(path("/https/page"))
-            .respond_with(ResponseTemplate::new(200))
-            .expect(2)
-            .mount(&server)
-            .await;
+        for (route, status, target) in routes {
+            Mock::given(path(*route))
+                .respond_with(ResponseTemplate::new(*status).insert_header("location", *target))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(any()).respond_with(page()).mount(&server).await;
         let net = Net::new(Options {
             allow_loopback_for_tests: true,
             comparison_server: Some(Url::parse(&server.uri()).unwrap()),
@@ -708,6 +703,17 @@ mod tests {
         })
         .unwrap();
         external(&net, "http://127.0.0.1/a").await
+    }
+
+    /// Only GET sends both schemes to another site, with these statuses.
+    async fn off_site(statuses: [u16; 2]) -> Verdict {
+        let target = "https://127.0.0.2/page";
+        let [plain, secure] = statuses;
+        redirected(
+            false,
+            &[("/http/a", plain, target), ("/https/a", secure, target)],
+        )
+        .await
     }
 
     #[tokio::test]
@@ -726,6 +732,54 @@ mod tests {
                     if why.contains("changes host or port") && why.contains("127.0.0.2")),
                 "{statuses:?}: {verdict:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_that_comes_back_and_then_leaves_for_good_keeps_its_scheme() {
+        let (out, back) = ("https://127.0.0.2/out", "https://127.0.0.1/back");
+        let page = "https://127.0.0.2/page";
+        for head in [false, true] {
+            for status in [301, 308] {
+                for (plain, secure) in [(out, out), (out, page), (page, out)] {
+                    let verdict = redirected(
+                        head,
+                        &[
+                            ("/http/a", 302, plain),
+                            ("/https/a", 302, secure),
+                            ("/https/out", 302, back),
+                            ("/https/back", status, page),
+                        ],
+                    )
+                    .await;
+                    let trace = format!("302 {out} -> 302 {back} -> {status} {page} -> 200");
+                    assert!(
+                        matches!(&verdict, Verdict::Notice(why)
+                            if why.contains("changes host or port") && why.contains(&trace)),
+                        "{head} {plain} {secure}: {verdict:?}"
+                    );
+                }
+            }
+            // The site itself never moves for good, whatever the other one does.
+            for (next, status) in [(page, 301), (back, 302)] {
+                let verdict = redirected(
+                    head,
+                    &[
+                        ("/http/a", 302, out),
+                        ("/https/a", 302, out),
+                        ("/https/out", status, next),
+                        ("/https/back", 302, page),
+                    ],
+                )
+                .await;
+                assert_eq!(
+                    verdict,
+                    Verdict::Fix {
+                        new: "https://127.0.0.1/a".into(),
+                        evidence: format!("both schemes end at {page} with 200"),
+                    }
+                );
+            }
         }
     }
 
