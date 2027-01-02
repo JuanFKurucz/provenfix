@@ -442,6 +442,135 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ("a.rst", "FIX", "A stray `mark.\n\nSee URL here.\n"),
         ("a.rst", "FIX", "A literal \\`.\n\nSee URL here.\n"),
         ("a.rst", "FIX", "See `guide <URL>`__ here.\n"),
+        // A name with two addresses breaks every link that uses it, so all its
+        // links change, or none.
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "- `guide <URL>`_\n\n.. _guide: URL\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n.. _guide:\n   URL\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n- .. _guide: URL\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "..  _guide: URL\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            ".. _guide:\n   URL\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN UNCERTAIN",
+            "\u{feff}.. _guide: URL\n\n- `guide <URL>`_\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "FIX UNCERTAIN",
+            "See x__.\n\n.. __: URL\n\n- `guide <URL>`_\n",
+        ),
+        // An address over two lines is not read as a link, but it has the name too.
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `guide <URL>`_ first.\n\n.. _guide: BASE/\n   a\n\nAgain `guide`_.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `My guide <URL>`_ first.\n\n..  _`my  Guide`:\n   BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `guide <URL>`_ first.\n\nThen `guide\n<BASE/\na>`_ again.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `guide <URL>`_ first.\n\nThen see:`guide <BASE/\na>`_ again.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `part: one <URL>`_ first.\n\n.. _`part: one`: BASE/\n   a\n",
+        ),
+        // The place of the name is seen, but the name cannot be read with certainty.
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `list <t> <URL>`_ first.\n\nThen `list <t> <BASE/\na>`_ again.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `part: one <URL>`_ first.\n\n.. _part\\: one: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `my guide <URL>`_ first.\n\n.. _my \\guide: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `my guide <URL>`_ first.\n\n+------+---+\n| `my  | x |\n| guide <BASE/ | |\n| a>`_ |   |\n+------+---+\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `guide : x <URL>`_ first.\n\n.. _guide : x: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `my guide <URL>`_ first.\n\n======  =\n`my     x\nguide   y\n<BASE/  z\na>`_    w\n======  =\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `my guide <URL>`_ first.\n\n===  ======\nx    `my\n`y`  guide <BASE/\nz    a>`_\n===  ======\n",
+        ),
+        (
+            "a.rst",
+            "FIX",
+            "See `my guide <URL>`_ first.\n\n===  =====\nx    `b <BASE/b>`_\n===  =====\n",
+        ),
+        ("a.rst", "FIX", "See `part: one <URL>`_ here.\n"),
+        // A link without text shows its address, and is one place for a name.
+        ("a.rst", "UNCERTAIN", "See `<URL>`_ here.\n"),
+        ("a.rst", "FIX", "See `<BASE/b>`_ and `guide <URL>`_ here.\n"),
+        (
+            "a.rst",
+            "FIX",
+            "See `guide <URL>`_ here.\n\nSee :ref:`guide <x>`.\n\n.. _other: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "FIX FIX",
+            "See `guide <URL>`_ first.\n\nThen `guide <URL>`_.\n",
+        ),
+        (
+            "a.rst",
+            "FIX UNCERTAIN",
+            "See `guide <URL>`__ first.\n\n- `guide <URL>`__\n",
+        ),
+        ("a.rst", "FIX UNCERTAIN", "See URL first.\n\n- URL\n"),
         ("a.rst", "UNCERTAIN", "Use foo`bar and (`curl URL`) now.\n"),
         ("a.rst", "UNCERTAIN", "Run `curl <URL>` here.\n"),
         ("a.rst", "UNCERTAIN", "Run `curl <URL>`_suffix here.\n"),
@@ -613,7 +742,9 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         ("a.rst", "", "Run::\n\n`get` URL\n"),
     ] {
-        let page = page.replace("URL", &format!("{base}/a"));
+        let page = page
+            .replace("URL", &format!("{base}/a"))
+            .replace("BASE", &base);
         let options = Options {
             allow_loopback_for_tests: true,
             backoff: Duration::from_millis(1),
