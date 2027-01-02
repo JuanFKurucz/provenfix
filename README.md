@@ -38,10 +38,25 @@ the same result.
 
 ## Install
 
-provenfix needs Rust 1.88 or newer.
+On Linux (x86_64, glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12),
+download `provenfix-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` and `SHA256SUMS`
+from the [v0.1.0 release](https://github.com/JuanFKurucz/provenfix/releases/tag/v0.1.0).
+Then, in the folder with both files:
 
 ```sh
-cargo install --locked --git https://github.com/JuanFKurucz/provenfix
+sha256sum --check SHA256SUMS
+gh attestation verify provenfix-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo JuanFKurucz/provenfix
+tar -xzf provenfix-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+```
+
+The second command needs the [GitHub CLI](https://cli.github.com/). The program
+is then `./provenfix`; move it to a folder on your `PATH` to run it as
+`provenfix`.
+
+On other systems, build it with Rust 1.88 or newer:
+
+```sh
+cargo install --locked --git https://github.com/JuanFKurucz/provenfix --tag v0.1.0
 ```
 
 Or, from a checkout:
@@ -614,11 +629,12 @@ servers answer; rate limits never turn into changes.
 
 ## Releases
 
-No release has been published yet; [install from source](#install).
+The first version is
+[v0.1.0](https://github.com/JuanFKurucz/provenfix/releases/tag/v0.1.0).
 
-The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
-publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run yet.
+The release workflow builds the Linux x86_64 binary on a `v*` tag and
+publishes it with `SHA256SUMS` and a signed GitHub build provenance attestation.
+[Install](#install) shows how to check them.
 
 ## Roadmap
 

@@ -1,13 +1,29 @@
 ---
-description: "How to install provenfix, a broken link checker for documentation, from source with Rust and cargo on Linux or Windows."
+description: "How to install provenfix, a broken link checker for documentation, from the Linux release package, or from source with Rust and cargo."
 ---
 
 # Install
 
-provenfix is a work in progress. There is no release yet, so provenfix is built from source. You need [Rust](https://rust-lang.org/tools/install/) 1.88 or newer.
+The first version is v0.1.0. A repair can be wrong.
+
+## Linux package
+
+For Linux x86_64 with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. Download `provenfix-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` and `SHA256SUMS` from the [v0.1.0 release](https://github.com/JuanFKurucz/provenfix/releases/tag/v0.1.0). Then, in the folder with both files:
 
 ```sh
-cargo install --locked --git https://github.com/JuanFKurucz/provenfix
+sha256sum --check SHA256SUMS
+gh attestation verify provenfix-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo JuanFKurucz/provenfix
+tar -xzf provenfix-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+```
+
+The second command needs the [GitHub CLI](https://cli.github.com/). The program is then `./provenfix`. Move it to a folder on your `PATH` to run it as `provenfix`.
+
+## From source
+
+On other systems, build it with [Rust](https://rust-lang.org/tools/install/) 1.88 or newer:
+
+```sh
+cargo install --locked --git https://github.com/JuanFKurucz/provenfix --tag v0.1.0
 ```
 
 From a checkout of the repository:

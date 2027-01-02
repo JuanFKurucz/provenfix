@@ -63,7 +63,7 @@ a:hover { text-decoration-thickness: 0.14em; }
 <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 32px 64px">
 <h1 style="flex: 1 1 560px; margin: 0; font-size: clamp(31px, 5vw, 60px); line-height: 1.12; letter-spacing: -0.03em; font-weight: 700; font-family: 'Unbounded', sans-serif; text-wrap: balance"><span style="display: block; margin-bottom: 20px; font-family: 'JetBrains Mono', monospace; font-size: 17px; line-height: 1.4; letter-spacing: 0; font-weight: 600; color: #379fe8">provenfix, a broken link checker for documentation.</span> This link works. It goes to the wrong page.</h1>
 <div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 24px">
-<p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 15px; color: #dda02a">Work in progress, no release yet</p>
+<p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 15px; color: #dda02a">First version: v0.1.0</p>
 <p style="margin: 0; font-size: 20px; text-wrap: pretty">provenfix is a free command-line tool for people who maintain documentation. It finds broken links in Markdown, MDX and reStructuredText, and links that now lead to another page. It suggests repairs, says why, and gives you a diff to review.</p>
 <p style="margin: 0; font-size: 17px; color: #a3b0c2; text-wrap: pretty">A repair can be wrong. You decide what to apply.</p>
 <div style="display: flex; flex-wrap: wrap; gap: 12px">
@@ -192,15 +192,15 @@ a:hover { text-decoration-thickness: 0.14em; }
 <section style="max-width: 1120px; margin: 0 auto; padding: 88px 24px; display: flex; flex-wrap: wrap; gap: 40px 64px">
 <div style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 16px">
 <h2 style="margin: 0; font-size: clamp(25px, 3.1vw, 37px); line-height: 1.2; letter-spacing: -0.025em; font-weight: 700; font-family: 'Unbounded', sans-serif; text-wrap: balance">Try it on your docs</h2>
-<p style="margin: 0; text-wrap: pretty">There is no release yet. It builds from source with Rust 1.88 or newer, and it reads Markdown, MDX and reStructuredText.</p>
+<p style="margin: 0; text-wrap: pretty">Linux x86_64 has a <a href="guide/install/">release package</a>. Other systems build with Rust 1.88 or newer. It reads Markdown, MDX and reStructuredText.</p>
 <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column">
 <li><a href="guide/first-check/" style="display: inline-block; padding: 8px 0">Check a folder</a></li>
 <li><a href="guide/pre-commit/" style="display: inline-block; padding: 8px 0">Stop a broken link before the commit</a></li>
 <li><a href="guide/github-action/" style="display: inline-block; padding: 8px 0">Preview the GitHub Action</a></li>
 </ul>
 </div>
-<pre role="group" aria-label="Commands to install and run provenfix" style="flex: 1.6 1 480px; min-width: 0; margin: 0; align-self: flex-start; background: #111824; color: #e6edf5; border: 1px solid #2c3a4e; border-radius: 8px; padding: 28px; font-family: 'JetBrains Mono', monospace; font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere"><span style="color: #a3b0c2"># install</span>
-cargo install --locked --git https://github.com/JuanFKurucz/provenfix
+<pre role="group" aria-label="Commands to install and run provenfix" style="flex: 1.6 1 480px; min-width: 0; margin: 0; align-self: flex-start; background: #111824; color: #e6edf5; border: 1px solid #2c3a4e; border-radius: 8px; padding: 28px; font-family: 'JetBrains Mono', monospace; font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere"><span style="color: #a3b0c2"># install from source</span>
+cargo install --locked --git https://github.com/JuanFKurucz/provenfix --tag v0.1.0
 
 <span style="color: #a3b0c2"># report the links, change nothing</span>
 provenfix check docs
@@ -218,7 +218,7 @@ provenfix fix --write docs</pre>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 36px 64px">
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
 <h3 style="margin: 0; font-size: 22px; line-height: 1.25">How do I install it?</h3>
-<p style="margin: 0; text-wrap: pretty">With Rust 1.88 or newer: <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em; white-space: normal; overflow-wrap: anywhere">cargo install --locked --git https://github.com/JuanFKurucz/provenfix</code>. There is no release yet, so it builds from source.</p>
+<p style="margin: 0; text-wrap: pretty">On Linux x86_64 with glibc 2.34 or newer, download the package of release v0.1.0 from GitHub. On other systems, with Rust 1.88 or newer: <code style="font-family: 'JetBrains Mono', monospace; font-size: 0.9em; white-space: normal; overflow-wrap: anywhere">cargo install --locked --git https://github.com/JuanFKurucz/provenfix --tag v0.1.0</code>.</p>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
 <h3 style="margin: 0; font-size: 22px; line-height: 1.25">How do I check a folder for broken links?</h3>

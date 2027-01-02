@@ -4,7 +4,7 @@ This link works. It goes to the wrong page.
 
 provenfix is a free command-line tool for people who maintain documentation. It finds broken links in Markdown, MDX and reStructuredText, and links that now lead to another page. It suggests repairs, says why, and gives you a diff to review.
 
-It is a work in progress and has no release yet. A repair can be wrong. You decide what to apply.
+First version: v0.1.0. A repair can be wrong. You decide what to apply.
 
 The docs of PyCryptodome link to IEEE 1619, a standard on encryption for storage. The server answers 301, moved permanently, then 301 again, then 200. Readers arrive at IEEE 1562, on sizing solar power systems. provenfix reports:
 
@@ -54,7 +54,7 @@ In each one provenfix reports the link. The new address did not come from proven
 ## Try it on your docs
 
 ```sh
-cargo install --locked --git https://github.com/JuanFKurucz/provenfix
+cargo install --locked --git https://github.com/JuanFKurucz/provenfix --tag v0.1.0
 provenfix check docs         # report the links, change nothing
 provenfix fix docs           # see the repairs as a diff
 provenfix fix --write docs   # check again and write the repairs
@@ -66,7 +66,7 @@ Guides: [check a folder](https://juanfkurucz.com/provenfix/guide/first-check/), 
 
 ### How do I install it?
 
-With Rust 1.88 or newer: `cargo install --locked --git https://github.com/JuanFKurucz/provenfix`. There is no release yet, so it builds from source.
+On Linux x86_64 with glibc 2.34 or newer, download the package of release v0.1.0 from GitHub. On other systems, with Rust 1.88 or newer: `cargo install --locked --git https://github.com/JuanFKurucz/provenfix --tag v0.1.0`.
 
 ### How do I check a folder for broken links?
 
