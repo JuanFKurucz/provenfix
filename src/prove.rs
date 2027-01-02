@@ -844,6 +844,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_temporary_redirect_to_the_front_page_is_no_proof_for_https() {
+        let front = "https://127.0.0.1/";
+        for head in [false, true] {
+            for (plain, secure) in [(302, 302), (303, 301), (301, 307)] {
+                let routes = [("/http/a", plain, front), ("/https/a", secure, front)];
+                let verdict = redirected(head, &routes).await;
+                let status = if plain == 301 { secure } else { plain };
+                let trace = format!("127.0.0.1/a -> {status} {front} -> 200");
+                assert!(
+                    matches!(&verdict, Verdict::Notice(why)
+                        if why.contains("front page") && why.contains(&trace)),
+                    "{head} {plain} {secure}: {verdict:?}"
+                );
+            }
+            // Another deep page does not stop the repair.
+            let deep = "https://127.0.0.1/new";
+            let verdict =
+                redirected(head, &[("/http/a", 302, deep), ("/https/a", 302, deep)]).await;
+            assert!(matches!(verdict, Verdict::Fix { .. }), "{verdict:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_comparison_without_a_request_is_not_an_answer() {
         let server = MockServer::start().await;
         Mock::given(any())
