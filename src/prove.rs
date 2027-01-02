@@ -130,6 +130,17 @@ fn host_change(original: &Url, chain: &Chain) -> Option<String> {
         })
 }
 
+/// Whether any permanent redirect goes from the site of `original` to another
+/// one. The chain can leave for a while and come back before that.
+fn leaves_for_good(original: &Url, chain: &Chain) -> bool {
+    let sources = std::iter::once(original).chain(chain.hops.iter().map(|hop| &hop.to));
+    sources.zip(&chain.hops).any(|(from, hop)| {
+        matches!(hop.status, 301 | 308)
+            && same_host(original, from)
+            && !same_host(original, &hop.to)
+    })
+}
+
 /// On the same host, allow letter case, slashes at the ends, `index.html`
 /// and `.html` to differ.
 fn same_path(a: &Url, b: &Url) -> bool {
@@ -357,8 +368,7 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
     };
     let tls = tls.settled().map_err(Proof)?;
     for (from, chain) in [(plain, &page), (secure, &tls)] {
-        let leaves = chain.hops.iter().find(|hop| !same_host(from, &hop.to));
-        if page.url == tls.url && leaves.is_some_and(|hop| matches!(hop.status, 301 | 308)) {
+        if page.url == tls.url && leaves_for_good(from, chain) {
             return Err(Moved(chain.trace(from.as_str())));
         }
     }
