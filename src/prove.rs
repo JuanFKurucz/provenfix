@@ -372,7 +372,15 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
             return Err(Moved(chain.trace(from.as_str())));
         }
     }
-    same_page(page, tls).await.map_err(Proof)
+    let other_path = same_host(plain, &page.url) && !same_path(plain, &page.url);
+    let evidence = same_page(page, tls).await.map_err(Proof)?;
+    Ok(evidence.map(|evidence| {
+        if other_path {
+            format!("{evidence}; the page moved to another path, so check that address")
+        } else {
+            evidence
+        }
+    }))
 }
 
 /// Evidence that two followed requests show one page: both end at the same

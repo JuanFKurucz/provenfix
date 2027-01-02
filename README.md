@@ -288,7 +288,8 @@ next rule.
 
 Both are fetched. Either both end at the same `https` address with 200, or both
 answer 200 directly with identical, non-empty bodies. Only the scheme changes.
-A permanent redirect to another site is never such proof.
+A permanent redirect to another site is never such proof. If both end at another
+path of the same site, the evidence says so and asks you to check that address.
 
 ### GitHub renames
 
