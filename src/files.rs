@@ -4,9 +4,11 @@
 use crate::Error;
 use crate::report::clean;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf, is_separator};
+use std::rc::Rc;
 
 /// Where a name leads.
 #[derive(Debug, PartialEq, Eq)]
@@ -214,7 +216,7 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
             skipped: Vec::new(),
         },
     };
-    walk.enter_above();
+    walk.enter_above(&mut KeptRules::new());
     // One folder is open at a time, because a tree can be very deep.
     let mut todo = vec![(root.to_owned(), walk.rules.len())];
     while let Some((folder, depth)) = todo.pop() {
@@ -228,10 +230,9 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
 }
 
 /// Whether a `.gitignore` excludes `path`, below `root`, or a folder that holds
-/// it. Nothing needs to be there.
-// shortcut: each call reads the rules again; keep them if a tree with very many
-// missing files is slow.
-pub(crate) fn git_ignores(root: &Path, path: &Path, is_folder: bool) -> bool {
+/// it. Nothing needs to be there. `kept` holds the rules that were read for
+/// earlier paths below the same root.
+pub(crate) fn git_ignores(root: &Path, path: &Path, is_folder: bool, kept: &mut KeptRules) -> bool {
     let Ok(rest) = path.strip_prefix(root) else {
         return false;
     };
@@ -244,11 +245,11 @@ pub(crate) fn git_ignores(root: &Path, path: &Path, is_folder: bool) -> bool {
             skipped: Vec::new(),
         },
     };
-    walk.enter_above();
+    walk.enter_above(kept);
     let mut at = root.to_owned();
     let mut parts = rest.components().peekable();
     while let Some(part) = parts.next() {
-        walk.enter(&at);
+        walk.enter_kept(&at, kept);
         at.push(part);
         if walk.git_excludes(&at, is_folder || parts.peek().is_some()) {
             return true;
@@ -261,8 +262,11 @@ pub(crate) fn git_ignores(root: &Path, path: &Path, is_folder: bool) -> bool {
     false
 }
 
+/// The rules of the folders that were read, so that each is read once.
+pub(crate) type KeptRules = HashMap<PathBuf, Rc<Rules>>;
+
 /// The rules of one folder.
-struct Rules {
+pub(crate) struct Rules {
     ignore: Gitignore,
     git: Gitignore,
     /// Git does not look at the rules above a repository.
@@ -273,18 +277,29 @@ struct Walk<'a> {
     root: &'a Path,
     skip: fn(&str) -> bool,
     /// Of the folders from the top down to the current one.
-    rules: Vec<Rules>,
+    rules: Vec<Rc<Rules>>,
     files: Files,
 }
 
 impl Walk<'_> {
     /// The rules of the folders above the root, up to the top of its repository.
-    fn enter_above(&mut self) {
+    fn enter_above(&mut self, kept: &mut KeptRules) {
         let root = self.root;
         let count = root.ancestors().position(starts_rules).unwrap_or(0);
         let above: Vec<_> = root.ancestors().skip(1).take(count).collect();
         for folder in above.into_iter().rev() {
+            self.enter_kept(folder, kept);
+        }
+    }
+
+    /// `enter`, which reads the files of a folder only the first time.
+    fn enter_kept(&mut self, folder: &Path, kept: &mut KeptRules) {
+        if let Some(rules) = kept.get(folder) {
+            self.rules.push(rules.clone());
+        } else {
             self.enter(folder);
+            let rules = self.rules.last().expect("just entered").clone();
+            kept.insert(folder.to_owned(), rules);
         }
     }
 
@@ -297,11 +312,11 @@ impl Walk<'_> {
         } else {
             Gitignore::empty()
         };
-        self.rules.push(Rules {
+        self.rules.push(Rc::new(Rules {
             ignore,
             git,
             repository,
-        });
+        }));
     }
 
     /// Lines that are no rules, and files that cannot be read, exclude nothing.

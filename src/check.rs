@@ -241,14 +241,14 @@ impl Tree<'_> {
     }
 
     /// Whether a `.gitignore` excludes the path.
-    fn git_ignores(&self, path: &Path, is_folder: bool) -> bool {
+    fn git_ignores(&self, path: &Path, is_folder: bool, kept: &mut files::KeptRules) -> bool {
         // Every folder costs a look at the rules, so a path that no real tree
         // has, with a very large number of folders, is not looked at.
         if path.components().nth(128).is_some() {
             return false;
         }
         match self {
-            Self::Disk(root) => files::git_ignores(root, path, is_folder),
+            Self::Disk(root) => files::git_ignores(root, path, is_folder, kept),
             Self::Index(index) => index.git_ignores(path, is_folder),
         }
     }
@@ -630,6 +630,8 @@ fn is_placeholder(url: &str) -> bool {
 pub(crate) struct Cache {
     anchors: HashMap<PathBuf, Option<Anchors>>,
     sites: HashMap<PathBuf, Site>,
+    /// The rules on disk; `Index` keeps its own.
+    rules: files::KeptRules,
 }
 
 impl Cache {
@@ -1097,7 +1099,7 @@ fn local(
             )
         } else if candidates.iter().any(|path| tree.holds_no_text(path)) {
             Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
-        } else if tree.git_ignores(&target, directory) {
+        } else if tree.git_ignores(&target, directory, &mut cache.rules) {
             Verdict::Unverified(
                 "file not found, but .gitignore excludes it, so a build may make it".into(),
             )
