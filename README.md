@@ -491,9 +491,10 @@ redirect. **Read the pull request before merging it.**
   code looks like an `id` or `name` attribute and cannot be read, such as
   `id={anchor}`, no anchor repair is proposed for that page, and its missing
   anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
-  such as `name = value` counts as one too. Such an id is
-  missed between two backticks that are in the attributes of one tag, and a
-  working link to it is then listed as `BROKEN`. Ids set in other ways,
+  such as `name = value` counts as one too. Such an id can
+  be missed, and a working link to it is then listed as `BROKEN`, for example
+  between two backticks that are in the attributes of one tag, or after three
+  backticks in raw HTML, such as in `<pre>`. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
 - A link between two `highlight` tags of Jekyll or Hugo is probably in a code
   sample, and a Markdown link in the description of an image is shown as text.

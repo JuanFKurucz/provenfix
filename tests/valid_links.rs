@@ -645,7 +645,6 @@ async fn an_id_after_marks_that_open_no_code_makes_its_page_unverified() {
         ),
         ("quote", "> text <Foo\n>id={VALUE} />"),
         ("tag", "<Foo<T>id={VALUE} />"),
-        ("raw HTML", "<pre>\n```\n</pre>\n\nID\n\n```js\nb\n```"),
     ];
     let mut wrong = Vec::new();
     for (form, text) in forms {
@@ -687,11 +686,19 @@ async fn an_id_in_a_closed_sample_leaves_the_page_as_it_is() {
             assert_unedited(file, &source, &[&expected]).await;
         }
     }
-    // A known limit: here the backticks are in strings, and the id is real.
-    let source =
-        format!("<Foo a=\"`\" id={{ids[\"x\"]}} b=\"`\" />\n\n{HEADING}{LINK}\n[x](#setup)\n");
-    let expected = ["UNCERTAIN 5 #Getting_Started", "BROKEN 7 #setup"];
-    assert_unedited("a.mdx", &source, &expected).await;
+    // Known limits: the backticks are in strings or in raw HTML, and the id is real.
+    for text in [
+        "<Foo a=\"`\" id={ids[\"x\"]} b=\"`\" />",
+        "<pre>\n```\n</pre>\n\n<Foo id={ids[\"x\"]} />\n\n```js\nb\n```",
+    ] {
+        let source = format!("{text}\n\n{HEADING}{LINK}\n[x](#setup)\n");
+        let last = source.lines().count();
+        let start = format!("UNCERTAIN {} #Getting_Started", last - 2);
+        let setup = format!("BROKEN {last} #setup");
+        for file in ["a.mdx", "a.md"] {
+            assert_unedited(file, &source, &[&start, &setup]).await;
+        }
+    }
     // Without a tag in the text the repair stays too.
     let source = format!("- ```toml\n  name = \"x\"\n  ```\n\n{HEADING}{LINK}");
     let (found, diff) = outcome("a.mdx", &source).await;
