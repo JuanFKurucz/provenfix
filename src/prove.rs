@@ -653,7 +653,7 @@ mod tests {
         let net = Net::new(options).unwrap();
         let raw = "http://127.0.0.1/a";
         let verdict = external(&net, raw).await;
-        let reason = "cannot connect (DNS, TCP or TLS failure)";
+        let reason = "cannot connect (TCP or TLS failure)";
         assert_eq!(
             verdict,
             Verdict::Unverified(format!(
@@ -661,7 +661,50 @@ mod tests {
             ))
         );
         server.await.unwrap();
-        assert_eq!(external(&net, raw).await, Verdict::Broken(reason.into()));
+        assert_eq!(
+            external(&net, raw).await,
+            Verdict::Unverified(reason.into())
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_only_a_host_that_is_not_found_is_broken() {
+        let server = MockServer::start().await;
+        // Nothing listens on this port once the listener is gone.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let net = Net::new(Options {
+            allow_loopback_for_tests: true,
+            backoff: Duration::ZERO,
+            ..Options::default()
+        })
+        .unwrap();
+        for raw in [
+            format!("http://127.0.0.1:{port}/a"),
+            format!("http://localhost:{port}/a"),
+            // The server speaks no TLS.
+            format!("{}/a", server.uri().replace("http:", "https:")),
+        ] {
+            let verdict = external(&net, &raw).await;
+            assert!(
+                matches!(&verdict, Verdict::Unverified(why) if why.starts_with("cannot connect")),
+                "{raw}: {verdict:?}"
+            );
+        }
+        // No such name exists (RFC 6761), also behind a redirect.
+        let missing = "http://no-such-host.invalid/a";
+        Mock::given(wiremock::matchers::path("/moved"))
+            .respond_with(ResponseTemplate::new(301).insert_header("location", missing))
+            .mount(&server)
+            .await;
+        for raw in [missing.to_owned(), format!("{}/moved", server.uri())] {
+            let verdict = external(&net, &raw).await;
+            assert!(
+                matches!(&verdict, Verdict::Broken(why) if why.starts_with("cannot find the host")),
+                "{raw}: {verdict:?}"
+            );
+        }
     }
 
     #[tokio::test]
