@@ -8,7 +8,8 @@ permissions: {}
 jobs:
   # Compiles third-party code, so it can read the repository and nothing else.
   build:
-    runs-on: ubuntu-24.04
+    # The program needs the glibc of this system or a newer one.
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
