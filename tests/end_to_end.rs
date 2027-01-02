@@ -2806,3 +2806,26 @@ async fn a_label_of_the_site_does_not_excuse_a_readme() {
         "{second:?}"
     );
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_drive_name_inside_a_link_leaves_the_root() {
+    let why = "the link leaves the scanned root, so it was not checked";
+    assert_eq!(
+        check_one(options(), "a/c:/name").await,
+        Verdict::Unverified(why.into())
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_drive_name_is_a_normal_folder_name() {
+    let dir = tree(&[
+        ("a.md", "[x](a/c:/name.md) [y](a/c:/gone.md)\n"),
+        ("a/c:/name.md", "# Name\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let urls: Vec<_> = report.findings.iter().map(|f| f.url.as_str()).collect();
+    assert_eq!(urls, ["a/c:/gone.md"], "{}", report.render());
+    assert!(!report.render().contains("leaves the scanned root"));
+}
