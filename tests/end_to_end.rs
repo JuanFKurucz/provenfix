@@ -542,8 +542,11 @@ async fn a_redirect_without_a_usable_target_is_unverified() {
     let s = MockServer::start().await;
     reply(&s, "/none", ResponseTemplate::new(301)).await;
     reply(&s, "/bad", moved(301, "http://[")).await;
+    // Longer than any address that can be written into a document.
+    let long = format!("{}/{}", s.uri(), "a".repeat(2048));
+    reply(&s, "/long", moved(301, &long)).await;
     let net = Net::new(options()).unwrap();
-    for path in ["/none", "/bad"] {
+    for path in ["/none", "/bad", "/long"] {
         let link = format!("{}{path}", s.uri());
         let failure = net.probe(&Url::parse(&link).unwrap()).await.unwrap_err();
         assert_eq!(failure, Failure::BadRedirect, "{path}");

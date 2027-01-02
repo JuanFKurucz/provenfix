@@ -1563,6 +1563,26 @@ async fn a_missing_file_that_gitignore_excludes_is_unverified() {
 }
 
 #[tokio::test]
+async fn an_ignore_file_over_2_mib_is_not_used_and_is_listed() {
+    let rules = format!("dist/\n#{}\n", "x".repeat(2 * 1024 * 1024));
+    let report = scan(&[
+        (".git/HEAD", ""),
+        (".gitignore", &rules),
+        ("a.md", "[a](dist/out.js)\n"),
+    ])
+    .await;
+    let text = report.render();
+    assert!(
+        matches!(report.findings[0].verdict, Verdict::Broken(_)),
+        "{text}"
+    );
+    assert!(
+        text.contains("SKIPPED .gitignore\n  larger than 2 MiB"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn an_import_that_brings_no_headings_hides_no_broken_anchor() {
     for before in [
         "import './style.css';",
