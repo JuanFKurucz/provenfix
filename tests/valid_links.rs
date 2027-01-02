@@ -1347,3 +1347,65 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
         );
     }
 }
+
+/// A component from another file may show headings that the page does not have
+/// in its own text.
+#[tokio::test]
+async fn an_anchor_is_unverified_where_an_imported_component_may_bring_it() {
+    let links = "## Set up\n\n[a](#missing)\n[b](#Set_up)\n";
+    for (imports, shown) in [
+        ("import Api from '@site/src/components/Api';", "<Api />"),
+        ("import {One, Two as Api} from './parts';", "<Api/>"),
+        (
+            "import {\n  Api,\n} from './parts';",
+            "<Api\n  id-of=\"x\"\n/>",
+        ),
+        (
+            "import * as Lib from './lib';",
+            "<Lib.Item data={[1, 2]} />",
+        ),
+        (
+            "import Tabs from '@theme/Tabs';\nimport Api from './Api';",
+            "<Tabs>\n<Api />\n</Tabs>",
+        ),
+    ] {
+        for name in ["a.md", "a.mdx"] {
+            let page = format!("{imports}\n\n{shown}\n\n{links}");
+            let report = scan(&[(name, &page)]).await;
+            assert_eq!(report.findings.len(), 2, "{page}{}", report.render());
+            for finding in &report.findings {
+                assert!(
+                    matches!(&finding.verdict, Verdict::Unverified(why)
+                        if why.contains("uses an imported component")),
+                    "{name}: {page}{}",
+                    report.render()
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_import_that_brings_no_headings_hides_no_broken_anchor() {
+    for before in [
+        "import './style.css';",
+        "import styles from './page.module.css';\n\n<div className={styles.x}>x</div>",
+        "import Logo from './logo.svg';\n\n<Logo />",
+        "import Tabs from '@theme/Tabs';\nimport TabItem from '@theme/TabItem';\n\n\
+         <Tabs>\n<TabItem value=\"a\">A</TabItem>\n</Tabs>",
+        "import {Card, Aside} from '@astrojs/starlight/components';\n\n<Card>x</Card>",
+        "import Api from './Api';\n\nNot shown: `<Api />`.\n\n```jsx\n<Api />\n```",
+        "import Api from './Api';\n\n<ApiList />",
+        "```js\nimport Api from './Api';\n```\n\n<Api />",
+    ] {
+        for name in ["a.md", "a.mdx"] {
+            let page = format!("{before}\n\n[a](#missing)\n");
+            let (found, _) = outcome(name, &page).await;
+            assert_eq!(found.len(), 1, "{name}: {page}{found:?}");
+            assert!(found[0].starts_with("BROKEN "), "{name}: {page}{found:?}");
+        }
+    }
+    let page = "import Api from './Api';\n\n{/* <Api /> */}\n\n[a](#missing)\n";
+    let (found, _) = outcome("a.mdx", page).await;
+    assert_eq!(found, ["BROKEN 5 #missing"]);
+}
