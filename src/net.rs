@@ -167,6 +167,20 @@ pub enum Failure {
     Unclear(u16),
 }
 
+impl Failure {
+    /// The kind of gap that this failure leaves.
+    pub(crate) fn gap(&self) -> Gap {
+        match self {
+            Self::RateLimited | Self::Unclear(429) => Gap::RateLimit,
+            Self::Unreachable | Self::Timeout | Self::Silent => Gap::NoAnswer,
+            Self::OutOfTime => Gap::TimeLimit,
+            // A blocked address is listed as `BLOCKED`, so it is not counted.
+            Self::Unclear(_) | Self::Blocked(_) => Gap::UnclearAnswer,
+            Self::BadRedirect => Gap::BadRedirect,
+        }
+    }
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -249,19 +263,52 @@ impl Chain {
     }
 }
 
+/// Why the check of an address was inconclusive, in the order of the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Gap {
+    RateLimit,
+    NoAnswer,
+    TimeLimit,
+    UnclearAnswer,
+    BadRedirect,
+    LocalName,
+}
+
+impl std::fmt::Display for Gap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::RateLimit => "rate limit",
+            Self::NoAnswer => "no answer",
+            Self::TimeLimit => "time limit",
+            Self::UnclearAnswer => "unclear answer",
+            Self::BadRedirect => "redirect loop or invalid redirect",
+            Self::LocalName => "name of a local network",
+        })
+    }
+}
+
 tokio::task_local! {
     /// Whether the time limit stopped a request of the current link.
     static CUT: Cell<bool>;
+    /// Why the current link is inconclusive, if it is.
+    static GAP: Cell<Option<Gap>>;
+}
+
+pub(crate) fn note_gap(gap: Gap) {
+    // Outside of `noting_cuts` nothing is counted.
+    let _ = GAP.try_with(|noted| noted.set(Some(gap)));
 }
 
 /// Runs the check of one link, and tells whether the time limit stopped any of
-/// its requests. This does not depend on what the check makes of the failure.
-pub(crate) async fn noting_cuts<T>(check: impl Future<Output = T>) -> (T, bool) {
+/// its requests, which does not depend on what the check makes of the failure,
+/// and what [`note_gap`] was told last.
+pub(crate) async fn noting_cuts<T>(check: impl Future<Output = T>) -> (T, bool, Option<Gap>) {
     let watched = async {
         let result = check.await;
-        (result, CUT.with(Cell::get))
+        (result, CUT.with(Cell::get), GAP.with(Cell::get))
     };
-    CUT.scope(Cell::new(false), watched).await
+    let cut = CUT.scope(Cell::new(false), watched);
+    GAP.scope(Cell::new(None), cut).await
 }
 
 struct HostGate {

@@ -49,14 +49,20 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
     for url in urls {
         let (net, url) = (net.clone(), url.to_owned());
         tasks.spawn(async move {
-            let (verdict, cut) = noting_cuts(prove::external(&net, &url)).await;
-            (url, verdict, cut)
+            let (verdict, cut, gap) = noting_cuts(prove::external(&net, &url)).await;
+            (url, verdict, cut, gap)
         });
     }
     let mut verdicts = BTreeMap::new();
     while let Some(done) = tasks.join_next().await {
-        let (url, verdict, cut) = done?;
+        let (url, verdict, cut, gap) = done?;
         report.cut_short += usize::from(cut);
+        if let (Verdict::Unverified(_), Some(gap)) = (&verdict, gap) {
+            let parsed = Url::parse(&url).ok();
+            let host = parsed.as_ref().and_then(Url::host_str).unwrap_or_default();
+            let gaps = report.unchecked.entry(host.to_owned()).or_default();
+            *gaps.entry(gap).or_default() += 1;
+        }
         verdicts.insert(url, verdict);
     }
     let mut pages = HashMap::new();

@@ -2,7 +2,7 @@
 //! a replacement together with its evidence, or nothing.
 
 use crate::Verdict;
-use crate::net::{ApiAnswer, Chain, Failure, Net};
+use crate::net::{ApiAnswer, Chain, Failure, Gap, Net, note_gap};
 use reqwest::Method;
 use std::sync::PoisonError;
 use url::Url;
@@ -169,6 +169,7 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         && !host.contains('.')
         && !["http", "https", "www", "localhost"].contains(&host)
     {
+        note_gap(Gap::LocalName);
         return Verdict::Unverified(
             "not requested: a host without a dot is a name of a local network".into(),
         );
@@ -264,7 +265,10 @@ fn non_200(status: u16, trace: String) -> Verdict {
         // Some hosts send a 202 to a program, without the page.
         201..=299 => Verdict::Notice(format!("answered without showing the page: {trace}")),
         404 | 410 => Verdict::Broken(trace),
-        _ => Verdict::Unverified(trace),
+        _ => {
+            note_gap(Failure::Unclear(status).gap());
+            Verdict::Unverified(trace)
+        }
     }
 }
 
@@ -274,6 +278,7 @@ fn request_failed(why: &Failure, seen: Option<&str>) -> Verdict {
         Some(seen) => format!("first check: {seen}, but GET could not confirm it: {why}"),
         None => why.to_string(),
     };
+    note_gap(why.gap());
     match why {
         Failure::Blocked(_) => Verdict::Blocked(text),
         // A host that just answered may be unreachable only briefly.
@@ -316,6 +321,7 @@ async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdic
 
 fn not_compared(seen: &str, why: &Failure) -> Verdict {
     let text = format!("{seen}, but https was not compared: {why}");
+    note_gap(why.gap());
     match why {
         Failure::RateLimited | Failure::OutOfTime => Verdict::Unverified(text),
         // Often the host has no https, and then no run could end complete.

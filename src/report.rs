@@ -1,5 +1,6 @@
 //! Findings of a run and their plain-text form.
 
+use crate::net::Gap;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -65,7 +66,18 @@ pub struct Report {
     pub skipped: Vec<(PathBuf, String)>,
     /// Original text of every document that has a proven fix.
     pub(crate) originals: BTreeMap<PathBuf, String>,
+    /// External URLs whose check was inconclusive, counted by host and reason.
+    pub(crate) unchecked: BTreeMap<String, BTreeMap<Gap, usize>>,
 }
+
+/// The report starts by saying how much was not checked if that is at least this
+/// many external URLs, and at least one in this many. Fewer than five are soon
+/// read in the list, and below a quarter the run still covers most of them.
+const MANY_UNCHECKED: (usize, usize) = (5, 4);
+/// Hosts named there.
+const HOSTS_NAMED: usize = 3;
+/// The longest name that DNS has. A longer host is cut.
+const MAX_HOST: usize = 253;
 
 /// Whether a sign does something else than show itself: it controls the terminal,
 /// ends the line or turns the direction of the text.
@@ -141,9 +153,45 @@ impl Report {
         (unverified > 0 || blocked > 0 || skipped > 0 || self.cut_short > 0).then_some(why)
     }
 
+    /// What was not checked, when that is a large share of the external URLs.
+    fn not_checked(&self) -> String {
+        let total = |gaps: &BTreeMap<Gap, usize>| gaps.values().sum::<usize>();
+        let unchecked: usize = self.unchecked.values().map(total).sum();
+        let (least, one_in) = MANY_UNCHECKED;
+        if unchecked < least || unchecked * one_in < self.external {
+            return String::new();
+        }
+        let mut out = format!(
+            "NOT CHECKED: {unchecked} of {} external URLs could not be checked\n",
+            self.external
+        );
+        let mut hosts: Vec<_> = self.unchecked.iter().collect();
+        // The sort keeps hosts with equal counts in the order of their names.
+        hosts.sort_by_key(|(_, gaps)| std::cmp::Reverse(total(gaps)));
+        for (host, gaps) in hosts.iter().take(HOSTS_NAMED) {
+            let host: String = clean(host).chars().take(MAX_HOST).collect();
+            let reasons: Vec<_> = gaps
+                .iter()
+                .map(|(gap, count)| match gaps.len() {
+                    1 => gap.to_string(),
+                    _ => format!("{gap} {count}"),
+                })
+                .collect();
+            let _ = writeln!(out, "  {host}: {} ({})", total(gaps), reasons.join(", "));
+        }
+        match hosts.len().saturating_sub(HOSTS_NAMED) {
+            0 => {}
+            1 => out.push_str("  and 1 more host\n"),
+            more => {
+                let _ = writeln!(out, "  and {more} more hosts");
+            }
+        }
+        out
+    }
+
     /// The report as plain text, fixes first.
     pub fn render(&self) -> String {
-        let mut out = String::new();
+        let mut out = self.not_checked();
         let mut counts = [0usize; 5];
         for (rank, count) in counts.iter_mut().enumerate() {
             for finding in &self.findings {
