@@ -2828,6 +2828,30 @@ async fn a_label_of_the_site_does_not_excuse_a_readme() {
     );
 }
 
+#[tokio::test]
+async fn an_ambiguous_heading_link_names_the_competing_headings() {
+    // Not in the order of the alphabet, which is `re-sign`, `resign`.
+    for (page, why) in [
+        (
+            "# Resign\n# Re sign\n[x](#ReSign)\n",
+            "no anchor #ReSign in a.md: #resign, #re-sign have the same letters and digits, \
+             so no repair is chosen",
+        ),
+        (
+            "# Resign\n# Re sign\n# R esign\n# Res ign\n# Resi gn\n[x](#ReSign)\n",
+            "no anchor #ReSign in a.md: #resign, #re-sign, #r-esign and 2 more have the same \
+             letters and digits, so no repair is chosen",
+        ),
+        ("# Resign\n[x](#gone)\n", "no anchor #gone in a.md"),
+    ] {
+        let dir = tree(&[("a.md", page)]);
+        let report = run(dir.path(), options()).await.unwrap();
+        assert_eq!(report.findings.len(), 1, "{}", report.render());
+        assert_eq!(report.findings[0].verdict, Verdict::Broken(why.into()));
+        assert!(fix::changes(&report).is_empty(), "{page}");
+    }
+}
+
 /// The report of a page with these links.
 async fn report_of(options: Options, urls: &[String]) -> String {
     let page: String = urls.iter().map(|url| format!("[x]({url})\n")).collect();
