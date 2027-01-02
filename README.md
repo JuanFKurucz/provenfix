@@ -288,6 +288,7 @@ next rule.
 
 Both are fetched. Either both end at the same `https` address with 200, or both
 answer 200 directly with identical, non-empty bodies. Only the scheme changes.
+A permanent redirect to another site is never such proof.
 
 ### GitHub renames
 
@@ -300,6 +301,9 @@ branch:
 
 The rewritten link must then answer 200 directly. A branch that is merely
 missing proves nothing. The rest of the link, including `#L10`, is kept.
+
+A link to a GitHub user that answers 404 stays `BROKEN`, with a hint: the old name
+does not prove who has the new one.
 
 ### Heading anchors
 

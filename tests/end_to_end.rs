@@ -737,6 +737,27 @@ async fn redirects_into_private_space_are_blocked() {
 }
 
 #[tokio::test]
+async fn a_missing_github_name_gets_a_hint_and_stays_broken() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let options = Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        ..options()
+    };
+    for (path, hint) in [("old-name", true), ("old-name/", true), ("a/b/c", false)] {
+        let verdict = check_one(options.clone(), &format!("{}/{path}", web.uri())).await;
+        let Verdict::Broken(why) = &verdict else {
+            panic!("{verdict:?}");
+        };
+        assert_eq!(why.contains("the name may have changed"), hint, "{why}");
+    }
+    // Another site says nothing about GitHub names.
+    let other = MockServer::start().await;
+    let verdict = check_one(options, &format!("{}/old-name", other.uri())).await;
+    assert!(matches!(&verdict, Verdict::Broken(why) if !why.contains("GitHub")));
+}
+
+#[tokio::test]
 async fn github_rename_requires_the_path_as_requested() {
     let (web, api) = (MockServer::start().await, MockServer::start().await);
     let renamed = ResponseTemplate::new(200)
@@ -958,7 +979,10 @@ async fn tls_page(body: &'static str) -> Chain {
     let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
     let cert = key.cert.der().clone();
     let private = rustls::pki_types::PrivatePkcs8KeyDer::from(key.signing_key.serialize_der());
-    let config = rustls::ServerConfig::builder()
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], private.into())
         .unwrap();
