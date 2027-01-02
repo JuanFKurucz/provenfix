@@ -106,6 +106,28 @@ fn strict_check_preserves_clean_and_broken_exit_codes() {
 }
 
 #[test]
+fn strict_check_reads_an_address_on_two_lines_of_a_quote() {
+    for (open, line) in [("", "> "), ("> ", "> > "), ("<div>\n> ", ">")] {
+        for (half, code) in [("gone", 1), ("real", 0)] {
+            let page = format!("> {open}<a href=\"{half}\n{line}.md\">x</a>\n");
+            for page in [page.clone(), page.replace('\n', "\r\n")] {
+                let dir = TempDir::new().unwrap();
+                fs::write(dir.path().join("a.md"), &page).unwrap();
+                fs::write(dir.path().join("real.md"), "# Real\n").unwrap();
+                let check = run(dir.path(), &["check", "--strict"]);
+                let text = String::from_utf8(check.stdout).unwrap();
+                assert_eq!(check.status.code(), Some(code), "{page}{text}");
+                assert_eq!(text.contains("gone.md"), code == 1, "{page}{text}");
+                // The address is not written like that, so nothing is changed.
+                run(dir.path(), &["fix", "--write"]);
+                let after = fs::read_to_string(dir.path().join("a.md")).unwrap();
+                assert_eq!(after, page);
+            }
+        }
+    }
+}
+
+#[test]
 fn an_escaped_anchor_needs_a_manual_correction() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("a.md");
