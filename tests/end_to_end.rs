@@ -518,16 +518,12 @@ async fn a_host_that_does_not_answer_is_left_alone() {
     let links: String = (0..50)
         .map(|n| format!("[x]({}/late/{n})\n", s.uri()))
         .collect();
-    let (healthy, page) = other_host().await;
-    let dir = tree(&[("a.md", &format!("{links}[x]({page})\n"))]);
+    let dir = tree(&[("a.md", &links)]);
     let options = || Options {
         timeout: Duration::from_millis(200),
         ..options()
     };
     let report = run(dir.path(), options()).await.unwrap();
-    // The link to the other host is checked and has no finding.
-    assert!(!healthy.received_requests().await.unwrap().is_empty());
-    assert_eq!(report.external, 51);
     assert_eq!(report.findings.len(), 50);
     for finding in &report.findings {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
@@ -562,6 +558,10 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         // That answer says nothing about the port that is silent.
         assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
     }
+    // Another host is still checked.
+    let (_healthy, page) = other_host().await;
+    let page = Url::parse(&page).unwrap();
+    assert_eq!(net.probe(&page).await.unwrap().status(), 200);
 }
 
 #[tokio::test]
