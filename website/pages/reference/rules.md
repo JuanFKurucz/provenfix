@@ -20,7 +20,7 @@ description: "Every rule of provenfix quality, with its ID and what it finds."
 | `HDG004` | Duplicate sibling heading |
 | `JSON001` | Invalid JSON or JSON Lines record |
 | `JSON002` | Duplicate object key |
-| `JSON003` | JSON exceeds parser limits |
+| `JSON003` | JSON not checked: it exceeds parser limits, or an example exceeds 64 KiB |
 | `MRG001` | Unresolved merge conflict |
 | `PY001` | Mutable Python default argument |
 | `PY002` | Bare except clause |

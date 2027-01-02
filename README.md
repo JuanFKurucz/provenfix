@@ -1,14 +1,15 @@
 # provenfix
 
-provenfix is a code and documentation quality tool. Its first feature, and so
-far its only one, is link fixes: it finds broken links in Markdown, MDX and
-reStructuredText, and looks for proof of the new address before it rewrites one.
+provenfix is a code and documentation quality tool. It finds broken links in
+Markdown, MDX and reStructuredText, and looks for proof of the new address before
+it rewrites one. The optional `quality` command checks source and documentation
+offline and changes nothing.
 It can still make a wrong edit, so read the diff before you apply it.
 
 Guides and real examples: <https://juanfkurucz.com/provenfix/>
 
-There is also a GitHub Action that keeps one pull request with the fixes open. It
-has not been run on GitHub yet
+There is also a GitHub Action that keeps one pull request with the fixes open. So
+far it has run on GitHub only in our own test repository
 ([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
 
 The project was called linkmender. If you used it under that name, update the
@@ -100,10 +101,15 @@ until then are kept. `check --strict` does not exit 0 after such a run. With
 If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 60 API requests an hour.
 
-| Command | Exit 0 | Exit 1 | Exit 2 |
-| --- | --- | --- | --- |
-| `check` | nothing broken or fixable | broken or fixable links | usage or runtime error |
-| `fix`, `fix --write` | finished | not used | usage or runtime error |
+Exit codes:
+
+| Command | 0 | 1 | 2 | 3 |
+| --- | --- | --- | --- | --- |
+| `check` | no `FIX` and no `BROKEN` | a `FIX` or a `BROKEN` | wrong use, or an error | not used |
+| `check --strict` | the same, nothing is `UNVERIFIED`, `BLOCKED` or `SKIPPED`, documents were found, and the time limit stopped no request | a `FIX` or a `BROKEN` | wrong use, or an error | no `FIX` or `BROKEN`, but something could not be checked, no documents were found, or the time limit stopped a request |
+| `fix`, `fix --write` | finished, also when broken links are left | not used | wrong use, or an error | not used |
+| `quality` | no finding that fails | a finding that fails | wrong use, or an error | not used |
+| `install-hook` | the hook is installed | not used | wrong use, an existing hook, or an error | not used |
 
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
@@ -322,10 +328,10 @@ so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
-The Action has not been run on GitHub yet
-([#1](https://github.com/JuanFKurucz/provenfix/issues/1)). Its script is tested
-only on a local repository, with a stand-in for `gh`. What follows is how it is
-meant to work.
+So far the Action has run on GitHub only in our own test repository
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)): a preview, a run that
+opened a pull request, and a run with nothing new. The other cases are tested on
+a local repository, with a stand-in for `gh`.
 
 The Action only previews unless you set `dry-run: "false"`. Open the run summary
 to inspect the evidence and patch before granting write access.
@@ -473,6 +479,7 @@ redirect. **Read the pull request before merging it.**
   is gone. Local links are checked as usual.
 - An address that starts with `//` is listed as `UNVERIFIED` and not requested.
   Hooks do not check web links, so they do not list it. In reST it is not read.
+  Names reserved for examples, such as `//example.com`, are left out.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
 - In reST, if any link must keep its address, the links with a name and the same
@@ -496,6 +503,8 @@ redirect. **Read the pull request before merging it.**
   included by another one in a way that provenfix does not know, a sample that
   only words around it mark as one, and a site with its own rules for anchors
   whose settings are not in a known file.
+- On Windows, a link whose file name has the wrong upper or lower case may pass as
+  good, although it is broken on GitHub and on Linux. Nothing is edited.
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by

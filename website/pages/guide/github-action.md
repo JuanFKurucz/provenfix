@@ -1,12 +1,12 @@
 ---
-description: "How the provenfix GitHub Action is meant to check links and keep one pull request open with the repairs. Not run on GitHub yet."
+description: "How the provenfix GitHub Action checks links and keeps one pull request open with the repairs. Tried only in our own test repository."
 ---
 
 # GitHub Action
 
-!!! warning "Not run on GitHub yet"
+!!! warning "Tried only in our own test repository"
 
-    The Action has been tested on a local repository only. Follow [issue 1](https://github.com/JuanFKurucz/provenfix/issues/1) to know when that changes. This page says how it is meant to work.
+    So far the Action has run on GitHub only in our own test repository: a preview, a run that opened a pull request, and a run with nothing new. [Issue 1](https://github.com/JuanFKurucz/provenfix/issues/1) has the links. The other cases are tested on a local repository.
 
 ## Preview
 

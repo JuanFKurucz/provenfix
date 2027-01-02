@@ -46,7 +46,7 @@ In each one provenfix reports the link. The new address did not come from proven
 
 ## Four repairs it can suggest
 
-- The page moved and kept its path: every redirect is permanent and the last page answers 200. If the path changes, there is no edit.
+- The page moved and kept its path: every redirect is permanent and the last page answers 200. In the path, only letter case, a slash at an end, `.html` or `.htm`, and `index.html` or `index.htm` may differ. Any other change of path gets no edit.
 - http can be https: both addresses work and end at the same page, or give exactly the same content.
 - A GitHub repository or branch was renamed: GitHub itself reports the new name, and the new link answers 200.
 - A heading link is written differently: only one heading in the page fits the link.
@@ -86,7 +86,7 @@ Yes. A Git hook checks the local links of the documents you are about to commit,
 
 ### Is there a GitHub Action?
 
-Yes, but it has not been run on GitHub yet. It is meant to show the repairs, and to keep one pull request open with them when you allow it to write.
+Yes. It shows the repairs, and it keeps one pull request open with them when you allow it to write. So far it has run on GitHub only in our own test repository.
 
 ### What does it cost?
 
