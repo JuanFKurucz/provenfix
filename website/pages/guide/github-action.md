@@ -1,5 +1,5 @@
 ---
-description: "How the provenfix GitHub Action is meant to check links and keep one pull request open with the repairs. Not run on GitHub yet."
+description: "How the provenfix GitHub Action checks links and keeps one pull request open with the repairs. Tried only in our own test repository."
 ---
 
 # GitHub Action

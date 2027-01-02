@@ -11,7 +11,7 @@
 - [Check a folder](https://juanfkurucz.com/provenfix/guide/first-check/): How to check a folder of Markdown, MDX or reStructuredText for broken links, see the suggested repairs as a diff, and write them.
 - [Read a report](https://juanfkurucz.com/provenfix/guide/report/): What FIX, BROKEN, UNVERIFIED and NOTE mean in a provenfix report, with the file, the line and the reason for each link.
 - [Check before each commit](https://juanfkurucz.com/provenfix/guide/pre-commit/): A Git pre-commit hook that checks the local links of the documents you are about to commit. It makes no web request.
-- [GitHub Action](https://juanfkurucz.com/provenfix/guide/github-action/): How the provenfix GitHub Action is meant to check links and keep one pull request open with the repairs. Not run on GitHub yet.
+- [GitHub Action](https://juanfkurucz.com/provenfix/guide/github-action/): How the provenfix GitHub Action checks links and keeps one pull request open with the repairs. Tried only in our own test repository.
 - [What a repair has to pass](https://juanfkurucz.com/provenfix/guide/checks/): The four repairs provenfix can suggest for a broken or moved link, and the checks that each one has to pass first.
 - [What it can miss](https://juanfkurucz.com/provenfix/guide/limits/): What provenfix can miss when it checks links, and when a suggested repair can be wrong.
 - [Code and documentation rules](https://juanfkurucz.com/provenfix/guide/quality/): provenfix quality finds small mistakes in documents and source files, offline: skipped heading levels, invalid JSON, conflict marks.
