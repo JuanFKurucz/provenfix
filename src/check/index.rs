@@ -13,6 +13,7 @@ use std::rc::Rc;
 fn git() -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "safe.bareRepository=explicit"])
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
         .stdin(Stdio::null());

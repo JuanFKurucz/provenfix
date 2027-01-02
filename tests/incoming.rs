@@ -14,9 +14,13 @@ impl Repo {
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Output {
+        self.run_in("", program, args)
+    }
+
+    fn run_in(&self, folder: &str, program: &str, args: &[&str]) -> Output {
         Command::new(program)
             .args(args)
-            .current_dir(self.0.path())
+            .current_dir(self.0.path().join(folder))
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
@@ -160,6 +164,29 @@ fn explain_recognizes_a_regular_file_replaced_by_a_symlink() {
     assert!(deleted.contains("Symlinks or submodules excluded: 1"));
     assert!(deleted.contains("Removed regular files: 0"));
     assert!(!deleted.contains("--incoming"));
+}
+
+#[test]
+fn a_command_in_a_folder_of_git_files_uses_no_other_index() {
+    let repo = Repo::new();
+    repo.write("a.md", "[x](missing.md)\n");
+    repo.git(&["add", "a.md"]);
+    repo.git(&["init", "-q", "--bare", "sub"]);
+    repo.git(&["config", "-f", "sub/config", "core.bare", "false"]);
+    repo.git(&["config", "-f", "sub/config", "core.worktree", "."]);
+    let binary = env!("CARGO_BIN_EXE_provenfix");
+    for args in [
+        &["check", "--staged"][..],
+        &["check", "--staged", "--incoming"],
+        &["check", "--staged", "--explain"],
+        &["install-hook"],
+    ] {
+        let out = repo.run_in("sub", binary, args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let why = String::from_utf8_lossy(&out.stderr);
+        assert!(why.contains("inside a Git working tree"), "{args:?}: {why}");
+    }
+    assert!(!repo.0.path().join("sub/hooks/pre-commit").exists());
 }
 
 #[test]
