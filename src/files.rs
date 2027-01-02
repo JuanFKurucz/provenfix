@@ -214,11 +214,7 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
             skipped: Vec::new(),
         },
     };
-    let count = root.ancestors().position(starts_rules).unwrap_or(0);
-    let above: Vec<_> = root.ancestors().skip(1).take(count).collect();
-    for folder in above.into_iter().rev() {
-        walk.enter(folder);
-    }
+    walk.enter_above();
     // One folder is open at a time, because a tree can be very deep.
     let mut todo = vec![(root.to_owned(), walk.rules.len())];
     while let Some((folder, depth)) = todo.pop() {
@@ -229,6 +225,40 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
     walk.files.found.sort();
     walk.files.skipped.sort();
     Ok(walk.files)
+}
+
+/// Whether a `.gitignore` excludes `path`, below `root`, or a folder that holds
+/// it. Nothing needs to be there.
+// shortcut: each call reads the rules again; keep them if a tree with very many
+// missing files is slow.
+pub(crate) fn git_ignores(root: &Path, path: &Path, is_folder: bool) -> bool {
+    let Ok(rest) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut walk = Walk {
+        root,
+        skip: |_| false,
+        rules: Vec::new(),
+        files: Files {
+            found: Vec::new(),
+            skipped: Vec::new(),
+        },
+    };
+    walk.enter_above();
+    let mut at = root.to_owned();
+    let mut parts = rest.components().peekable();
+    while let Some(part) = parts.next() {
+        walk.enter(&at);
+        at.push(part);
+        if walk.git_excludes(&at, is_folder || parts.peek().is_some()) {
+            return true;
+        }
+        // No rules are read behind a link, which could lead out.
+        if at.symlink_metadata().is_ok_and(|data| data.is_symlink()) {
+            break;
+        }
+    }
+    false
 }
 
 /// The rules of one folder.
@@ -248,6 +278,16 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// The rules of the folders above the root, up to the top of its repository.
+    fn enter_above(&mut self) {
+        let root = self.root;
+        let count = root.ancestors().position(starts_rules).unwrap_or(0);
+        let above: Vec<_> = root.ancestors().skip(1).take(count).collect();
+        for folder in above.into_iter().rev() {
+            self.enter(folder);
+        }
+    }
+
     fn enter(&mut self, folder: &Path) {
         let repository = starts_rules(folder);
         let ignore = self.load(folder, ".ignore");
@@ -306,6 +346,11 @@ impl Walk<'_> {
                 return found.is_ignore();
             }
         }
+        self.git_excludes(path, is_folder)
+    }
+
+    /// The same, by the rules of Git alone.
+    fn git_excludes(&self, path: &Path, is_folder: bool) -> bool {
         for rules in self.rules.iter().rev() {
             let found = rules.git.matched(path, is_folder);
             if !found.is_none() {
