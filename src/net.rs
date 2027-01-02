@@ -540,13 +540,15 @@ impl Net {
     }
 
     /// `HEAD` first. All but a 200 is confirmed with `GET`, and so is a permanent
-    /// redirect.
+    /// redirect, or any redirect from a page to a front page.
     /// A host that did not answer, or is rate limiting, is not asked a second
     /// way.
     pub async fn probe(&self, url: &Url) -> Result<Chain, Failure> {
+        let to_front = |chain: &Chain| url.path() != "/" && chain.url.path() == "/";
         match self.follow(Method::HEAD, url).await {
             Ok(chain)
-                if chain.status() == 429 || (chain.status() == 200 && !chain.could_prove()) =>
+                if chain.status() == 429
+                    || (chain.status() == 200 && !chain.could_prove() && !to_front(&chain)) =>
             {
                 Ok(chain)
             }

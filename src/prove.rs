@@ -141,6 +141,22 @@ fn leaves_for_good(original: &Url, chain: &Chain) -> bool {
     })
 }
 
+/// Sites often send a page that is gone to their front page. Only a person can
+/// tell this from a choice of language or a sign-in.
+fn to_front_page(original: &Url, chain: &Chain) -> Option<String> {
+    (chain.status() == 200
+        && chain.url.path() == "/"
+        && same_host(original, &chain.url)
+        && !same_path(original, &chain.url)
+        && chain.hops.iter().any(|h| !matches!(h.status, 301 | 308)))
+    .then(|| {
+        format!(
+            "a temporary redirect leads to the front page, so the page may be gone: {}",
+            chain.trace(original.as_str())
+        )
+    })
+}
+
 /// On the same host, allow letter case, slashes at the ends, `index.html`
 /// and `.html` to differ.
 fn same_path(a: &Url, b: &Url) -> bool {
@@ -235,6 +251,10 @@ pub async fn external(net: &Net, raw: &str) -> Verdict {
         }
     }
 
+    // Before the change to https, which would hide this.
+    if let Some(why) = to_front_page(&url, &chain) {
+        return Verdict::Notice(noted(why));
+    }
     if status == 200
         && url.scheme() == "http"
         && let Some(verdict) = upgrade(net, raw, &url, noted(chain.trace(raw))).await
@@ -319,9 +339,7 @@ async fn upgrade(net: &Net, raw: &str, url: &Url, seen: String) -> Option<Verdic
         )),
         Err(ComparisonError::OriginalRequest(why)) => Some(request_failed(&why, Some(&seen))),
         Err(ComparisonError::Proof(why)) => Some(not_compared(&seen, &why)),
-        Err(ComparisonError::Moved(trace)) => Some(Verdict::Notice(format!(
-            "moved permanently, not rewritten: the redirect changes host or port: {trace}"
-        ))),
+        Err(ComparisonError::Elsewhere(why)) => Some(Verdict::Notice(why)),
     }
 }
 
@@ -344,14 +362,14 @@ enum ComparisonError {
     OriginalRequest(Failure),
     OriginalStatus(u16, String),
     Proof(Failure),
-    /// Only GET shows that a scheme leaves the site for good.
-    Moved(String),
+    /// A scheme leaves the site for good or leads to the front page.
+    Elsewhere(String),
 }
 
 /// `None` means GET confirmed the original page but showed no repair.
 /// An unreachable `https` counts as no repair because many hosts have none.
 async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>, ComparisonError> {
-    use ComparisonError::{Moved, OriginalRequest, OriginalStatus, Proof};
+    use ComparisonError::{Elsewhere, OriginalRequest, OriginalStatus, Proof};
 
     let page = net
         .follow(Method::GET, plain)
@@ -362,6 +380,9 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
     if page.status() != 200 {
         return Err(OriginalStatus(page.status(), page.trace(plain.as_str())));
     }
+    if let Some(why) = to_front_page(plain, &page) {
+        return Err(Elsewhere(why));
+    }
     let tls = match tls {
         Err(Failure::Unreachable) => return Ok(None),
         answer => answer.map_err(Proof)?,
@@ -369,8 +390,16 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
     let tls = tls.settled().map_err(Proof)?;
     for (from, chain) in [(plain, &page), (secure, &tls)] {
         if page.url == tls.url && leaves_for_good(from, chain) {
-            return Err(Moved(chain.trace(from.as_str())));
+            return Err(Elsewhere(format!(
+                "moved permanently, not rewritten: the redirect changes host or port: {}",
+                chain.trace(from.as_str())
+            )));
         }
+    }
+    if page.url == tls.url
+        && let Some(why) = to_front_page(secure, &tls)
+    {
+        return Err(Elsewhere(why));
     }
     let other_path = same_host(plain, &page.url) && !same_path(plain, &page.url);
     let evidence = same_page(page, tls).await.map_err(Proof)?;

@@ -25,7 +25,7 @@ The old address redirects, and all of this is true:
 - no address in the chain has a `#fragment`, and none goes from `https` back to `http`;
 - the last address does not have a new word such as `login` or `404` in it. Only the address is read here, not the page, so an error page that answers 200 can pass.
 
-If a permanent redirect goes to another path, you get a `NOTE`, as in the [IEEE example](../examples.md#pycryptodome). A temporary redirect that works is not reported.
+If a permanent redirect goes to another path, you get a `NOTE`, as in the [IEEE example](../examples.md#pycryptodome). A temporary redirect from a page to the front page of the same site is a `NOTE` too, because the page may be gone. Any other temporary redirect that works is not reported.
 
 ## `http` to `https`
 
