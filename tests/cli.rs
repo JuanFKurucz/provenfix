@@ -1,5 +1,6 @@
 //! Strict check and preview behavior on local documents.
 
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -279,6 +280,147 @@ fn a_saved_patch_applies_from_the_checked_folder() {
     assert_eq!(repaired, b"# One Two\n\n[x](#one-two)\n");
     assert_eq!(fs::read_to_string(root.join("guide.md")).unwrap(), original);
     assert_eq!(git(root, &["diff", "--name-only"]), "docs/guide.md\n");
+}
+
+/// The document of `check --format json`, and the exit code.
+fn check_json(root: &Path, args: &[&str]) -> (Value, Option<i32>) {
+    let out = run(root, &[&["check", "--format", "json"], args].concat());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    (serde_json::from_str(&text).unwrap(), out.status.code())
+}
+
+#[test]
+fn check_writes_the_report_as_one_json_document() {
+    let dir = TempDir::new().unwrap();
+    let docs = dir.path().join("docs");
+    fs::create_dir(&docs).unwrap();
+    fs::write(
+        docs.join("a.md"),
+        "# One Two\n\n[x](#One_Two)\n[y](gone.md)\n[z](guide.html)\n[p](https://127.0.0.1/)\n",
+    )
+    .unwrap();
+    // A repair that is not certain.
+    fs::write(docs.join("b.md"), "---\nhidden:\n---\n\n[u](c.md#Set_up)\n").unwrap();
+    fs::write(docs.join("c.md"), "## Set up\n").unwrap();
+    fs::write(docs.join("d.md"), b"\xff").unwrap();
+
+    let (document, code) = check_json(dir.path(), &[]);
+    assert_eq!(code, Some(1));
+    for (key, count) in [
+        ("files", 3),
+        ("links", 5),
+        ("external", 1),
+        ("cut_short", 0),
+    ] {
+        assert_eq!(document[key], count, "{key}");
+    }
+    assert_eq!(
+        document["skipped"],
+        json!([{"path": "docs/d.md", "message": "not valid UTF-8"}])
+    );
+    let issues = document["issues"].as_array().unwrap();
+    let found: Vec<_> = issues
+        .iter()
+        .map(|i| {
+            assert!(!i["message"].as_str().unwrap().is_empty(), "{i}");
+            json!([i["path"], i["line"], i["url"], i["label"], i["replacement"]])
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            json!(["docs/a.md", 3, "#One_Two", "FIX", "#one-two"]),
+            json!(["docs/a.md", 4, "gone.md", "BROKEN", null]),
+            json!(["docs/a.md", 5, "guide.html", "UNVERIFIED", null]),
+            json!(["docs/a.md", 6, "https://127.0.0.1/", "BLOCKED", null]),
+            json!(["docs/b.md", 5, "c.md#Set_up", "UNVERIFIED", null]),
+        ]
+    );
+    // The same words as in the text report.
+    let text = String::from_utf8(run(dir.path(), &["check"]).stdout).unwrap();
+    for issue in issues {
+        let label = issue["label"].as_str().unwrap();
+        let path = issue["path"].as_str().unwrap();
+        let first = format!("{label} {path}:{}\n", issue["line"]);
+        assert!(text.contains(&first), "{first}{text}");
+    }
+}
+
+#[test]
+fn json_and_text_checks_exit_alike() {
+    let dir = TempDir::new().unwrap();
+    // Each file is added to those before it.
+    for (name, content) in [
+        ("", ""),
+        ("ok.md", "# Fine\n"),
+        ("open.md", "[generated](guide.html)\n"),
+        ("bad.md", "[missing](missing.md)\n"),
+    ] {
+        if !name.is_empty() {
+            fs::write(dir.path().join(name), content).unwrap();
+        }
+        for args in [&[][..], &["--strict"]] {
+            let text = run(dir.path(), &[&["check"], args].concat());
+            let (_, code) = check_json(dir.path(), args);
+            assert_eq!(code, text.status.code(), "{name} {args:?}");
+            let named = run(dir.path(), &[&["check", "--format", "text"], args].concat());
+            assert_eq!(named.stdout, text.stdout, "{name} {args:?}");
+        }
+    }
+}
+
+#[test]
+fn a_staged_check_with_nothing_staged_still_writes_a_document() {
+    let dir = TempDir::new().unwrap();
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    let (document, code) = check_json(dir.path(), &["--staged", "--strict"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(document["files"], 0);
+    assert_eq!(document["issues"], json!([]));
+    assert_eq!(document["skipped"], json!([]));
+}
+
+#[test]
+fn a_check_that_cannot_start_writes_no_document() {
+    let dir = TempDir::new().unwrap();
+    let out = run(dir.path(), &["check", "--format", "json", "no-such-folder"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.starts_with("provenfix: "), "{error}");
+}
+
+#[test]
+fn hostile_signs_are_escaped_in_the_json_document() {
+    let dir = TempDir::new().unwrap();
+    let url = "a\u{1b}\u{7f}\u{85}\u{2028}\u{202e}`\"\\\\b.md";
+    fs::write(dir.path().join("a.md"), format!("[x](<{url}>)\n")).unwrap();
+    let out = run(dir.path(), &["check", "--format", "json"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let raw = ['\u{1b}', '\u{7f}', '\u{85}', '\u{2028}', '\u{202e}', '`'];
+    assert!(!text.contains(raw), "{text}");
+    let document: Value = serde_json::from_str(&text).unwrap();
+    // Escaped, not changed.
+    let found = document["issues"][0]["url"].as_str().unwrap();
+    assert!(raw.iter().all(|&sign| found.contains(sign)), "{found:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf_8_still_gives_valid_json() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new().unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"bad\xff.md");
+    fs::write(dir.path().join(name), "[y](gone.md)\n").unwrap();
+    let (document, code) = check_json(dir.path(), &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(document["issues"][0]["path"], "bad\u{fffd}.md");
 }
 
 /// What was found and why must not get lost when a document cannot be written.
