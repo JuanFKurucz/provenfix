@@ -46,3 +46,14 @@ awk '
   exit 1
 }
 echo 'ok - release requires a clean benchmark before packaging'
+
+awk '
+  /^  publish:$/ { publish = 1 }
+  publish && /^    if: github\.event_name == .push.$/ { tag = 1 }
+  /gh release create/ { if (!publish || !/ --draft$/) exit 1; draft = 1 }
+  END { if (!tag || !draft) exit 1 }
+' .github/workflows/release.yml || {
+  echo 'FAIL: only a tag may make a release, and only as a draft' >&2
+  exit 1
+}
+echo 'ok - only a tag makes a release, as a draft'

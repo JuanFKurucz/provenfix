@@ -2,6 +2,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A trial: builds the same package and keeps it in the run.
+  workflow_dispatch:
 permissions: {}
 jobs:
   # Compiles third-party code, so it can read the repository and nothing else.
@@ -26,8 +28,10 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
-  # Signs and publishes. Runs no code from the repository or its dependencies.
+  # Signs the package and adds it to a draft, which a maintainer publishes.
+  # Runs no code from the repository or its dependencies.
   publish:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -42,6 +46,6 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
         env:
           GH_TOKEN: ${{ github.token }}
