@@ -382,6 +382,28 @@ async fn statuses_retries_and_head_fallback() {
     assert_eq!(down, 6, "HEAD and GET, each with two retries");
 }
 
+/// Prints times and compares none. A later commit takes it out again.
+#[tokio::test]
+async fn measure_many_broken_anchors() {
+    use std::io::Write;
+    for _ in 0..3 {
+        for count in [2000, 4000] {
+            let page: String = (0..count).map(|n| format!("# Part {n} end\n\n")).collect();
+            let links: String = (0..count)
+                .map(|n| format!("[x](page.md#Part_{n}_end)\n\n"))
+                .collect();
+            let dir = tree(&[("page.md", &page), ("links.md", &links)]);
+            let start = std::time::Instant::now();
+            let report = run(dir.path(), options()).await.unwrap();
+            let took = start.elapsed().as_secs_f64();
+            assert_eq!(report.findings.len(), count);
+            // Written directly, because the test runner hides what is printed.
+            let line = format!("MEASURED {count} headings, {count} links: {took:.2} s\n");
+            std::io::stderr().write_all(line.as_bytes()).unwrap();
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_long_rate_limit_pauses_the_host() {
     let s = MockServer::start().await;

@@ -657,6 +657,35 @@ mod tests {
         assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
     }
 
+    /// Each turn is a minute apart, and a refusal must not take one.
+    #[tokio::test]
+    async fn a_host_that_is_left_alone_is_refused_without_a_wait() {
+        let server = MockServer::start().await;
+        let wait = ResponseTemplate::new(429).insert_header("retry-after", "600");
+        Mock::given(any()).respond_with(wait).mount(&server).await;
+        let url = Url::parse(&server.uri()).unwrap();
+        for expected in [Failure::RateLimited, Failure::Silent] {
+            let net = Net::new(Options {
+                allow_loopback_for_tests: true,
+                host_interval: Duration::from_secs(60),
+                ..Options::default()
+            })
+            .unwrap();
+            assert_eq!(net.probe(&url).await.unwrap().status(), 429);
+            if expected == Failure::Silent {
+                let gate = net.gate(&url);
+                *lock(&gate.paused_until[0]) = None;
+                lock(&gate.unanswered).insert(url.port(), MAX_REFUSALS);
+            }
+            for _ in 0..20 {
+                let refused = tokio::time::timeout(Duration::from_secs(5), net.probe(&url));
+                let refused = refused.await.expect("refused without a wait");
+                assert_eq!(refused.unwrap_err(), expected);
+            }
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
     /// The second request waits for its turn while the first one is refused.
     #[tokio::test]
     async fn a_request_that_waited_sees_that_the_host_is_left_alone() {

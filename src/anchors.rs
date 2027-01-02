@@ -645,6 +645,8 @@ fn removed(c: char) -> bool {
 /// letters and digits without case, where numbers split, a minus before a
 /// number, and `+` and `#`, as in C++ and C#.
 fn key(s: &str) -> String {
+    #[cfg(test)]
+    tests::KEYS.set(tests::KEYS.get() + 1);
     let mut key = String::new();
     let mut split = false;
     let mut chars = s.chars().flat_map(char::to_lowercase).peekable();
@@ -667,4 +669,105 @@ fn key(s: &str) -> String {
         previous = c;
     }
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many keys this test has worked out.
+        pub(super) static KEYS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The rule of [`Anchors::candidate`] in its plain form, which works out the
+    /// key of every anchor again for each link.
+    fn plain<'a>(anchors: &'a Anchors, fragment: &str) -> Option<&'a str> {
+        if anchors.doubt(fragment).is_some() && !anchors.only_letters_differ(fragment) {
+            return None;
+        }
+        if anchors.partial || anchors.declared.contains(fragment) {
+            return None;
+        }
+        let wanted = key(fragment);
+        if !wanted.contains(char::is_alphanumeric) {
+            return None;
+        }
+        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
+        let mut matches = anchors.canonical.iter().filter(|(a, p)| same(a, &p.key));
+        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+            return None;
+        };
+        let rival = anchors.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        let lost = proof.key != wanted;
+        (!rival && !lost && (proof.plain || !anchors.other_generator)).then_some(only)
+    }
+
+    #[test]
+    fn the_keys_of_a_page_are_worked_out_once() {
+        let page: String = (0..200).map(|n| format!("# Part {n} end\n\n")).collect();
+        let anchors = Anchors::of(&page);
+        assert_eq!(anchors.candidate("Part_0_end"), Some("part-0-end"));
+        KEYS.set(0);
+        for n in 1..200 {
+            let expected = format!("part-{n}-end");
+            let found = anchors.candidate(&format!("Part_{n}_end"));
+            assert_eq!(found, Some(expected.as_str()));
+        }
+        assert_eq!(KEYS.get(), 199, "one key for each link");
+    }
+
+    #[test]
+    fn a_rival_or_a_lost_sign_stops_a_repair() {
+        for (page, link, expected) in [
+            ("# Foo Bar\n\n<h2>Other</h2>\n", "Foo_Bar", Some("foo-bar")),
+            ("# Foo Bar\n\n<h2>FooBar</h2>\n", "Foo_Bar", None),
+            ("# Foo Bar\n\n# FooBar\n", "Foo_Bar", None),
+            ("# Foo C\n", "Foo_C", Some("foo-c")),
+            ("# Foo C#\n", "Foo_C", None),
+            ("# Foo C#\n", "Foo_C#", Some("foo-c")),
+        ] {
+            let anchors = Anchors::of(page);
+            assert_eq!(anchors.candidate(link), expected, "{page}");
+            assert_eq!(plain(&anchors, link), expected, "{page}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 4000,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_candidate_is_the_one_of_the_plain_rule(
+            parts in prop::collection::vec(select(vec![
+                "# Foo Bar", "# Foo-Bar", "# FooBar", "# Foo Bar+", "# Foo  Bar!",
+                "# Foo C", "# Foo C#", "# Foo 1.2", "# Foo 12", "# Foo -1", "# Foo 1",
+                "# \u{c9}lan Bar", "# Foo Bar {#foo-c}", "# Foo <b>Bar</b>", "# Foo Bar 1",
+                "<a id=\"foo_bar\"></a>", "<a name=\"Foo.Bar\"></a>", "<a id=\"foo-c\"></a>",
+                "<h2>Foo bar</h2>", "<h2>Foo C#</h2>", "<!--\n\n# FooBar\n\n-->",
+                "```\n# Foo Bar\n```", "```html\n<a id=\"fooc\"></a>\n```", "{/*", "*/}",
+            ]), 0..6),
+            links in prop::collection::vec(select(vec![
+                "Foo_Bar", "FooBar", "foo.bar", "FOO-BAR-1", "foo_bar+", "foobar1", "Foo_C",
+                "Foo_C#", "fooc", "Foo_12", "Foo_1_2", "foo_1.2", "Foo_-1", "Foo_1",
+                "\u{c9}lan_Bar", "foo", "_", "",
+            ]), 1..6),
+            other_generator: bool,
+        ) {
+            let page = parts.join("\n\n");
+            for mut anchors in [Anchors::of(&page), Anchors::of_mdx(&page)] {
+                anchors.other_generator = other_generator;
+                for link in &links {
+                    let found = anchors.candidate(link);
+                    prop_assert_eq!(found, plain(&anchors, link), "{} {}", &page, link);
+                }
+            }
+        }
+    }
 }
