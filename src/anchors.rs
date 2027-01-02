@@ -16,6 +16,8 @@ struct Proof {
     key: String,
     /// All generators known here give this heading the same anchor.
     plain: bool,
+    /// Its place among the anchors, in the order of the document.
+    at: usize,
 }
 
 /// The anchors a Markdown document offers.
@@ -23,8 +25,6 @@ struct Proof {
 pub struct Anchors {
     /// Anchors that may be proposed as a replacement.
     canonical: BTreeMap<String, Proof>,
-    /// The same anchors in the order of the document.
-    order: Vec<String>,
     /// Spellings other renderers generate; accepted, never proposed.
     variants: HashSet<String>,
     /// Spellings that count only if the site is not built like GitHub's.
@@ -35,6 +35,9 @@ pub struct Anchors {
     /// their keys. They prove nothing, but one that is similar to a repair makes
     /// it uncertain.
     rivals: BTreeSet<(String, String)>,
+    /// For each key, the anchors that match it: those in `canonical`, then those
+    /// in `rivals`. Filled at the first repair, when both are complete.
+    by_key: OnceCell<HashMap<String, [Vec<String>; 2]>>,
     /// Words that may be ids in a form that is not read, such as `id={"x"}`.
     declared: HashSet<String>,
     /// Those that follow the name of an `id`, or have another form of an id.
@@ -259,9 +262,15 @@ impl Anchors {
         if hidden {
             self.hide(id, key);
         } else {
-            self.order.push(id.clone());
-            self.canonical.insert(id, Proof { key, plain: true });
+            self.propose(id, key, true);
         }
+    }
+
+    /// Adds an anchor that may be proposed. One that is there keeps its place.
+    fn propose(&mut self, anchor: String, key: String, plain: bool) {
+        let next = self.canonical.len();
+        let at = self.canonical.get(&anchor).map_or(next, |proof| proof.at);
+        self.canonical.insert(anchor, Proof { key, plain, at });
     }
 
     /// Accepts an anchor that must not be proposed.
@@ -348,8 +357,7 @@ impl Anchors {
                     .split(' ')
                     .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric()));
             let key = key(text);
-            self.order.push(unique.clone());
-            self.canonical.insert(unique, Proof { key, plain });
+            self.propose(unique, key, plain);
         }
     }
 
@@ -398,6 +406,27 @@ impl Anchors {
         self.foreign.contains(fragment) || (self.other_generator && self.pandoc.contains(fragment))
     }
 
+    /// An anchor is listed under its own key and under that of its heading or id.
+    fn by_key(&self) -> &HashMap<String, [Vec<String>; 2]> {
+        self.by_key.get_or_init(|| {
+            let mut found = HashMap::<_, [Vec<String>; 2]>::new();
+            // In the order of the document, which [`Anchors::competing`] keeps.
+            let mut canonical: Vec<_> = self.canonical.iter().collect();
+            canonical.sort_unstable_by_key(|(_, proof)| proof.at);
+            let canonical = canonical.into_iter().map(|(a, proof)| (0, a, &proof.key));
+            let rivals = self.rivals.iter().map(|(a, of)| (1, a, of));
+            for (list, anchor, of) in canonical.chain(rivals) {
+                let own = key(anchor);
+                // Once for each key, or it would count as two anchors.
+                if own != *of {
+                    found.entry(of.clone()).or_default()[list].push(anchor.clone());
+                }
+                found.entry(own).or_default()[list].push(anchor.clone());
+            }
+            found
+        })
+    }
+
     /// The only anchor whose heading or id has the same letters, digits and
     /// signs as `fragment`. `None` when there are zero or several, also counting
     /// those that only may exist, or when the document has an id that could not
@@ -413,12 +442,12 @@ impl Anchors {
         if !wanted.contains(char::is_alphanumeric) {
             return None;
         }
-        let same = |anchor: &str, of: &str| same_key(anchor, of, &wanted);
-        let mut matches = self.canonical.iter().filter(|(a, p)| same(a, &p.key));
-        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+        let [matches, rivals] = self.by_key().get(&wanted)?;
+        let [only] = matches.as_slice() else {
             return None;
         };
-        let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        let (only, proof) = self.canonical.get_key_value(only)?;
+        let rival = rivals.iter().any(|a| a != only);
         // The anchor may have lost a sign that the heading has, as in C# or 1.2.
         let lost = proof.key != wanted;
         (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
@@ -427,27 +456,13 @@ impl Anchors {
     /// The anchors that may be proposed and have the letters, digits and signs
     /// of `fragment`, in the order of the document. With two or more,
     /// [`Anchors::candidate`] chooses none of them.
-    pub(crate) fn competing(&self, fragment: &str) -> Vec<&str> {
+    pub(crate) fn competing(&self, fragment: &str) -> &[String] {
         let wanted = key(fragment);
-        let mut found: Vec<&str> = Vec::new();
-        if wanted.contains(char::is_alphanumeric) {
-            for anchor in &self.order {
-                // Another reading of the document may have taken it away.
-                let proof = self.canonical.get(anchor);
-                if proof.is_some_and(|p| same_key(anchor, &p.key, &wanted))
-                    && !found.contains(&anchor.as_str())
-                {
-                    found.push(anchor);
-                }
-            }
+        match self.by_key().get(&wanted) {
+            Some([matches, _]) if wanted.contains(char::is_alphanumeric) => matches,
+            _ => &[],
         }
-        found
     }
-}
-
-/// Whether an anchor, or the heading or id `of` it, has the [`key`] `wanted`.
-fn same_key(anchor: &str, of: &str, wanted: &str) -> bool {
-    of == wanted || key(anchor) == wanted
 }
 
 /// `L10`, `L10C2`, `L10-L20` or `L10C2-L20C4`, which name lines of a file.
@@ -674,6 +689,8 @@ fn removed(c: char) -> bool {
 /// letters and digits without case, where numbers split, a minus before a
 /// number, and `+` and `#`, as in C++ and C#.
 fn key(s: &str) -> String {
+    #[cfg(test)]
+    tests::KEYS.set(tests::KEYS.get() + 1);
     let mut key = String::new();
     let mut split = false;
     let mut chars = s.chars().flat_map(char::to_lowercase).peekable();
@@ -696,4 +713,127 @@ fn key(s: &str) -> String {
         previous = c;
     }
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many keys this test has worked out.
+        pub(super) static KEYS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The rule of [`Anchors::candidate`] in its plain form, which works out the
+    /// key of every anchor again for each link.
+    fn plain<'a>(anchors: &'a Anchors, fragment: &str) -> Option<&'a str> {
+        if anchors.doubt(fragment).is_some() && !anchors.only_letters_differ(fragment) {
+            return None;
+        }
+        if anchors.partial || anchors.declared.contains(fragment) {
+            return None;
+        }
+        let wanted = key(fragment);
+        if !wanted.contains(char::is_alphanumeric) {
+            return None;
+        }
+        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
+        let mut matches = anchors.canonical.iter().filter(|(a, p)| same(a, &p.key));
+        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+            return None;
+        };
+        let rival = anchors.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        let lost = proof.key != wanted;
+        (!rival && !lost && (proof.plain || !anchors.other_generator)).then_some(only)
+    }
+
+    #[test]
+    fn the_keys_of_a_page_are_worked_out_once() {
+        let page: String = (0..200).map(|n| format!("# Part {n} end\n\n")).collect();
+        let anchors = Anchors::of(&page);
+        assert_eq!(anchors.candidate("Part_0_end"), Some("part-0-end"));
+        KEYS.set(0);
+        for n in 1..200 {
+            let expected = format!("part-{n}-end");
+            let found = anchors.candidate(&format!("Part_{n}_end"));
+            assert_eq!(found, Some(expected.as_str()));
+        }
+        assert_eq!(KEYS.get(), 199, "one key for each link");
+    }
+
+    #[test]
+    fn the_keys_are_worked_out_once_for_competing_headings_too() {
+        // The second of each pair is before the first in the alphabet.
+        let page: String = (0..200)
+            .map(|n| format!("# Part{n} end\n\n# Part {n} end\n\n"))
+            .collect();
+        let anchors = Anchors::of(&page);
+        assert_eq!(anchors.candidate("Part_0_end"), None);
+        KEYS.set(0);
+        for n in 1..200 {
+            let link = format!("Part_{n}_end");
+            assert_eq!(anchors.candidate(&link), None);
+            let both = [format!("part{n}-end"), format!("part-{n}-end")];
+            assert_eq!(anchors.competing(&link), both);
+        }
+        assert_eq!(
+            KEYS.get(),
+            2 * 199,
+            "one key for each question about a link"
+        );
+    }
+
+    #[test]
+    fn a_rival_or_a_lost_sign_stops_a_repair() {
+        for (page, link, expected) in [
+            ("# Foo Bar\n\n<h2>Other</h2>\n", "Foo_Bar", Some("foo-bar")),
+            ("# Foo Bar\n\n<h2>FooBar</h2>\n", "Foo_Bar", None),
+            ("# Foo Bar\n\n# FooBar\n", "Foo_Bar", None),
+            ("# Foo C\n", "Foo_C", Some("foo-c")),
+            ("# Foo C#\n", "Foo_C", None),
+            ("# Foo C#\n", "Foo_C#", Some("foo-c")),
+        ] {
+            let anchors = Anchors::of(page);
+            assert_eq!(anchors.candidate(link), expected, "{page}");
+            assert_eq!(plain(&anchors, link), expected, "{page}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 4000,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_candidate_is_the_one_of_the_plain_rule(
+            parts in prop::collection::vec(select(vec![
+                "# Foo Bar", "# Foo-Bar", "# FooBar", "# Foo Bar+", "# Foo  Bar!",
+                "# Foo C", "# Foo C#", "# Foo 1.2", "# Foo 12", "# Foo -1", "# Foo 1",
+                "# \u{c9}lan Bar", "# Foo Bar {#foo-c}", "# Foo <b>Bar</b>", "# Foo Bar 1",
+                "<a id=\"foo_bar\"></a>", "<a name=\"Foo.Bar\"></a>", "<a id=\"foo-c\"></a>",
+                "<h2>Foo bar</h2>", "<h2>Foo C#</h2>", "<!--\n\n# FooBar\n\n-->",
+                "```\n# Foo Bar\n```", "```html\n<a id=\"fooc\"></a>\n```", "{/*", "*/}",
+            ]), 0..6),
+            links in prop::collection::vec(select(vec![
+                "Foo_Bar", "FooBar", "foo.bar", "FOO-BAR-1", "foo_bar+", "foobar1", "Foo_C",
+                "Foo_C#", "fooc", "Foo_12", "Foo_1_2", "foo_1.2", "Foo_-1", "Foo_1",
+                "\u{c9}lan_Bar", "foo", "_", "",
+            ]), 1..6),
+            other_generator: bool,
+        ) {
+            let page = parts.join("\n\n");
+            for mut anchors in [Anchors::of(&page), Anchors::of_mdx(&page)] {
+                anchors.other_generator = other_generator;
+                for link in &links {
+                    let found = anchors.candidate(link);
+                    prop_assert_eq!(found, plain(&anchors, link), "{} {}", &page, link);
+                }
+            }
+        }
+    }
 }
