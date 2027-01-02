@@ -1178,6 +1178,12 @@ fn local(
             "no anchor #{wanted} in {name}, but it includes another document"
         )));
     }
+    if anchors.components {
+        return Ok(Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but it uses an imported component, which may show \
+             more headings"
+        )));
+    }
     // The page that includes such a part may have the anchor.
     let part = is_part(real.strip_prefix(root).unwrap_or(&real));
     if part && path.is_empty() {

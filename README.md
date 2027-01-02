@@ -485,7 +485,8 @@ redirect. **Read the pull request before merging it.**
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
-  includes or components are invisible.
+  includes or components are invisible. A missing anchor on a page that shows a
+  component imported from another file is `UNVERIFIED`.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as

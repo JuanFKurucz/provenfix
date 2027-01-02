@@ -2,9 +2,10 @@
 
 use crate::certain::Page;
 use crate::extract::{
-    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
+    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, statements,
+    strip_front,
 };
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -41,6 +42,8 @@ pub struct Anchors {
     unreadable: bool,
     /// The document includes another one, which may have the anchor.
     pub(crate) partial: bool,
+    /// The page shows a component of another file, which may bring headings.
+    pub(crate) components: bool,
     /// The site is built by a generator with its own anchor rules.
     pub(crate) other_generator: bool,
     /// The settings of the site change its anchors.
@@ -60,10 +63,12 @@ pub struct Anchors {
 impl Anchors {
     /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
-        let mut anchors = Self::collect(&Scan::new(source, true), true, true);
+        let scan = Scan::new(source, true);
+        let mut anchors = Self::collect(&scan, true, true);
         // What was taken for a comment may be text on the page, and it may hide
         // the start of a code sample.
         anchors.confirm(Self::of(source));
+        anchors.components = shows_imports(source, &scan.text);
         anchors
     }
 
@@ -74,6 +79,7 @@ impl Anchors {
         if has_raw_text(source) {
             anchors.confirm(Self::collect(&scan, false, false));
         }
+        anchors.components = shows_imports(source, &scan.text);
         anchors
     }
 
@@ -402,7 +408,7 @@ impl Anchors {
         if self.doubt(fragment).is_some() && !self.only_letters_differ(fragment) {
             return None;
         }
-        if self.partial || self.declared.contains(fragment) {
+        if self.partial || self.components || self.declared.contains(fragment) {
             return None;
         }
         let wanted = key(fragment);
@@ -472,6 +478,73 @@ fn includes(text: &str) -> bool {
                 let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
                 word.starts_with("include")
             })
+    })
+}
+
+/// Modules whose components only lay out what the page itself holds.
+const LAYOUT: [&str; 11] = [
+    "@astrojs/starlight/components",
+    "@docusaurus/Link",
+    "@docusaurus/Translate",
+    "@theme/Admonition",
+    "@theme/CodeBlock",
+    "@theme/Details",
+    "@theme/IdealImage",
+    "@theme/TabItem",
+    "@theme/Tabs",
+    "@theme/ThemedImage",
+    "nextra/components",
+];
+
+/// Files that hold no text with headings.
+const ASSETS: [&str; 10] = [
+    "avif", "css", "gif", "jpeg", "jpg", "less", "png", "scss", "svg", "webp",
+];
+
+/// Whether the page shows a component that it imports from another file, which
+/// may bring headings. `text` is the source with its comments blanked, at the
+/// same positions.
+fn shows_imports(source: &str, text: &str) -> bool {
+    let mut code = String::from("\n");
+    code.extend(statements(text).into_iter().map(|range| &text[range]));
+    let mut names = Vec::new();
+    for statement in code.split("\nimport ").skip(1) {
+        let Some((clause, rest)) = statement.split_once(['"', '\'']) else {
+            continue;
+        };
+        let module = rest.split(['"', '\'']).next().unwrap_or_default();
+        let asset = module
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| ASSETS.contains(&extension));
+        if !asset && !LAYOUT.contains(&module) {
+            let words = clause.split(|c: char| !(c.is_alphanumeric() || "_$".contains(c)));
+            names.extend(words.filter(|word| word.starts_with(char::is_uppercase)));
+        }
+    }
+    if names.is_empty() {
+        return false;
+    }
+    // A component in a code sample is not shown.
+    let (bom, body) = strip_front(text);
+    let samples: Vec<_> = Parser::new_ext(body, body_options())
+        .into_offset_iter()
+        .filter(|(event, _)| {
+            matches!(
+                event,
+                Event::Code(_) | Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+            )
+        })
+        .map(|(_, range)| range.start + bom..range.end + bom)
+        .collect();
+    names.iter().any(|name| {
+        let tag = format!("<{name}");
+        source.match_indices(&tag).any(|(at, _)| {
+            // A comment has no `<` in `text`.
+            text.as_bytes()[at] == b'<'
+                && !samples.iter().any(|sample| sample.contains(&at))
+                && source[at + tag.len()..]
+                    .starts_with(|c: char| c.is_whitespace() || "/>.".contains(c))
+        })
     })
 }
 

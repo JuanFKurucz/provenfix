@@ -405,7 +405,7 @@ fn samples(source: &str) -> Vec<Range<usize>> {
 }
 
 /// The `import` and `export` statements of MDX.
-fn statements(source: &str) -> Vec<Range<usize>> {
+pub(crate) fn statements(source: &str) -> Vec<Range<usize>> {
     let mut code = Vec::new();
     let (mut at, body) = strip_front(source);
     let (mut start, mut statement) = (true, false);
