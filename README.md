@@ -631,8 +631,8 @@ servers answer; rate limits never turn into changes.
 No release has been published yet; [install from source](#install).
 
 The release workflow is set up to build the Linux x86_64 binary on a `v*` tag and
-publish it with `SHA256SUMS` and a signed GitHub build provenance attestation.
-It has not run yet.
+add it to a draft release with `SHA256SUMS` and a signed GitHub build provenance
+attestation. A maintainer publishes the draft. No tag has started it yet.
 
 ## Roadmap
 
