@@ -118,3 +118,27 @@ Run `provenfix fix` there. You get one repair:
 ```
 
 [Why the other two links get none](guide/report.md)
+
+## One redirect repaired, one refused
+
+This is not a real project. The output comes from [a test with a local test server](https://github.com/JuanFKurucz/provenfix/blob/main/tests/end_to_end.rs), named `one_redirect_is_repaired_and_one_to_another_page_is_not`. `PORT` stands for its port, and the line of totals is left out.
+
+```text
+FIX guide.md:2
+  - http://127.0.0.1:PORT/guide
+  + http://127.0.0.1:PORT/guide/
+  permanent redirect: GET http://127.0.0.1:PORT/guide -> 301 http://127.0.0.1:PORT/guide/ -> 200
+NOTE guide.md:3
+  http://127.0.0.1:PORT/standard/1619
+  moved permanently, not rewritten: the new address is not shown to be the same page: http://127.0.0.1:PORT/standard/1619 -> 301 http://127.0.0.1:PORT/standard/2030 -> 200
+```
+
+```diff
+--- a/guide.md
++++ b/guide.md
+@@ -1,3 +1,3 @@
+ # Links
+-- [Guide](http://127.0.0.1:PORT/guide)
++- [Guide](http://127.0.0.1:PORT/guide/)
+ - [Standard](http://127.0.0.1:PORT/standard/1619)
+```

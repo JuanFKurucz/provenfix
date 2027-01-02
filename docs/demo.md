@@ -44,3 +44,30 @@ signs. Two headings match `#ReSign` (`#re-sign` and `#resign`), so the
 author must choose one. The escaped destination on line 6 also needs a
 manual edit. After `fix --write`, a second preview produces an empty patch, even
 though the ambiguous link remains broken.
+
+## One redirect repaired, one refused
+
+This output does not come from the script above. It comes from the test
+`one_redirect_is_repaired_and_one_to_another_page_is_not` in
+[tests/end_to_end.rs](../tests/end_to_end.rs), which uses a local test server.
+`PORT` stands for its port, and the line of totals is left out.
+
+```text
+FIX guide.md:2
+  - http://127.0.0.1:PORT/guide
+  + http://127.0.0.1:PORT/guide/
+  permanent redirect: GET http://127.0.0.1:PORT/guide -> 301 http://127.0.0.1:PORT/guide/ -> 200
+NOTE guide.md:3
+  http://127.0.0.1:PORT/standard/1619
+  moved permanently, not rewritten: the new address is not shown to be the same page: http://127.0.0.1:PORT/standard/1619 -> 301 http://127.0.0.1:PORT/standard/2030 -> 200
+```
+
+```diff
+--- a/guide.md
++++ b/guide.md
+@@ -1,3 +1,3 @@
+ # Links
+-- [Guide](http://127.0.0.1:PORT/guide)
++- [Guide](http://127.0.0.1:PORT/guide/)
+ - [Standard](http://127.0.0.1:PORT/standard/1619)
+```

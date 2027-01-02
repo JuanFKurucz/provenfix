@@ -352,6 +352,49 @@ async fn permanent_redirects_that_drop_query_are_refused() {
     assert!(diff.contains(&expected), "{diff}");
 }
 
+// docs/demo.md and website/pages/examples.md show this report and patch.
+#[tokio::test]
+async fn one_redirect_is_repaired_and_one_to_another_page_is_not() {
+    let s = MockServer::start().await;
+    reply(&s, "/guide", moved(301, "/guide/")).await;
+    reply(&s, "/guide/", ok()).await;
+    reply(&s, "/standard/1619", moved(301, "/standard/2030")).await;
+    reply(&s, "/standard/2030", ok()).await;
+    let base = s.uri();
+    let page = format!("# Links\n- [Guide]({base}/guide)\n- [Standard]({base}/standard/1619)\n");
+    let dir = tree(&[("guide.md", &page)]);
+    let report = run(dir.path(), options()).await.unwrap();
+
+    assert_eq!(
+        report.render(),
+        format!(
+            "FIX guide.md:2\n  \
+             - {base}/guide\n  \
+             + {base}/guide/\n  \
+             permanent redirect: GET {base}/guide -> 301 {base}/guide/ -> 200\n\
+             NOTE guide.md:3\n  \
+             {base}/standard/1619\n  \
+             moved permanently, not rewritten: the new address is not shown to be the same page: \
+             {base}/standard/1619 -> 301 {base}/standard/2030 -> 200\n\
+             1 files, 2 links, 2 distinct external URLs: 1 fixable, 0 broken, \
+             0 unverified (0 uncertain repairs), 0 blocked, 1 notes, 0 files skipped; \
+             unverified links fail only with check --strict\n"
+        )
+    );
+    assert_eq!(
+        fix::diff(&fix::changes(&report)),
+        format!(
+            "--- a/guide.md\n\
+             +++ b/guide.md\n\
+             @@ -1,3 +1,3 @@\n \
+             # Links\n\
+             -- [Guide]({base}/guide)\n\
+             +- [Guide]({base}/guide/)\n \
+             - [Standard]({base}/standard/1619)\n"
+        )
+    );
+}
+
 #[tokio::test]
 async fn statuses_retries_and_head_fallback() {
     let s = MockServer::start().await;
