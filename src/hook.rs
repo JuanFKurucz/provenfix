@@ -19,9 +19,7 @@ pub(super) fn install(incoming: bool, quality: bool) -> Result<ExitCode, Error> 
     if !inside.status.success() || !inside.stdout.starts_with(b"true") {
         return Err("run install-hook inside a Git working tree".into());
     }
-    let custom = git()
-        .args(["config", "--get", "core.hooksPath"])
-        .output()?;
+    let custom = git().args(["config", "--get", "core.hooksPath"]).output()?;
     match custom.status.code() {
         Some(1) => {}
         Some(0) => {
