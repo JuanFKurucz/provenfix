@@ -686,6 +686,11 @@ async fn an_id_in_a_closed_sample_leaves_the_page_as_it_is() {
             assert_unedited(file, &source, &[&expected]).await;
         }
     }
+    // A known limit: here the backticks are in strings, and the id is real.
+    let source =
+        format!("<Foo a=\"`\" id={{ids[\"x\"]}} b=\"`\" />\n\n{HEADING}{LINK}\n[x](#setup)\n");
+    let expected = ["UNCERTAIN 5 #Getting_Started", "BROKEN 7 #setup"];
+    assert_unedited("a.mdx", &source, &expected).await;
     // Without a tag in the text the repair stays too.
     let source = format!("- ```toml\n  name = \"x\"\n  ```\n\n{HEADING}{LINK}");
     let (found, diff) = outcome("a.mdx", &source).await;
