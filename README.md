@@ -133,8 +133,8 @@ characters that cannot be shown, so pipe the diff or save it to apply it.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, a missing file that `.gitignore` excludes, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
+| `BROKEN` | 404 or 410, a host name that is not found, missing file or missing anchor, and no replacement that can be applied safely. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout, a failed connection or TLS, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, a missing file that `.gitignore` excludes, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Answers, but deserves a look, for example a permanent redirect that was refused, or a 202 without the page. |
 

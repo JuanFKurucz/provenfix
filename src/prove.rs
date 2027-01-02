@@ -276,10 +276,12 @@ fn request_failed(why: &Failure, seen: Option<&str>) -> Verdict {
     };
     match why {
         Failure::Blocked(_) => Verdict::Blocked(text),
-        // A host that just answered may be unreachable only briefly.
-        Failure::Unreachable if seen.is_none() => Verdict::Broken(text),
-        // A browser with cookies may get out of a redirect loop.
-        Failure::Unreachable
+        // A host that just answered may be missing from DNS only briefly.
+        Failure::NoSuchHost if seen.is_none() => Verdict::Broken(text),
+        // A browser may repair a certificate chain, or get out of a redirect
+        // loop with its cookies.
+        Failure::NoSuchHost
+        | Failure::Unreachable
         | Failure::Timeout
         | Failure::RateLimited
         | Failure::Silent
@@ -320,6 +322,7 @@ fn not_compared(seen: &str, why: &Failure) -> Verdict {
         Failure::RateLimited | Failure::OutOfTime => Verdict::Unverified(text),
         // Often the host has no https, and then no run could end complete.
         Failure::Blocked(_)
+        | Failure::NoSuchHost
         | Failure::Unreachable
         | Failure::Timeout
         | Failure::BadRedirect
