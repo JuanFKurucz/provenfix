@@ -597,6 +597,131 @@ async fn markdown_links_in_a_title_component_are_reported() {
     assert_unedited("a.mdx", source, &["BROKEN 3 gone.md"]).await;
 }
 
+/// The opening and the closing tag of elements that open an HTML block.
+const AROUND: [(&str, &str); 3] = [
+    ("<Note>", "</Note>"),
+    ("<TabItem value=\"x\">", "</TabItem>"),
+    ("<div>", "</div>"),
+];
+
+#[tokio::test]
+async fn markdown_between_component_tags_is_read() {
+    for (open, close) in AROUND {
+        let source = format!("{open}\nSee [guide](./gone.md).\n{close}\n");
+        for source in [source.clone(), source.replace('\n', "\r\n")] {
+            assert_unedited("a.mdx", &source, &["BROKEN 2 ./gone.md"]).await;
+            // Markdown has no components.
+            assert_unedited("a.md", &source, &[]).await;
+        }
+        let page = format!("{open}\n## Setup\n{close}\n\n## Setup\n");
+        let links = "[a](b.mdx#setup) [b](b.mdx#setup-1) [c](b.mdx#setup-2)\n";
+        let report = scan(&[("a.mdx", links), ("b.mdx", &page)]).await;
+        let found: Vec<_> = report.findings.iter().map(|f| f.url.as_str()).collect();
+        assert_eq!(found, ["b.mdx#setup-2"], "{page}");
+    }
+    for (source, line) in [
+        (
+            "<div\n  title=\"a\"\n  open={x > 1}\n>\n[x](gone.md)\n</div>",
+            5,
+        ),
+        ("<div>See [x](gone.md)</div>", 1),
+        ("<div>\ntext <b>bold</b>\n- a [x](gone.md)\n</div>", 3),
+        (
+            "<div>\n| A | B |\n|---|---|\n| a<br/> | [x](gone.md) |\n</div>",
+            4,
+        ),
+        ("<div>\n```js\nif (a <b) {\n```\n[x](gone.md)\n</div>", 5),
+        ("<div>\nPress `{` [x](gone.md)\n</div>", 2),
+        ("<div>\n{/* note */}\n{props.name} [x](gone.md)\n</div>", 3),
+        ("<div>\n<pre>a</pre>\n[x](gone.md)\n</div>", 3),
+        ("<Tabs>\n  <Tab>\n  [x](gone.md)\n  </Tab>\n</Tabs>", 3),
+        ("> <div>\n> [x](gone.md)\n> </div>", 2),
+        ("- <div>\n  [x](gone.md)\n  </div>", 2),
+        ("<div>\n[x][r]\n\n</div>\n\n<div>\n[r]: gone.md\n</div>", 7),
+    ] {
+        let expected = format!("BROKEN {line} gone.md");
+        assert_unedited("a.mdx", source, &[&expected]).await;
+    }
+}
+
+#[tokio::test]
+async fn attributes_of_component_tags_are_still_read() {
+    for (open, close) in [
+        ("<Card href=\"one.md\">", "</Card>"),
+        ("<TabItem value=\"x\" href=\"one.md\">", "</TabItem>"),
+        ("<div href=\"one.md\">", "</div>"),
+    ] {
+        let source = format!("{open}\n<img src=\"two.png\" />\n[x](three.md)\n{close}\n");
+        let expected = ["BROKEN 1 one.md", "BROKEN 2 two.png", "BROKEN 3 three.md"];
+        assert_unedited("a.mdx", &source, &expected).await;
+    }
+}
+
+/// Forms in which more reading could take code for a link or a heading.
+#[tokio::test]
+async fn code_between_component_tags_is_not_read() {
+    let mut samples = Vec::new();
+    for name in ["pre", "code", "script", "style", "textarea", "Code", "Pre"] {
+        samples.push(format!("<{name}>\nTEXT\n</{name}>"));
+        samples.push(format!("<{name}>\na\n\n<p>\nTEXT\n</p>\n</{name}>"));
+    }
+    for sample in [
+        "```md\nTEXT\n```",
+        "~~~md\nTEXT\n~~~",
+        "````md\n```\nTEXT\n```\n````",
+        "```md\na\n\n<p>\nTEXT\n</p>\n```",
+        "text\n    ```md\n    TEXT\n\n    a\n    ```",
+        // Expressions.
+        "{show(`\nTEXT\n`)}",
+        "{open && (\n  <p>\nTEXT\n</p>\n)}",
+        "{[x](gone.md)}",
+        "{show('}', `\nTEXT\n`)}",
+        // Attributes over several lines.
+        "<p\n  title=\"\nTEXT\n\"\n>a</p>",
+        "<p title={`\nTEXT\n`}>a</p>",
+        "<p title={f('}', `\nTEXT\n`)}>a</p>",
+        // Comments.
+        "<!--\nTEXT\n-->",
+        "{/*\nTEXT\n*/}",
+        // Statements of a program.
+        "export const a = `\nTEXT\n`",
+        "import a from '[x](gone.md)'",
+        // Indented code, which only some versions of MDX have.
+        "    TEXT",
+    ] {
+        samples.push(sample.to_owned());
+    }
+    for (open, close) in AROUND {
+        for sample in &samples {
+            let page = |text: &str| format!("{open}\n{}\n{close}\n", sample.replace("TEXT", text));
+            let source = page("[x](gone.md)");
+            assert_unedited("a.mdx", &source, &[]).await;
+            // A heading there is no anchor.
+            if sample.contains("\nTEXT\n") {
+                let source = page("## Setup");
+                let report = scan(&[("a.md", "[x](b.mdx#setup)\n"), ("b.mdx", &source)]).await;
+                assert!(report.has_problems(), "{source}{}", report.render());
+            }
+        }
+    }
+    let quoted = "> <div\n> title=\"[x](gone.md)\"\n> >\n> a\n> </div>\n";
+    assert_unedited("a.mdx", quoted, &[]).await;
+}
+
+#[tokio::test]
+async fn a_page_with_component_tags_gets_no_new_repair() {
+    for (open, close) in AROUND {
+        let source = format!("{HEADING}{open}\n{LINK}{close}\n");
+        assert_unedited("a.mdx", &source, &["BROKEN 4 #Getting_Started"]).await;
+        let target = format!("{open}\n{HEADING}{close}\n");
+        let source = format!("{LINK}\n{target}");
+        assert_unedited("a.mdx", &source, &["BROKEN 1 #Getting_Started"]).await;
+        let report = scan(&[("a.md", "[x](b.mdx#Getting_Started)\n"), ("b.mdx", &target)]).await;
+        assert!(report.has_problems(), "{}", report.render());
+        assert!(fix::changes(&report).is_empty(), "{}", report.render());
+    }
+}
+
 #[tokio::test]
 async fn ids_the_html_scanner_cannot_read_give_no_edit() {
     for tag in [
