@@ -438,7 +438,8 @@ Documentation is untrusted input, and so is every server it links to.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
   A port of a host that leaves ten requests in a row without an answer gets no new one,
   unless a request already sent is answered after all. A host that answers 429 ten times
-  in a row is paused, for an hour at most. Requests that are under way then, up to seven,
+  in a row is paused, for an hour at most. A host that has given no other answer is paused
+  as soon as one link has used its retries. Requests that are under way then, up to seven,
   are not stopped. The links that this leaves unchecked are `UNVERIFIED`. When only
   `https` does not answer, `http` links are still checked, and a `NOTE` names those whose
   `https` address was not asked for because of this.
@@ -468,6 +469,8 @@ redirect. **Read the pull request before merging it.**
   protects a shared Markdown definition or a reST target whose name
   shows the address. Such a link is `UNVERIFIED`, even if the old address
   is gone. Local links are checked as usual.
+- An address that starts with `//` is listed as `UNVERIFIED` and not requested.
+  Hooks do not check web links, so they do not list it. In reST it is not read.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
 - A generated page with no mark to identify it may be edited.

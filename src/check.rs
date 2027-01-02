@@ -356,6 +356,12 @@ fn scan(
                         queue.push((relative.clone(), line, link));
                     }
                 }
+            } else if link.url.starts_with("//") {
+                if remote.is_some() {
+                    let why = "the address has no scheme, such as https:".to_owned();
+                    let verdict = Verdict::Unverified(why);
+                    push(&mut report, &relative, line, link, verdict, None);
+                }
             } else if is_local(&link.url) {
                 let current = checked
                     .entry((link.url.clone(), link.editable))
@@ -579,6 +585,9 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
 /// as in `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC
 /// 6761). It may not parse, as in `http://localhost:PORT/`.
 fn is_placeholder(url: &str) -> bool {
+    if url.starts_with("//") {
+        return is_placeholder(&format!("https:{url}"));
+    }
     if !is_web(url) {
         return false;
     }

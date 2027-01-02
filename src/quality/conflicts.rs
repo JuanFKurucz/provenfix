@@ -20,6 +20,8 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
         .peekable();
 
     let mut opening = None;
+    // The end of a code block that shows the start of a hunk of its own.
+    let mut shown = None;
     let mut offset = 0;
     for (index, raw) in file.text.split_inclusive('\n').enumerate() {
         let start = offset;
@@ -28,8 +30,15 @@ pub(super) fn check(file: &File, out: &mut Vec<Issue>) {
             continue;
         };
         while examples.next_if(|range| range.end <= start).is_some() {}
-        if examples.peek().is_some_and(|range| range.contains(&start)) {
-            continue;
+        if let Some(block) = examples.peek().filter(|range| range.contains(&start)) {
+            if symbol == b'<' {
+                shown = Some(block.end);
+            }
+            // One side of an open conflict can start a fence that the other side never
+            // closes. Its markers are then inside the block, but they are real.
+            if opening.is_none() || shown == Some(block.end) {
+                continue;
+            }
         }
 
         // A diff3 ancestor section belongs to the first side of the same hunk.
@@ -97,6 +106,29 @@ mod tests {
         assert_eq!(out[0].line, 17);
         let indented = hunk.replace('\n', "\n   ");
         assert!(findings("doc.rst", &format!("Example::\n\n   {indented}")).is_empty());
+    }
+
+    #[test]
+    fn finds_a_conflict_on_the_line_that_opens_a_fence() {
+        let hunk =
+            "<<<<<<< HEAD\n```bash\ncargo run\n=======\n```sh\ncargo test\n>>>>>>> topic\n```\n";
+        let diff3 = hunk.replace("=======", "||||||| base\n```\nold\n=======");
+        for hunk in [hunk, &hunk.replace('\n', "\r\n"), &diff3] {
+            let text = format!("# Title\n\n{hunk}\nText.\n");
+            let out = findings("doc.md", &text);
+            assert_eq!(out.len(), 1, "{text}");
+            assert_eq!(out[0].line, 3);
+        }
+    }
+
+    #[test]
+    fn a_stray_opening_does_not_join_an_example() {
+        let hunk = "```\n<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n```\n";
+        let text = format!("<<<<<<< HEAD\n\nText.\n\n{hunk}");
+        assert!(findings("doc.md", &text).is_empty());
+        // A conflict around an example is still one conflict.
+        let text = format!("<<<<<<< HEAD\n\n{hunk}\n=======\nb\n>>>>>>> topic\n");
+        assert_eq!(findings("doc.md", &text).len(), 1);
     }
 
     #[test]
