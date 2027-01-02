@@ -604,6 +604,37 @@ fn a_staged_symlink_takes_precedence_over_an_added_extension() {
     assert!(!text.contains("guide#set-up"), "{text}");
 }
 
+#[test]
+fn staged_gitignore_rules_excuse_a_file_that_a_build_makes() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "out/\n");
+    repo.write("docs/a.md", "[x](../out/made.md)\n");
+    repo.git(&["add", "."]);
+    // Only the staged rules count.
+    repo.write(".gitignore", "nothing\n");
+    let text = repo.check(0, &[]);
+    assert!(text.contains("UNVERIFIED docs/a.md:1"), "{text}");
+    assert!(text.contains(".gitignore excludes"), "{text}");
+
+    // A file that was committed in spite of the rule is not made by a build.
+    repo.write(".gitignore", "out/\n");
+    repo.write("out/kept.md", "# Kept\n");
+    repo.write("docs/a.md", "[x](../out/kept.md)\n");
+    repo.git(&["add", "-f", ".gitignore", "docs", "out/kept.md"]);
+    repo.git(&[
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "baseline",
+    ]);
+    repo.git(&["rm", "-q", "out/kept.md"]);
+    let text = repo.check(1, &[]);
+    assert!(text.contains("BROKEN docs/a.md:1"), "{text}");
+}
+
 /// A repair that is not certain does not block a commit, but it is listed.
 #[test]
 fn an_uncertain_repair_of_an_unchanged_page_is_listed() {

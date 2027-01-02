@@ -1385,6 +1385,50 @@ async fn an_anchor_is_unverified_where_an_imported_component_may_bring_it() {
     }
 }
 
+/// A file that `.gitignore` excludes is not in a fresh checkout, and a build may
+/// make it.
+#[tokio::test]
+async fn a_missing_file_that_gitignore_excludes_is_unverified() {
+    let page = "[a](../dist/out.js)\n[b](x.gen.md#a)\n[c](api/ref.md)\n[d](../dist/)\n\
+                [e](missing.md)\n[f](keep.gen.md)\n[g](scratch.md)\n";
+    let rules = [
+        (".gitignore", "dist/\n*.gen.md\n!keep.gen.md\n"),
+        ("docs/.gitignore", "api/\n"),
+        // A rule for search tools, not for what is built.
+        (".ignore", "scratch.md\n"),
+        ("docs/a.md", page),
+    ];
+    let mut files = rules.to_vec();
+    files.push((".git/HEAD", ""));
+    let report = scan(&files).await;
+    let text = report.render();
+    for (line, unverified) in [true, true, true, true, false, false, false]
+        .into_iter()
+        .enumerate()
+    {
+        let finding = &report.findings[line];
+        assert_eq!(finding.line, line + 1, "{text}");
+        match &finding.verdict {
+            Verdict::Unverified(why) => {
+                assert!(unverified && why.contains(".gitignore excludes"), "{text}");
+            }
+            Verdict::Broken(_) => assert!(!unverified, "{text}"),
+            _ => panic!("{text}"),
+        }
+    }
+    // Without a repository, Git has no rules.
+    let report = scan(&rules).await;
+    assert_eq!(report.findings.len(), 7, "{}", report.render());
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| matches!(f.verdict, Verdict::Broken(_))),
+        "{}",
+        report.render()
+    );
+}
+
 #[tokio::test]
 async fn an_import_that_brings_no_headings_hides_no_broken_anchor() {
     for before in [
