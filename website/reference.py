@@ -16,6 +16,11 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "website/pages/reference"
 BLOB = "https://github.com/JuanFKurucz/provenfix/blob/main/"
 README = (ROOT / "README.md").read_text(encoding="utf-8")
+JSON_EXAMPLE = """`check --format json` prints the report as one JSON document, with the same exit codes, and writes any `WARNING` or `INCOMPLETE` line to stderr. For a `guide.md` that holds `[y](gone.md)`:
+
+```json
+{"cut_short":0,"external":0,"files":1,"issues":[{"label":"BROKEN","line":1,"message":"file not found","path":"guide.md","replacement":null,"url":"gone.md"}],"links":1,"skipped":[]}
+```"""
 
 
 def run(*args):
@@ -51,6 +56,8 @@ def main():
     for name in names:
         if name != "help":
             body.append(f"## provenfix {name}\n\n```text\n{run(name, '--help')}\n```")
+        if name == "check":
+            body.append(JSON_EXAMPLE)
     page("cli.md", "Commands", "the `--help` of the program", "\n\n".join(body),
          "Every command and option of provenfix, as the program prints them.")
 

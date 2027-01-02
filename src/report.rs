@@ -1,5 +1,6 @@
-//! Findings of a run and their plain-text form.
+//! Findings of a run, and their text and JSON forms.
 
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -87,12 +88,40 @@ pub(crate) fn clean(text: &str) -> String {
 }
 
 /// A path with `/` between folders. On Unix a backslash is part of the name.
+pub(crate) fn slashed(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 fn file_label(file: &std::path::Path) -> String {
-    clean(
-        &file
-            .to_string_lossy()
-            .replace(std::path::MAIN_SEPARATOR, "/"),
-    )
+    clean(&slashed(file))
+}
+
+/// A JSON document on one line. JSON leaves DEL, C1 and direction signs as they
+/// are, so they are escaped too, as is the backtick. The data stays the same.
+pub(crate) fn json_line(document: &Value) -> String {
+    let mut out = String::new();
+    for c in document.to_string().chars() {
+        if c == '`' || hidden(c) {
+            let _ = write!(out, "\\u{:04x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// The place in the text report, the label and the reason of a finding.
+fn parts(verdict: &Verdict) -> Option<(usize, &'static str, &str)> {
+    Some(match verdict {
+        Verdict::Fix { evidence, .. } => (0, "FIX", evidence),
+        Verdict::Broken(why) => (1, "BROKEN", why),
+        Verdict::Unverified(why) | Verdict::Uncertain(why) => (2, "UNVERIFIED", why),
+        Verdict::Blocked(why) => (3, "BLOCKED", why),
+        Verdict::Notice(why) => (4, "NOTE", why),
+        Verdict::Ok => return None,
+    })
 }
 
 /// A diff for people, with `?` for the signs that a terminal does not show.
@@ -141,19 +170,51 @@ impl Report {
         (unverified > 0 || blocked > 0 || skipped > 0 || self.cut_short > 0).then_some(why)
     }
 
+    /// The report as one line of JSON, with the findings by file and position.
+    /// Text from documents and servers is escaped, not changed.
+    pub fn to_json(&self) -> String {
+        let issues: Vec<_> = self
+            .findings
+            .iter()
+            .filter_map(|finding| {
+                let (_, label, message) = parts(&finding.verdict)?;
+                let replacement = match &finding.verdict {
+                    Verdict::Fix { new, .. } => Some(new),
+                    _ => None,
+                };
+                Some(json!({
+                    "path": slashed(&finding.file),
+                    "line": finding.line,
+                    "url": finding.url,
+                    "label": label,
+                    "message": message,
+                    "replacement": replacement,
+                }))
+            })
+            .collect();
+        let skipped: Vec<_> = self
+            .skipped
+            .iter()
+            .map(|(file, why)| json!({"path": slashed(file), "message": why}))
+            .collect();
+        json_line(&json!({
+            "files": self.files,
+            "links": self.links,
+            "external": self.external,
+            "cut_short": self.cut_short,
+            "skipped": skipped,
+            "issues": issues,
+        }))
+    }
+
     /// The report as plain text, fixes first.
     pub fn render(&self) -> String {
         let mut out = String::new();
         let mut counts = [0usize; 5];
         for (rank, count) in counts.iter_mut().enumerate() {
             for finding in &self.findings {
-                let (kind, label, detail) = match &finding.verdict {
-                    Verdict::Fix { evidence, .. } => (0, "FIX", evidence),
-                    Verdict::Broken(why) => (1, "BROKEN", why),
-                    Verdict::Unverified(why) | Verdict::Uncertain(why) => (2, "UNVERIFIED", why),
-                    Verdict::Blocked(why) => (3, "BLOCKED", why),
-                    Verdict::Notice(why) => (4, "NOTE", why),
-                    Verdict::Ok => continue,
+                let Some((kind, label, detail)) = parts(&finding.verdict) else {
+                    continue;
                 };
                 if kind != rank {
                     continue;

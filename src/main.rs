@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use provenfix::{Error, Options, fix};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -42,6 +42,9 @@ enum Command {
         /// Broken or fixable links still take precedence (exit 1).
         #[arg(long)]
         strict: bool,
+        /// Report format.
+        #[arg(long, value_enum, default_value = "text")]
+        format: Format,
     },
     /// Run offline quality checks on source files and documentation.
     Quality(provenfix::quality::Quality),
@@ -66,6 +69,12 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Format {
+    Text,
+    Json,
 }
 
 #[derive(Args)]
@@ -127,7 +136,9 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
             staged,
             incoming,
             explain,
+            format,
         } => {
+            let json = format == Format::Json;
             let report = if incoming {
                 provenfix::check_staged_incoming(&scope.allow)?
             } else if staged {
@@ -142,19 +153,27 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
                         .unwrap_or_else(|_| "Staged coverage unavailable.\n".to_owned());
                     let _ = std::io::stderr().write_all(explanation.as_bytes());
                 }
-                if report.files == 0 && report.skipped.is_empty() {
-                    return Ok(ExitCode::SUCCESS);
-                }
-                if incoming {
-                    writeln!(
-                        out,
-                        "Staged documents and incoming links. External URLs are not checked."
-                    )?;
-                } else {
-                    writeln!(out, "Staged documents only. External URLs are not checked.")?;
+                // A program that asked for JSON always gets a document.
+                if !json {
+                    if report.files == 0 && report.skipped.is_empty() {
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    if incoming {
+                        writeln!(
+                            out,
+                            "Staged documents and incoming links. External URLs are not checked."
+                        )?;
+                    } else {
+                        writeln!(out, "Staged documents only. External URLs are not checked.")?;
+                    }
                 }
             }
-            out.write_all(report.render().as_bytes())?;
+            let text = if json {
+                report.to_json()
+            } else {
+                report.render()
+            };
+            out.write_all(text.as_bytes())?;
             let mut code = u8::from(report.has_problems());
             if (strict || report.no_documents)
                 && let Some(why) = report.incomplete()
@@ -164,7 +183,12 @@ fn execute(command: Command) -> Result<ExitCode, Error> {
                 } else {
                     "WARNING"
                 };
-                writeln!(out, "{label}: {why}")?;
+                // Standard output holds the JSON document and nothing else.
+                if json {
+                    writeln!(std::io::stderr(), "{label}: {why}")?;
+                } else {
+                    writeln!(out, "{label}: {why}")?;
+                }
                 if strict && code == 0 {
                     code = 3;
                 }

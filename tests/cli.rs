@@ -348,6 +348,16 @@ fn check_writes_the_report_as_one_json_document() {
 }
 
 #[test]
+fn the_json_example_of_the_readme_is_what_check_prints() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("guide.md"), "[y](gone.md)\n").unwrap();
+    let out = run(dir.path(), &["check", "--format", "json"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"));
+    assert!(readme.unwrap().contains(&text), "{text}");
+}
+
+#[test]
 fn json_and_text_checks_exit_alike() {
     let dir = TempDir::new().unwrap();
     // Each file is added to those before it.

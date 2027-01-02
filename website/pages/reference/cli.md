@@ -47,7 +47,14 @@ Options:
       --incoming              Also check newly broken links from unchanged Markdown to staged targets
       --explain               Explain staged coverage on stderr, even when there is no report
       --strict                Exit 3 for skipped documents or unverified or blocked links. Broken or fixable links still take precedence (exit 1)
+      --format <FORMAT>       Report format [default: text] [possible values: text, json]
   -h, --help                  Print help
+```
+
+`check --format json` prints the report as one JSON document, with the same exit codes, and writes any `WARNING` or `INCOMPLETE` line to stderr. For a `guide.md` that holds `[y](gone.md)`:
+
+```json
+{"cut_short":0,"external":0,"files":1,"issues":[{"label":"BROKEN","line":1,"message":"file not found","path":"guide.md","replacement":null,"url":"gone.md"}],"links":1,"skipped":[]}
 ```
 
 ## provenfix quality

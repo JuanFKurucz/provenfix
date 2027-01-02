@@ -5,7 +5,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 use serde_json::{Value, json};
 
 use super::{Format, Issue, Report, Severity};
-use crate::report::hidden;
+use crate::report::{hidden, json_line, slashed};
 
 fn level(issue: &Issue) -> &'static str {
     match issue.severity {
@@ -16,11 +16,6 @@ fn level(issue: &Issue) -> &'static str {
 
 fn unsafe_display(c: char) -> bool {
     c == '`' || hidden(c)
-}
-
-fn path_text(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 fn uri(path: &Path) -> String {
@@ -51,7 +46,7 @@ fn sarif_result(issue: &Issue) -> Value {
 
 fn json_issue(issue: &Issue) -> Value {
     json!({
-        "path": path_text(&issue.path),
+        "path": slashed(&issue.path),
         "line": issue.line,
         "severity": level(issue),
         "code": issue.code,
@@ -72,7 +67,7 @@ pub(super) fn render(report: &Report, format: Format) -> String {
     let document = match format {
         Format::Text => {
             for issue in &report.issues {
-                let path = path_text(&issue.path).replace(unsafe_display, "?");
+                let path = slashed(&issue.path).replace(unsafe_display, "?");
                 let message = issue.message.replace(unsafe_display, "?");
                 let _ = writeln!(
                     out,
@@ -113,16 +108,7 @@ pub(super) fn render(report: &Report, format: Format) -> String {
             doc
         }
     };
-    // JSON leaves DEL, C1 and bidi characters literal. Escape without changing the data.
-    for c in document.to_string().chars() {
-        if unsafe_display(c) {
-            let _ = write!(out, "\\u{:04x}", c as u32);
-        } else {
-            out.push(c);
-        }
-    }
-    out.push('\n');
-    out
+    json_line(&document)
 }
 
 #[cfg(test)]
