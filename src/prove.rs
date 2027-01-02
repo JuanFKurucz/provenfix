@@ -108,7 +108,7 @@ pub fn judge_target<'a>(
 
 /// A different port can serve a different site. `Url::port` leaves out each
 /// scheme's default port, so a normal http to https redirect still qualifies.
-fn same_host(a: &Url, b: &Url) -> bool {
+pub(crate) fn same_host(a: &Url, b: &Url) -> bool {
     fn host(url: &Url) -> &str {
         let host = url.host_str().unwrap_or_default();
         host.strip_prefix("www.").unwrap_or(host)
@@ -405,7 +405,7 @@ async fn compare(net: &Net, plain: &Url, secure: &Url) -> Result<Option<String>,
     let evidence = same_page(page, tls).await.map_err(Proof)?;
     Ok(evidence.map(|evidence| {
         if other_path {
-            format!("{evidence}; the page moved to another path, so check that address")
+            format!("{evidence}; both end at another path, so check that address")
         } else {
             evidence
         }

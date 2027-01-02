@@ -4,6 +4,7 @@
 //! literal IP hosts are checked here and host names are checked by the DNS
 //! resolver that supplies the addresses actually connected to.
 
+use crate::prove::same_host;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode, redirect};
@@ -540,11 +541,13 @@ impl Net {
     }
 
     /// `HEAD` first. All but a 200 is confirmed with `GET`, and so is a permanent
-    /// redirect, or any redirect from a page to a front page.
+    /// redirect, or any redirect from a page to the front page of its site.
     /// A host that did not answer, or is rate limiting, is not asked a second
     /// way.
     pub async fn probe(&self, url: &Url) -> Result<Chain, Failure> {
-        let to_front = |chain: &Chain| url.path() != "/" && chain.url.path() == "/";
+        let to_front = |chain: &Chain| {
+            url.path() != "/" && chain.url.path() == "/" && same_host(url, &chain.url)
+        };
         match self.follow(Method::HEAD, url).await {
             Ok(chain)
                 if chain.status() == 429
