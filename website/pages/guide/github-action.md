@@ -12,7 +12,7 @@ description: "How the provenfix GitHub Action is meant to check links and keep o
 
 By default the Action only shows the report and the diff in the summary of the run. It needs read access and nothing more.
 
-A broken link does not make this run fail. To stop a change with a broken link, run `provenfix check` in your own workflow.
+A broken link does not make this run fail. To stop a change with a broken link, run `provenfix check` in your own workflow. If you run `provenfix fix` there, send its output to a file, because the log can read a line of the diff as a command.
 
 It works on github.com, on a Linux runner, and builds provenfix from source on each run. It runs on `schedule`, `workflow_dispatch` and `push`. On `pull_request` it can only preview.
 

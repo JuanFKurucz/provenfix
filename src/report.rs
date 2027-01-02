@@ -83,7 +83,21 @@ pub(crate) fn clean(text: &str) -> String {
         c if hidden(c) => '?',
         c => c,
     };
-    text.chars().map(show).collect()
+    let text: String = text.chars().map(show).collect();
+    // A CI log reads `##[` as its own command. The copy in scripts/open-pr.sh looks
+    // for an address inside a line, so replace the sign that cannot be its end.
+    text.replace("##[", "##?")
+}
+
+/// `clean` for text that starts a line, where a CI log also reads `::` after
+/// spaces. Not for the old address of a repair, which scripts/open-pr.sh looks for.
+fn clean_line(text: &str) -> String {
+    let text = clean(text);
+    if text.trim_start().starts_with("::") {
+        text.replacen("::", "?:", 1)
+    } else {
+        text
+    }
 }
 
 /// A path with `/` between folders. On Unix a backslash is part of the name.
@@ -160,20 +174,20 @@ impl Report {
                 }
                 *count += 1;
                 let file = file_label(&finding.file);
-                let url = clean(&finding.url);
+                let url = &finding.url;
                 // Writing to a String cannot fail.
                 let _ = writeln!(out, "{label} {file}:{}", finding.line);
                 if let Verdict::Fix { new, .. } = &finding.verdict {
-                    let _ = writeln!(out, "  - {url}\n  + {}", clean(new));
+                    let _ = writeln!(out, "  - {}\n  + {}", clean(url), clean(new));
                 } else {
-                    let _ = writeln!(out, "  {url}");
+                    let _ = writeln!(out, "  {}", clean_line(url));
                 }
-                let _ = writeln!(out, "  {}", clean(detail));
+                let _ = writeln!(out, "  {}", clean_line(detail));
             }
         }
         for (file, why) in &self.skipped {
             let file = file_label(file);
-            let _ = writeln!(out, "SKIPPED {file}\n  {}", clean(why));
+            let _ = writeln!(out, "SKIPPED {file}\n  {}", clean_line(why));
         }
         if self.cut_short > 0 {
             let _ = writeln!(
@@ -207,6 +221,39 @@ mod tests {
     fn a_diff_for_people_shows_every_sign() {
         let diff = "-\ta\u{1b}[2J\u{202e}b\r `c`\r\n+é\n";
         assert_eq!(readable(diff), "-\ta?[2J?b? `c`\n+é\n");
+    }
+
+    #[test]
+    fn no_line_of_a_report_is_a_command_of_a_ci_log() {
+        let finding = |url: &str, verdict| Finding {
+            file: "a##[b].md".into(),
+            line: 1,
+            range: 0..0,
+            url: url.to_owned(),
+            verdict,
+        };
+        let fix = Verdict::Fix {
+            new: "a##[b]".to_owned(),
+            evidence: "\u{a0}::proof a::b".to_owned(),
+        };
+        let report = Report {
+            findings: vec![
+                finding("::old a::b", fix),
+                finding(" ::x::y###[z]", Verdict::Broken("::why".to_owned())),
+                finding(
+                    "https://x.invalid/#a::b",
+                    Verdict::Broken("gone".to_owned()),
+                ),
+            ],
+            skipped: vec![("c.md".into(), "::why".to_owned())],
+            ..Report::default()
+        };
+        let text = report.render();
+        let expected = "FIX a##?b].md:1\n  - ::old a::b\n  + a##?b]\n  \u{a0}?:proof a::b\n\
+            BROKEN a##?b].md:1\n   ?:x::y###?z]\n  ?:why\n\
+            BROKEN a##?b].md:1\n  https://x.invalid/#a::b\n  gone\n\
+            SKIPPED c.md\n  ?:why\n0 files";
+        assert!(text.starts_with(expected), "{text}");
     }
 
     #[test]
