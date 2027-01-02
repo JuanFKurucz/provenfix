@@ -2827,3 +2827,99 @@ async fn a_label_of_the_site_does_not_excuse_a_readme() {
         "{second:?}"
     );
 }
+
+/// The report of a page with these links.
+async fn report_of(options: Options, urls: &[String]) -> String {
+    let page: String = urls.iter().map(|url| format!("[x]({url})\n")).collect();
+    let dir = tree(&[("a.md", &page)]);
+    run(dir.path(), options).await.unwrap().render()
+}
+
+#[tokio::test]
+async fn a_report_with_many_unchecked_addresses_says_so_first() {
+    let s = MockServer::start().await;
+    let wait = ResponseTemplate::new(429).insert_header("retry-after", "600");
+    Mock::given(wiremock::matchers::path_regex("^/busy"))
+        .respond_with(wait)
+        .mount(&s)
+        .await;
+    let urls: Vec<_> = (0..8).map(|i| format!("{}/busy{i}", s.uri())).collect();
+    let text = report_of(options(), &urls).await;
+    let top = "NOT CHECKED: 8 of 8 external URLs could not be checked\n  \
+               127.0.0.1: 8 (rate limit)\nUNVERIFIED a.md:1\n";
+    assert!(text.starts_with(top), "{text}");
+    let last = text.lines().last().unwrap();
+    assert!(last.starts_with("1 files, 8 links, "), "{text}");
+}
+
+#[tokio::test]
+async fn unchecked_hosts_are_ordered_and_limited_to_three() {
+    // A name without a dot is never requested.
+    let urls = [
+        "wiki/1",
+        "nas/1",
+        "jenkins/1",
+        "build/1",
+        "jenkins/2",
+        "nas/2",
+        "jenkins/3",
+    ]
+    .map(|url| format!("http://{url}"));
+    let text = report_of(options(), &urls).await;
+    let top = "NOT CHECKED: 7 of 7 external URLs could not be checked\n  \
+               jenkins: 3 (name of a local network)\n  \
+               nas: 2 (name of a local network)\n  \
+               build: 1 (name of a local network)\n  \
+               and 1 more host\nUNVERIFIED a.md:1\n";
+    assert!(text.starts_with(top), "{text}");
+}
+
+#[tokio::test]
+async fn unchecked_addresses_are_counted_by_reason() {
+    let s = MockServer::start().await;
+    for (route, status) in [("^/limited", 429), ("^/down", 503)] {
+        Mock::given(wiremock::matchers::path_regex(route))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&s)
+            .await;
+    }
+    let base = s.uri();
+    // Fewer than ten answers with 429, so that the host is not paused.
+    let urls: Vec<_> = ["limited1", "limited2", "down1", "down2", "down3"]
+        .map(|path| format!("{base}/{path}"))
+        .into();
+    let text = report_of(options(), &urls).await;
+    let top = "NOT CHECKED: 5 of 5 external URLs could not be checked\n  \
+               127.0.0.1: 5 (rate limit 2, unclear answer 3)\nUNVERIFIED a.md:1\n";
+    assert!(text.starts_with(top), "{text}");
+
+    let late = Options {
+        time_limit: Duration::ZERO,
+        ..options()
+    };
+    let text = report_of(late, &urls).await;
+    assert!(text.contains("  127.0.0.1: 5 (time limit)\n"), "{text}");
+    assert!(text.contains("\nCUT SHORT: "), "{text}");
+}
+
+#[tokio::test]
+async fn a_small_share_of_unchecked_addresses_adds_nothing() {
+    let s = MockServer::start().await;
+    Mock::given(wiremock::matchers::path_regex("^/ok"))
+        .respond_with(ok())
+        .mount(&s)
+        .await;
+    let base = s.uri();
+    // At least five, and at least a quarter.
+    for (unchecked, working, said) in [(4, 0, false), (5, 15, true), (5, 16, false)] {
+        let local = (0..unchecked).map(|i| format!("http://nas/{i}"));
+        let urls: Vec<_> = local
+            .chain((0..working).map(|i| format!("{base}/ok{i}")))
+            .collect();
+        let text = report_of(options(), &urls).await;
+        assert_eq!(text.starts_with("NOT CHECKED: "), said, "{text}");
+        if !said {
+            assert!(text.starts_with("UNVERIFIED a.md:1\n"), "{text}");
+        }
+    }
+}
