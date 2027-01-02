@@ -548,7 +548,18 @@ fn rst_name(source: &str, range: &std::ops::Range<usize>) -> Option<String> {
 /// How often a page gives each name an address, in any spelling that can be one.
 /// `None` if one of these names cannot be read with certainty.
 fn rst_names(source: &str) -> Option<HashMap<String, usize>> {
-    let text = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    // In a simple table the next line can be another row, so its end counts as a side.
+    let border = |line: &str| {
+        line.trim().contains(char::is_whitespace)
+            && line.chars().all(|c| c == '=' || c.is_whitespace())
+    };
+    let end = if source.lines().any(border) {
+        " | "
+    } else {
+        " "
+    };
+    let text = source.replace('\n', end);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut names: HashMap<String, usize> = HashMap::new();
     let mut add = |name: &str| {
         // An escape, the mark of an address or of a name, or the side of a table cell.
@@ -561,6 +572,10 @@ fn rst_names(source: &str) -> Option<HashMap<String, usize>> {
     let parts: Vec<_> = text.split('`').collect();
     for pair in parts.windows(2) {
         if pair[0].ends_with('>') && pair[1].starts_with('_') && !pair[1].starts_with("__") {
+            // The name may start in another cell than the one where its address ends.
+            if pair[0].contains('|') {
+                return None;
+            }
             add(pair[0].rsplit_once('<')?.0)?;
         }
     }
@@ -571,6 +586,10 @@ fn rst_names(source: &str) -> Option<HashMap<String, usize>> {
             None => part.split_once(": "),
         };
         if let Some((name, _)) = target {
+            // A colon after a space does not end a name.
+            if name.ends_with(' ') {
+                return None;
+            }
             add(name)?;
         }
     }
