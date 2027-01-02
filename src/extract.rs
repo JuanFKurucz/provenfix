@@ -390,7 +390,7 @@ pub(crate) fn within(ranges: &[Range<usize>], at: usize) -> bool {
 }
 
 /// The fenced code blocks and code spans, whose tags are only shown.
-fn samples(source: &str) -> Vec<Range<usize>> {
+pub(crate) fn samples(source: &str) -> Vec<Range<usize>> {
     let (offset, body) = strip_front(source);
     let sample = |(event, range): (Event, Range<usize>)| {
         let fenced = matches!(

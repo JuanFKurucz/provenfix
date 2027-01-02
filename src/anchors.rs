@@ -2,10 +2,10 @@
 
 use crate::certain::Page;
 use crate::extract::{
-    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, statements,
-    strip_front,
+    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, samples,
+    statements, strip_front, within,
 };
-use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -507,7 +507,8 @@ const ASSETS: [&str; 10] = [
 fn shows_imports(source: &str, text: &str) -> bool {
     let mut code = String::from("\n");
     code.extend(statements(text).into_iter().map(|range| &text[range]));
-    let mut names = Vec::new();
+    let word = |c: char| c.is_alphanumeric() || "_$".contains(c);
+    let mut names = HashSet::new();
     for statement in code.split("\nimport ").skip(1) {
         let Some((clause, rest)) = statement.split_once(['"', '\'']) else {
             continue;
@@ -517,7 +518,7 @@ fn shows_imports(source: &str, text: &str) -> bool {
             .rsplit_once('.')
             .is_some_and(|(_, extension)| ASSETS.contains(&extension));
         if !asset && !LAYOUT.contains(&module) {
-            let words = clause.split(|c: char| !(c.is_alphanumeric() || "_$".contains(c)));
+            let words = clause.split(|c| !word(c));
             names.extend(words.filter(|word| word.starts_with(char::is_uppercase)));
         }
     }
@@ -525,26 +526,15 @@ fn shows_imports(source: &str, text: &str) -> bool {
         return false;
     }
     // A component in a code sample is not shown.
-    let (bom, body) = strip_front(text);
-    let samples: Vec<_> = Parser::new_ext(body, body_options())
-        .into_offset_iter()
-        .filter(|(event, _)| {
-            matches!(
-                event,
-                Event::Code(_) | Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
-            )
-        })
-        .map(|(_, range)| range.start + bom..range.end + bom)
-        .collect();
-    names.iter().any(|name| {
-        let tag = format!("<{name}");
-        source.match_indices(&tag).any(|(at, _)| {
-            // A comment has no `<` in `text`.
-            text.as_bytes()[at] == b'<'
-                && !samples.iter().any(|sample| sample.contains(&at))
-                && source[at + tag.len()..]
-                    .starts_with(|c: char| c.is_whitespace() || "/>.".contains(c))
-        })
+    let samples = samples(text);
+    // A comment has no `<` in `text`. The name is read from `source`, because
+    // `text` does not keep the names of all components.
+    text.match_indices('<').any(|(at, _)| {
+        let tag = &source[at + 1..];
+        let (name, rest) = tag.split_at(tag.find(|c| !word(c)).unwrap_or(tag.len()));
+        names.contains(name)
+            && rest.starts_with(|c: char| c.is_whitespace() || "/>.".contains(c))
+            && !within(&samples, at)
     })
 }
 
