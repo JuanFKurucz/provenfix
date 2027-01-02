@@ -532,8 +532,9 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "See `my guide <URL>`_ first.\n\n+------+---+\n| `my  | x |\n| guide <BASE/ | |\n| a>`_ |   |\n+------+---+\n",
         ),
         ("a.rst", "FIX", "See `part: one <URL>`_ here.\n"),
-        // A link without text has its address as its name.
-        ("a.rst", "FIX", "See `<URL>`_ and `<BASE/b>`_ here.\n"),
+        // A link without text shows its address, and is one place for a name.
+        ("a.rst", "UNCERTAIN", "See `<URL>`_ here.\n"),
+        ("a.rst", "FIX", "See `<BASE/b>`_ and `guide <URL>`_ here.\n"),
         (
             "a.rst",
             "FIX",
