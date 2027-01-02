@@ -297,5 +297,52 @@ fn a_failed_write_still_shows_the_report() {
         text.contains("FIX a.md:3") && text.contains("same letters"),
         "{text}"
     );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("nothing written"));
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        why.contains("nothing written") && !why.contains("Applied"),
+        "{why}"
+    );
+}
+
+#[test]
+fn fix_write_says_how_many_repairs_it_applied() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("a.md");
+    fs::write(&path, "# One Two\n\n[x](#One_Two)\n").unwrap();
+
+    let dry = run(dir.path(), &["fix", "--dry-run"]);
+    let report = String::from_utf8(dry.stderr).unwrap();
+    assert!(report.contains("1 fixable"), "{report}");
+    assert!(!report.contains("Applied"), "{report}");
+
+    // Both streams in one file, as the Action keeps them. The totals stay last.
+    let log = fs::File::create(dir.path().join("log.txt")).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_provenfix"))
+        .args(["fix", "--write"])
+        .current_dir(dir.path())
+        .env_remove("GITHUB_TOKEN")
+        .stdout(log.try_clone().unwrap())
+        .stderr(log)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let log = fs::read_to_string(dir.path().join("log.txt")).unwrap();
+    assert_eq!(log, format!("Applied 1 repair.\n{report}"));
+
+    let again = run(dir.path(), &["fix", "--write"]);
+    assert_eq!(again.stderr, b"Applied 0 repairs.\n");
+    let text = String::from_utf8(again.stdout).unwrap();
+    assert!(text.contains("0 fixable"), "{text}");
+}
+
+/// Progress is for a terminal only. Here both streams are pipes.
+#[test]
+fn redirected_output_has_no_progress() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("a.md"), "[x](https://127.0.0.1/)\n").unwrap();
+    let check = run(dir.path(), &["check"]);
+    assert!(check.stderr.is_empty(), "{:?}", check.stderr);
+    let preview = run(dir.path(), &["fix", "--dry-run"]);
+    assert_eq!(preview.stderr, check.stdout);
+    assert!(preview.stdout.is_empty());
 }

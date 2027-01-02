@@ -266,7 +266,11 @@ mod tests {
             after: "new".into(),
             fixes: Vec::new(),
         };
-        let changes = ["a.md", "b.md", "c.md"].map(change);
+        let mut changes = ["a.md", "b.md", "c.md"].map(change);
+        // Repairs are counted, not documents.
+        changes[0].fixes = vec![("x", "y"); 2];
+        changes[1].fixes = vec![("x", "y")];
+        changes[2].fixes = vec![("x", "y")];
         for change in &changes {
             fs::write(root.join(change.file), "old").unwrap();
         }
@@ -277,7 +281,7 @@ mod tests {
         let why = replace(&root, drafts).unwrap_err().to_string();
         assert_eq!(
             why,
-            "not written: b.md (changed during the run); written: a.md, c.md; run it again"
+            "not written: b.md (changed during the run); written: a.md, c.md (3 repairs applied); run it again"
         );
         let now = |name| fs::read_to_string(root.join(name)).unwrap();
         assert_eq!(

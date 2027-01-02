@@ -1930,7 +1930,7 @@ fn command_line_exit_codes_and_diff() {
     let written = go(&["fix", "--write"]);
     assert_eq!(written.status.code(), Some(0));
     assert_eq!(written.stdout, dry.stderr);
-    assert!(written.stderr.is_empty());
+    assert_eq!(written.stderr, b"Applied 1 repair.\n");
     assert_eq!(go(&["check"]).status.code(), Some(0));
     // With nothing to write there is no hint.
     let shown = go(&["fix"]);
