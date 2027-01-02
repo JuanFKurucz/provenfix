@@ -301,6 +301,18 @@ fn a_saved_patch_applies_from_the_checked_folder() {
     assert_eq!(repaired, b"# One Two\n\n[x](#one-two)\n");
     assert_eq!(fs::read_to_string(root.join("guide.md")).unwrap(), original);
     assert_eq!(git(root, &["diff", "--name-only"]), "docs/guide.md\n");
+
+    // A second copy, written directly, ends with the same bytes.
+    let direct = TempDir::new().unwrap();
+    fs::create_dir(direct.path().join("docs")).unwrap();
+    fs::write(direct.path().join("guide.md"), original).unwrap();
+    fs::write(direct.path().join("docs/guide.md"), original).unwrap();
+    let write = run(direct.path(), &["fix", "--write", "docs"]);
+    assert_eq!(write.status.code(), Some(0));
+    assert_eq!(
+        fs::read(direct.path().join("docs/guide.md")).unwrap(),
+        repaired
+    );
 }
 
 /// What was found and why must not get lost when a document cannot be written.
