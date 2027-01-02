@@ -30,7 +30,8 @@ description: "The full list of known limits of provenfix, a link checker for doc
   even in a sentence about the old address.
 - In reST, if any link must keep its address, the links with a name and the same
   address keep it too, because a name with two addresses breaks other links. So
-  do they if the page gives the name an address in another place.
+  do they if the page gives the name an address in another place, or if it has a
+  link whose name cannot be read with certainty, such as one with a backslash.
 - A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a

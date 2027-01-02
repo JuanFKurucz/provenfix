@@ -505,16 +505,16 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
             "UNCERTAIN",
             "See `guide <URL>`_ first.\n\nThen see:`guide <BASE/\na>`_ again.\n",
         ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `part: one <URL>`_ first.\n\n.. _`part: one`: BASE/\n   a\n",
+        ),
         // The place of the name is seen, but the name cannot be read with certainty.
         (
             "a.rst",
             "UNCERTAIN",
             "See `list <t> <URL>`_ first.\n\nThen `list <t> <BASE/\na>`_ again.\n",
-        ),
-        (
-            "a.rst",
-            "UNCERTAIN",
-            "See `part: one <URL>`_ first.\n\n.. _`part: one`: BASE/\n   a\n",
         ),
         (
             "a.rst",
