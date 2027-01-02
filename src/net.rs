@@ -395,11 +395,22 @@ impl Net {
         let port = url.port_or_known_default();
         let limited = &gate.limited[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
+        let left_alone = || {
+            if lock(paused_until).is_some_and(|until| Instant::now() < until) {
+                return Err(Failure::RateLimited);
+            }
+            if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
+                return Err(Failure::Silent);
+            }
+            Ok(())
+        };
         let mut attempt = 0;
         loop {
             let outcome = {
                 // Host first, so a slow host does not hold global slots.
                 let _host = gate.slots.acquire().await;
+                // A refused request takes no turn.
+                left_alone()?;
                 let start = {
                     let mut next = lock(&gate.next);
                     let start = (*next).max(Instant::now());
@@ -409,13 +420,8 @@ impl Net {
                 // Many links to one host can queue beyond the end of the run.
                 tokio::time::sleep_until(start.min(self.deadline)).await;
                 let _global = self.global.acquire().await;
-                // After the last wait, in which other answers can arrive.
-                if lock(paused_until).is_some_and(|until| Instant::now() < until) {
-                    return Err(Failure::RateLimited);
-                }
-                if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
-                    return Err(Failure::Silent);
-                }
+                // Again after the last wait, in which other answers can arrive.
+                left_alone()?;
                 if self.is_over() {
                     // The only place that refuses a request for its time.
                     let _ = CUT.try_with(|cut| cut.set(true));

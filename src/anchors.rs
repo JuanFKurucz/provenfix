@@ -33,6 +33,9 @@ pub struct Anchors {
     /// their keys. They prove nothing, but one that is similar to a repair makes
     /// it uncertain.
     rivals: BTreeSet<(String, String)>,
+    /// For each key, the anchors that match it: those in `canonical`, then those
+    /// in `rivals`. Filled at the first repair, when both are complete.
+    by_key: OnceCell<HashMap<String, [Vec<String>; 2]>>,
     /// Words that may be ids in a form that is not read, such as `id={"x"}`.
     declared: HashSet<String>,
     /// Those that follow the name of an `id`, or have another form of an id.
@@ -394,6 +397,24 @@ impl Anchors {
         self.foreign.contains(fragment) || (self.other_generator && self.pandoc.contains(fragment))
     }
 
+    /// An anchor is listed under its own key and under that of its heading or id.
+    fn by_key(&self) -> &HashMap<String, [Vec<String>; 2]> {
+        self.by_key.get_or_init(|| {
+            let mut found = HashMap::<_, [Vec<String>; 2]>::new();
+            let canonical = self.canonical.iter().map(|(a, proof)| (0, a, &proof.key));
+            let rivals = self.rivals.iter().map(|(a, of)| (1, a, of));
+            for (list, anchor, of) in canonical.chain(rivals) {
+                let own = key(anchor);
+                // Once for each key, or it would count as two anchors.
+                if own != *of {
+                    found.entry(of.clone()).or_default()[list].push(anchor.clone());
+                }
+                found.entry(own).or_default()[list].push(anchor.clone());
+            }
+            found
+        })
+    }
+
     /// The only anchor whose heading or id has the same letters, digits and
     /// signs as `fragment`. `None` when there are zero or several, also counting
     /// those that only may exist, or when the document has an id that could not
@@ -409,12 +430,12 @@ impl Anchors {
         if !wanted.contains(char::is_alphanumeric) {
             return None;
         }
-        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
-        let mut matches = self.canonical.iter().filter(|(a, p)| same(a, &p.key));
-        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+        let [matches, rivals] = self.by_key().get(&wanted)?;
+        let [only] = matches.as_slice() else {
             return None;
         };
-        let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        let (only, proof) = self.canonical.get_key_value(only)?;
+        let rival = rivals.iter().any(|a| a != only);
         // The anchor may have lost a sign that the heading has, as in C# or 1.2.
         let lost = proof.key != wanted;
         (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
