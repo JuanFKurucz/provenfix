@@ -679,7 +679,7 @@ fn is_local(url: &str) -> bool {
     !url.starts_with("//") && !head.contains(':') && !url.contains(['{', '}', '<', '>'])
 }
 
-/// Joins without touching the file system; `None` when it climbs above `root`.
+/// Joins without touching the file system; `None` when it ends up outside `root`.
 fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     // Below the root, because Windows reads a whole `\\?\` path again for each part added.
     let mut out = base.strip_prefix(root).ok()?.to_path_buf();
@@ -697,6 +697,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     } else {
         root.join(out)
     })
+    // On Windows a drive name inside the link replaces everything before it.
+    .filter(|joined| joined.starts_with(root))
 }
 
 /// What the settings of the site that holds a page say.

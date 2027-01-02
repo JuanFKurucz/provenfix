@@ -70,10 +70,12 @@ ignore file over 2 MiB are not used.
 Local targets outside the tree are never opened as files or changed.
 
 Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
-them. It ignores case and the last extension. The name can also end in `-`,
-`.` or `_` followed by more text, as in `LICENSE-MIT.md`. `UNLICENSE`,
-`NOTICES` and names such as `THIRD-PARTY-NOTICES`, `ThirdPartyNotices`
-or `third_party_licenses` are protected too, but only without more text.
+them. Only files with one of the extensions above are read: `LICENSE.md` is
+checked, a bare `LICENSE` is not. The names ignore case and the last extension,
+and can also end in `-`, `.` or `_` followed by more text, as in
+`LICENSE-MIT.md`. `UNLICENSE`, `NOTICES` and names such as
+`THIRD-PARTY-NOTICES`, `ThirdPartyNotices` or `third_party_licenses` are
+protected too, but only without more text.
 
 The same rule applies to files under `vendor`, `third_party`, `third-party` or
 `node_modules`, in any case. Only folders below `ROOT` count. The report shows the suggested
