@@ -2,11 +2,14 @@
 //! through a symbolic link that leads out of the folder.
 
 use crate::Error;
+use crate::check::MAX_DOCUMENT;
 use crate::report::clean;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf, is_separator};
+use std::rc::Rc;
 
 /// Where a name leads.
 #[derive(Debug, PartialEq, Eq)]
@@ -214,11 +217,7 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
             skipped: Vec::new(),
         },
     };
-    let count = root.ancestors().position(starts_rules).unwrap_or(0);
-    let above: Vec<_> = root.ancestors().skip(1).take(count).collect();
-    for folder in above.into_iter().rev() {
-        walk.enter(folder);
-    }
+    walk.enter_above(&mut KeptRules::new());
     // One folder is open at a time, because a tree can be very deep.
     let mut todo = vec![(root.to_owned(), walk.rules.len())];
     while let Some((folder, depth)) = todo.pop() {
@@ -231,8 +230,44 @@ pub(crate) fn files(root: &Path, skip: fn(&str) -> bool) -> Result<Files, Error>
     Ok(walk.files)
 }
 
+/// Whether a `.gitignore` excludes `path`, below `root`, or a folder that holds
+/// it. Nothing needs to be there. `kept` holds the rules that were read for
+/// earlier paths below the same root.
+pub(crate) fn git_ignores(root: &Path, path: &Path, is_folder: bool, kept: &mut KeptRules) -> bool {
+    let Ok(rest) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut walk = Walk {
+        root,
+        skip: |_| false,
+        rules: Vec::new(),
+        files: Files {
+            found: Vec::new(),
+            skipped: Vec::new(),
+        },
+    };
+    walk.enter_above(kept);
+    let mut at = root.to_owned();
+    let mut parts = rest.components().peekable();
+    while let Some(part) = parts.next() {
+        walk.enter_kept(&at, kept);
+        at.push(part);
+        if walk.git_excludes(&at, is_folder || parts.peek().is_some()) {
+            return true;
+        }
+        // No rules are read behind a link, which could lead out.
+        if at.symlink_metadata().is_ok_and(|data| data.is_symlink()) {
+            break;
+        }
+    }
+    false
+}
+
+/// The rules of the folders that were read, so that each is read once.
+pub(crate) type KeptRules = HashMap<PathBuf, Rc<Rules>>;
+
 /// The rules of one folder.
-struct Rules {
+pub(crate) struct Rules {
     ignore: Gitignore,
     git: Gitignore,
     /// Git does not look at the rules above a repository.
@@ -243,11 +278,32 @@ struct Walk<'a> {
     root: &'a Path,
     skip: fn(&str) -> bool,
     /// Of the folders from the top down to the current one.
-    rules: Vec<Rules>,
+    rules: Vec<Rc<Rules>>,
     files: Files,
 }
 
 impl Walk<'_> {
+    /// The rules of the folders above the root, up to the top of its repository.
+    fn enter_above(&mut self, kept: &mut KeptRules) {
+        let root = self.root;
+        let count = root.ancestors().position(starts_rules).unwrap_or(0);
+        let above: Vec<_> = root.ancestors().skip(1).take(count).collect();
+        for folder in above.into_iter().rev() {
+            self.enter_kept(folder, kept);
+        }
+    }
+
+    /// `enter`, which reads the files of a folder only the first time.
+    fn enter_kept(&mut self, folder: &Path, kept: &mut KeptRules) {
+        if let Some(rules) = kept.get(folder) {
+            self.rules.push(rules.clone());
+        } else {
+            self.enter(folder);
+            let rules = self.rules.last().expect("just entered").clone();
+            kept.insert(folder.to_owned(), rules);
+        }
+    }
+
     fn enter(&mut self, folder: &Path) {
         let repository = starts_rules(folder);
         let ignore = self.load(folder, ".ignore");
@@ -257,11 +313,11 @@ impl Walk<'_> {
         } else {
             Gitignore::empty()
         };
-        self.rules.push(Rules {
+        self.rules.push(Rc::new(Rules {
             ignore,
             git,
             repository,
-        });
+        }));
     }
 
     /// Lines that are no rules, and files that cannot be read, exclude nothing.
@@ -272,19 +328,13 @@ impl Walk<'_> {
                 Place::At(real) => path = real,
                 Place::Missing | Place::Unknown(_) => return Gitignore::empty(),
                 Place::Outside => {
-                    let above = self.root.ancestors().position(|top| top == folder);
-                    let (shown, why) = match folder.strip_prefix(self.root) {
-                        Ok(inside) => (
-                            inside.join(name),
-                            "a symbolic link that leads out of the scanned folder",
-                        ),
-                        Err(_) => (
-                            Path::new(&"../".repeat(above.unwrap_or(0))).join(name),
-                            "a symbolic link above the scanned folder",
-                        ),
+                    let why = if folder.starts_with(self.root) {
+                        "a symbolic link that leads out of the scanned folder"
+                    } else {
+                        "a symbolic link above the scanned folder"
                     };
                     let why = format!("{why} is not followed, so its rules were not used");
-                    self.files.skipped.push((shown, why));
+                    self.skip_rules(folder, name, why);
                     return Gitignore::empty();
                 }
             }
@@ -292,10 +342,27 @@ impl Walk<'_> {
         if !path.is_file() {
             return Gitignore::empty();
         }
+        if path.metadata().is_ok_and(|data| data.len() > MAX_DOCUMENT) {
+            let why = "larger than 2 MiB, so its rules were not used".to_owned();
+            self.skip_rules(folder, name, why);
+            return Gitignore::empty();
+        }
         let mut builder = GitignoreBuilder::new(folder);
         // The error holds the text of the line, so it is never shown.
         let _ = builder.add(path);
         builder.build().unwrap_or_else(|_| Gitignore::empty())
+    }
+
+    /// Lists an ignore file whose rules are not used.
+    fn skip_rules(&mut self, folder: &Path, name: &str, why: String) {
+        let shown = match folder.strip_prefix(self.root) {
+            Ok(inside) => inside.join(name),
+            Err(_) => {
+                let above = self.root.ancestors().position(|top| top == folder);
+                Path::new(&"../".repeat(above.unwrap_or(0))).join(name)
+            }
+        };
+        self.files.skipped.push((shown, why));
     }
 
     /// The nearest rule wins, and `.ignore` wins over `.gitignore`.
@@ -306,6 +373,11 @@ impl Walk<'_> {
                 return found.is_ignore();
             }
         }
+        self.git_excludes(path, is_folder)
+    }
+
+    /// The same, by the rules of Git alone.
+    fn git_excludes(&self, path: &Path, is_folder: bool) -> bool {
         for rules in self.rules.iter().rev() {
             let found = rules.git.matched(path, is_folder);
             if !found.is_none() {

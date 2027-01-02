@@ -65,7 +65,8 @@ provenfix fix --write [ROOT]        # apply the fixes, print the report
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
 `.mdx` and `.rst` are scanned; `.gitignore` and `.ignore` files are respected, also
-those of the folders above, up to the top of the repository.
+those of the folders above, up to the top of the repository. The rules of an
+ignore file over 2 MiB are not used.
 Local targets outside the tree are never opened as files or changed.
 
 Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
@@ -133,8 +134,8 @@ characters that cannot be shown, so pipe the diff or save it to apply it.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
+| `BROKEN` | 404 or 410, a host name that is not found, missing file or missing anchor, and no replacement that can be applied safely. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout, a failed connection or TLS, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, a missing file that `.gitignore` excludes, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Answers, but deserves a look, for example a permanent redirect that was refused, or a 202 without the page. |
 
@@ -492,7 +493,8 @@ redirect. **Read the pull request before merging it.**
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
-  includes or components are invisible.
+  includes or components are invisible. A missing anchor on a page that shows a
+  component imported from another file is `UNVERIFIED`.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
@@ -582,8 +584,8 @@ redirect. **Read the pull request before merging it.**
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
-- Name resolution failures count as broken, so a run on a machine with broken
-  DNS reports many.
+- Name resolution failures count as broken. Without a working connection, when
+  no name can be looked up, links are still listed as `BROKEN`.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
 - The full test suite runs on Linux. The Windows x86_64 CLI and native Git

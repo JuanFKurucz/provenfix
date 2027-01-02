@@ -19,7 +19,7 @@ use url::Url;
 
 mod index;
 
-const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
 /// from ignore files of an enclosing repository and the settings of a site
@@ -99,8 +99,9 @@ pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
 /// both reads fail. Neither snapshot consults the working copy, including
 /// for target anchors.
 pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
-    let current = index::Index::load()?;
+    let mut current = index::Index::load()?;
     let previous = index::Index::head()?;
+    current.compare_with(&previous);
     let (changed, unchanged) = current.documents(&previous);
     let tree = Tree::Index(Box::new(current));
     let before = Tree::Index(Box::new(previous));
@@ -236,6 +237,19 @@ impl Tree<'_> {
                 })
             }
             Self::Index(_) => false, // Already settled by Index::place.
+        }
+    }
+
+    /// Whether a `.gitignore` excludes the path.
+    fn git_ignores(&self, path: &Path, is_folder: bool, kept: &mut files::KeptRules) -> bool {
+        // Every folder costs a look at the rules, so a path that no real tree
+        // has, with a very large number of folders, is not looked at.
+        if path.components().nth(128).is_some() {
+            return false;
+        }
+        match self {
+            Self::Disk(root) => files::git_ignores(root, path, is_folder, kept),
+            Self::Index(index) => index.git_ignores(path, is_folder),
         }
     }
 
@@ -625,6 +639,8 @@ fn is_placeholder(url: &str) -> bool {
 pub(crate) struct Cache {
     anchors: HashMap<PathBuf, Option<Anchors>>,
     sites: HashMap<PathBuf, Site>,
+    /// The rules on disk; `Index` keeps its own.
+    rules: files::KeptRules,
 }
 
 impl Cache {
@@ -1059,6 +1075,9 @@ fn local(
         }
     };
 
+    // Joining the path loses a trailing directory marker, even on b.md/.
+    let last = path.rsplit(std::path::is_separator).next();
+    let directory = !path.is_empty() && matches!(last, Some("" | "." | ".."));
     let candidates = page_candidates(&target);
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
@@ -1089,6 +1108,10 @@ fn local(
             )
         } else if candidates.iter().any(|path| tree.holds_no_text(path)) {
             Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
+        } else if tree.git_ignores(&target, directory, &mut cache.rules) {
+            Verdict::Unverified(
+                "file not found, but .gitignore excludes it, so a build may make it".into(),
+            )
         } else if has_extension(&target, &["html"]) {
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
@@ -1116,9 +1139,6 @@ fn local(
             "#{wanted} may be a route of a page that runs as an application"
         )));
     }
-    // Joining the path loses a trailing directory marker, even on b.md/.
-    let last = path.rsplit(std::path::is_separator).next();
-    let directory = !path.is_empty() && matches!(last, Some("" | "." | ".."));
     let mkdocs = !path.is_empty() && (target != real || directory) && cache.site(tree, file).mkdocs;
     let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
@@ -1185,6 +1205,12 @@ fn local(
     if anchors.partial {
         return Ok(Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, but it includes another document"
+        )));
+    }
+    if anchors.components {
+        return Ok(Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but it uses an imported component, which may show \
+             more headings"
         )));
     }
     // The page that includes such a part may have the anchor.

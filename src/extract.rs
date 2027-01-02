@@ -390,7 +390,7 @@ pub(crate) fn within(ranges: &[Range<usize>], at: usize) -> bool {
 }
 
 /// The fenced code blocks and code spans, whose tags are only shown.
-fn samples(source: &str) -> Vec<Range<usize>> {
+pub(crate) fn samples(source: &str) -> Vec<Range<usize>> {
     let (offset, body) = strip_front(source);
     let sample = |(event, range): (Event, Range<usize>)| {
         let fenced = matches!(
@@ -405,7 +405,7 @@ fn samples(source: &str) -> Vec<Range<usize>> {
 }
 
 /// The `import` and `export` statements of MDX.
-fn statements(source: &str) -> Vec<Range<usize>> {
+pub(crate) fn statements(source: &str) -> Vec<Range<usize>> {
     let mut code = Vec::new();
     let (mut at, body) = strip_front(source);
     let (mut start, mut statement) = (true, false);

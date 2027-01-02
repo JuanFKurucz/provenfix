@@ -4,7 +4,7 @@
 //! literal IP hosts are checked here and host names are checked by the DNS
 //! resolver that supplies the addresses actually connected to.
 
-use crate::prove::same_host;
+use crate::prove::{MAX_URL, same_host};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode, redirect};
@@ -117,22 +117,30 @@ fn permitted(ip: IpAddr, allow_loopback: bool) -> bool {
     is_public(ip) || (allow_loopback && ip.is_loopback())
 }
 
-/// Host names the resolver refused. The HTTP client hides resolver errors, so
-/// this is how a refusal is told apart from an ordinary lookup failure.
+/// Host names the resolver refused, or did not find. The HTTP client hides
+/// resolver errors, so this is how these are told apart from other failures.
 type Refused = Arc<Mutex<HashSet<String>>>;
 
 struct GuardedResolver {
     allow_loopback: bool,
     refused: Refused,
+    not_found: Refused,
 }
 
 impl Resolve for GuardedResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let allow = self.allow_loopback;
         let refused = self.refused.clone();
+        let not_found = self.not_found.clone();
         Box::pin(async move {
-            let found: Vec<SocketAddr> =
-                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            let looked_up = tokio::net::lookup_host((name.as_str(), 0)).await;
+            let found: Vec<SocketAddr> = looked_up.into_iter().flatten().collect();
+            if found.is_empty() {
+                lock(&not_found).insert(name.as_str().to_owned());
+                return Err("no address for this name".into());
+            }
+            // A later attempt may find a name that an earlier one did not.
+            lock(&not_found).remove(name.as_str());
             // One private answer taints the name.
             if found.iter().any(|a| !permitted(a.ip(), allow)) {
                 lock(&refused).insert(name.as_str().to_owned());
@@ -152,7 +160,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum Failure {
     /// The security policy refused the URL or the address behind it.
     Blocked(&'static str),
-    /// Name resolution, connection or TLS failed.
+    /// The name of the host has no address.
+    NoSuchHost,
+    /// The host has an address, but the connection or TLS failed.
     Unreachable,
     /// No answer in time, or the exchange broke off.
     Timeout,
@@ -173,7 +183,8 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Blocked(why) => why,
-            Self::Unreachable => "cannot connect (DNS, TCP or TLS failure)",
+            Self::NoSuchHost => "cannot find the host (DNS lookup failed)",
+            Self::Unreachable => "cannot connect (TCP or TLS failure)",
             Self::Timeout => "timed out or connection broke off",
             Self::BadRedirect => "redirect loop or invalid redirect",
             Self::RateLimited => "not requested: the host is rate limiting",
@@ -289,6 +300,7 @@ pub struct Net {
     global: Semaphore,
     hosts: Mutex<HashMap<String, Arc<HostGate>>>,
     refused: Refused,
+    not_found: Refused,
     /// One answer per GitHub API path, so each repository is asked about once.
     pub(crate) api_cache: Mutex<HashMap<String, Arc<OnceCell<ApiAnswer>>>>,
 }
@@ -302,6 +314,7 @@ impl Net {
     /// a proxy would resolve names itself and bypass the address guard.
     pub fn new(options: Options) -> Result<Self, crate::Error> {
         let refused = Refused::default();
+        let not_found = Refused::default();
         let client = reqwest::Client::builder()
             .user_agent(concat!("provenfix/", env!("CARGO_PKG_VERSION")))
             .redirect(redirect::Policy::none())
@@ -312,6 +325,7 @@ impl Net {
             .dns_resolver(Arc::new(GuardedResolver {
                 allow_loopback: options.allow_loopback_for_tests,
                 refused: refused.clone(),
+                not_found: not_found.clone(),
             }))
             .build()?;
         Ok(Self {
@@ -321,6 +335,7 @@ impl Net {
             global: Semaphore::new(GLOBAL_CONCURRENCY),
             hosts: Mutex::new(HashMap::new()),
             refused,
+            not_found,
             api_cache: Mutex::default(),
         })
     }
@@ -443,7 +458,16 @@ impl Net {
                 if let Some(value) = &token {
                     request = request.header(AUTHORIZATION, value);
                 }
-                let outcome = request.send().await.map_err(|e| classify(&e));
+                let outcome = request.send().await.map_err(|e| match classify(&e) {
+                    Failure::Unreachable
+                        if url
+                            .host_str()
+                            .is_some_and(|h| lock(&self.not_found).contains(h)) =>
+                    {
+                        Failure::NoSuchHost
+                    }
+                    failure => failure,
+                });
                 // Counted before the next request gets its turn.
                 match &outcome {
                     Ok(response) => {
@@ -488,7 +512,9 @@ impl Net {
                 Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
                     Some(retry_after(r).unwrap_or_default())
                 }
-                Err(Failure::Timeout | Failure::Unreachable) => Some(Duration::ZERO),
+                Err(Failure::Timeout | Failure::NoSuchHost | Failure::Unreachable) => {
+                    Some(Duration::ZERO)
+                }
                 _ => None,
             };
             match wait {
@@ -551,6 +577,7 @@ impl Net {
             let to = response
                 .headers()
                 .get(LOCATION)
+                .filter(|v| v.len() <= MAX_URL)
                 .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
                 .and_then(|v| url.join(v).ok())
                 .ok_or(Failure::BadRedirect)?;

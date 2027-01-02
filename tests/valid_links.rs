@@ -1480,3 +1480,173 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
         );
     }
 }
+
+/// A component from another file may show headings that the page does not have
+/// in its own text.
+#[tokio::test]
+async fn an_anchor_is_unverified_where_an_imported_component_may_bring_it() {
+    let links = "## Set up\n\n[a](#missing)\n[b](#Set_up)\n";
+    for (imports, shown) in [
+        ("import Api from '@site/src/components/Api';", "<Api />"),
+        ("import {One, Two as Api} from './parts';", "<Api/>"),
+        (
+            "import {\n  Api,\n} from './parts';",
+            "<Api\n  id-of=\"x\"\n/>",
+        ),
+        (
+            "import * as Lib from './lib';",
+            "<Lib.Item data={[1, 2]} />",
+        ),
+        (
+            "import Tabs from '@theme/Tabs';\nimport Api from './Api';",
+            "<Tabs>\n<Api />\n</Tabs>",
+        ),
+    ] {
+        for name in ["a.md", "a.mdx"] {
+            let page = format!("{imports}\n\n{shown}\n\n{links}");
+            let report = scan(&[(name, &page)]).await;
+            assert_eq!(report.findings.len(), 2, "{page}{}", report.render());
+            for finding in &report.findings {
+                assert!(
+                    matches!(&finding.verdict, Verdict::Unverified(why)
+                        if why.contains("uses an imported component")),
+                    "{name}: {page}{}",
+                    report.render()
+                );
+            }
+        }
+    }
+}
+
+/// A file that `.gitignore` excludes is not in a fresh checkout, and a build may
+/// make it.
+#[tokio::test]
+async fn a_missing_file_that_gitignore_excludes_is_unverified() {
+    let page = "[a](../dist/out.js)\n[b](x.gen.md#a)\n[c](api/ref.md)\n[d](../dist/)\n\
+                [e](missing.md)\n[f](keep.gen.md)\n[g](scratch.md)\n";
+    let rules = [
+        (".gitignore", "dist/\n*.gen.md\n!keep.gen.md\n"),
+        ("docs/.gitignore", "api/\n"),
+        // A rule for search tools, not for what is built.
+        (".ignore", "scratch.md\n"),
+        ("docs/a.md", page),
+    ];
+    let mut files = rules.to_vec();
+    files.push((".git/HEAD", ""));
+    let report = scan(&files).await;
+    let text = report.render();
+    for (line, unverified) in [true, true, true, true, false, false, false]
+        .into_iter()
+        .enumerate()
+    {
+        let finding = &report.findings[line];
+        assert_eq!(finding.line, line + 1, "{text}");
+        match &finding.verdict {
+            Verdict::Unverified(why) => {
+                assert!(unverified && why.contains(".gitignore excludes"), "{text}");
+            }
+            Verdict::Broken(_) => assert!(!unverified, "{text}"),
+            _ => panic!("{text}"),
+        }
+    }
+    // Without a repository, Git has no rules.
+    let report = scan(&rules).await;
+    assert_eq!(report.findings.len(), 7, "{}", report.render());
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| matches!(f.verdict, Verdict::Broken(_))),
+        "{}",
+        report.render()
+    );
+}
+
+#[tokio::test]
+async fn an_ignore_file_over_2_mib_is_not_used_and_is_listed() {
+    let rules = format!("dist/\n#{}\n", "x".repeat(2 * 1024 * 1024));
+    let report = scan(&[
+        (".git/HEAD", ""),
+        (".gitignore", &rules),
+        ("a.md", "[a](dist/out.js)\n"),
+    ])
+    .await;
+    let text = report.render();
+    assert!(
+        matches!(report.findings[0].verdict, Verdict::Broken(_)),
+        "{text}"
+    );
+    assert!(
+        text.contains("SKIPPED .gitignore\n  larger than 2 MiB"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn an_import_that_brings_no_headings_hides_no_broken_anchor() {
+    for before in [
+        "import './style.css';",
+        "import styles from './page.module.css';\n\n<div className={styles.x}>x</div>",
+        "import Logo from './logo.svg';\n\n<Logo />",
+        "import Tabs from '@theme/Tabs';\nimport TabItem from '@theme/TabItem';\n\n\
+         <Tabs>\n<TabItem value=\"a\">A</TabItem>\n</Tabs>",
+        "import {Card, Aside} from '@astrojs/starlight/components';\n\n<Card>x</Card>",
+        "import Api from './Api';\n\nNot shown: `<Api />`.\n\n```jsx\n<Api />\n```",
+        "import Api from './Api';\n\n<ApiList />",
+        "```js\nimport Api from './Api';\n```\n\n<Api />",
+    ] {
+        for name in ["a.md", "a.mdx"] {
+            let page = format!("{before}\n\n[a](#missing)\n");
+            let (found, _) = outcome(name, &page).await;
+            assert_eq!(found.len(), 1, "{name}: {page}{found:?}");
+            assert!(found[0].starts_with("BROKEN "), "{name}: {page}{found:?}");
+        }
+    }
+    let page = "import Api from './Api';\n\n{/* <Api /> */}\n\n[a](#missing)\n";
+    let (found, _) = outcome("a.mdx", page).await;
+    assert_eq!(found, ["BROKEN 5 #missing"]);
+}
+
+#[tokio::test]
+async fn only_numbers_after_l_name_lines_of_a_file() {
+    let page = "## L2 cache\n\n[a](#L2)\n[b](#L2-L8)\n[c](#L2-cache)\n[d](#L2-missing)\n\
+                [e](#L2missing)\n[f](#L1-not-an-anchor)\n";
+    // `#L2-cache` differs from the heading in case only, so it is not edited.
+    let expected = [
+        "UNCERTAIN 5 #L2-cache",
+        "BROKEN 6 #L2-missing",
+        "BROKEN 7 #L2missing",
+        "BROKEN 8 #L1-not-an-anchor",
+    ];
+    assert_unedited("a.md", page, &expected).await;
+}
+
+#[tokio::test]
+async fn an_anchor_keeps_its_emoji_selector_and_combining_accent() {
+    let page = "## \u{26a0}\u{fe0f} Warning\n\n## Cafe\u{301} menu\n\n## Set up\n\n\
+                [a](#%EF%B8%8F-warning)\n[b](#cafe%CC%81-menu)\n[c](#Set_up)\n";
+    let report = scan(&[("a.md", page)]).await;
+    assert_eq!(report.findings.len(), 1, "{}", report.render());
+    let changes = fix::changes(&report);
+    assert_eq!(changes[0].after, page.replace("#Set_up", "#set-up"));
+}
+
+/// A heading does not prove that an image loads, and nobody follows a definition
+/// that no link uses.
+#[tokio::test]
+async fn an_anchor_repairs_links_but_no_image_or_unused_definition() {
+    let page = "# Getting Started\n\n![image](#Getting_Started)\n\n[go](#Getting_Started)\n\n\
+                [guide][used]\n\n[used]: #Getting_Started\n\n[unused]: #Getting_Started\n";
+    let (found, _) = outcome("a.md", page).await;
+    let expected = [
+        "BROKEN 3 #Getting_Started",
+        "FIX 5 #Getting_Started",
+        "FIX 9 #Getting_Started",
+    ];
+    assert_eq!(found, expected);
+    let report = scan(&[("a.md", page)]).await;
+    let repaired = page
+        .replace("[go](#Getting_Started)", "[go](#getting-started)")
+        .replace("[used]: #Getting_Started", "[used]: #getting-started");
+    assert_eq!(fix::changes(&report)[0].after, repaired);
+}

@@ -6,16 +6,20 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
+fn git() -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "safe.bareRepository=explicit"]);
+    cmd
+}
+
 pub(super) fn install(incoming: bool, quality: bool) -> Result<ExitCode, Error> {
-    let inside = Command::new("git")
+    let inside = git()
         .args(["rev-parse", "--is-inside-work-tree"])
         .output()?;
     if !inside.status.success() || !inside.stdout.starts_with(b"true") {
         return Err("run install-hook inside a Git working tree".into());
     }
-    let custom = Command::new("git")
-        .args(["config", "--get", "core.hooksPath"])
-        .output()?;
+    let custom = git().args(["config", "--get", "core.hooksPath"]).output()?;
     match custom.status.code() {
         Some(1) => {}
         Some(0) => {
@@ -23,7 +27,7 @@ pub(super) fn install(incoming: bool, quality: bool) -> Result<ExitCode, Error> 
         }
         _ => return Err("could not check Git hook configuration".into()),
     }
-    let result = Command::new("git")
+    let result = git()
         .args(["rev-parse", "--git-path", "hooks/pre-commit"])
         .output()?;
     if !result.status.success() {

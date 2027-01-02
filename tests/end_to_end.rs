@@ -66,6 +66,9 @@ async fn permanent_redirects() {
     reply(&s, "/standard/2030", ok()).await;
     reply(&s, "/guide/x", moved(301, "/en/")).await;
     reply(&s, "/en/", ok()).await;
+    reply(&s, "/store/item", moved(301, "/store/detail")).await;
+    let untitled = ResponseTemplate::new(200).set_body_string("<title></title>");
+    reply(&s, "/store/detail", untitled).await;
     reply(&s, "/temp", moved(302, "/new.html")).await;
     reply(&s, "/mixed", moved(301, "/temp")).await;
     reply(&s, "/to-root", moved(301, "/")).await;
@@ -102,6 +105,7 @@ async fn permanent_redirects() {
         "/old",
         "/standard/1619",
         "/guide/x",
+        "/store/item",
     ] {
         let verdict = check_one(options(), &format!("{base}{refused}")).await;
         assert!(
@@ -662,8 +666,11 @@ async fn a_redirect_without_a_usable_target_is_unverified() {
     let s = MockServer::start().await;
     reply(&s, "/none", ResponseTemplate::new(301)).await;
     reply(&s, "/bad", moved(301, "http://[")).await;
+    // Longer than any address that can be written into a document.
+    let long = format!("{}/{}", s.uri(), "a".repeat(2048));
+    reply(&s, "/long", moved(301, &long)).await;
     let net = Net::new(options()).unwrap();
-    for path in ["/none", "/bad"] {
+    for path in ["/none", "/bad", "/long"] {
         let link = format!("{}{path}", s.uri());
         let failure = net.probe(&Url::parse(&link).unwrap()).await.unwrap_err();
         assert_eq!(failure, Failure::BadRedirect, "{path}");
@@ -2207,7 +2214,11 @@ async fn long_lines_of_signs_are_read_in_linear_time() {
     let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
     let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
     let folders = format!("[x]({}b)\n", "a/".repeat(500_000));
-    for text in [signs, tags, folders] {
+    // Many imported names, and many tags that are only in code.
+    let names: String = (0..100_000).map(|i| format!("N{i}, ")).collect();
+    let samples = "`<N1 />` ".repeat(50_000);
+    let imports = format!("import {{{names}}} from './x';\n\n{samples}\n\n[x](#gone)\n");
+    for text in [signs, tags, folders, imports] {
         let dir = tree(&[("a.md", &text)]);
         let start = std::time::Instant::now();
         run(dir.path(), options()).await.unwrap();

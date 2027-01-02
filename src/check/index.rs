@@ -2,15 +2,18 @@
 
 use super::{MARKDOWN, MAX_DOCUMENT, Place, has_extension, is_document};
 use crate::Error;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::rc::Rc;
 
 fn git() -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "safe.bareRepository=explicit"])
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
         .stdin(Stdio::null());
@@ -129,6 +132,10 @@ pub(super) struct Index {
     /// Symbolic links and submodules.
     others: HashSet<PathBuf>,
     reader: RefCell<Option<Batch>>,
+    /// Files and folders of HEAD that are not here, so no build makes them.
+    gone: HashSet<PathBuf>,
+    /// The staged rules of each folder, so that each is read once.
+    rules: RefCell<HashMap<PathBuf, Option<Rc<Gitignore>>>>,
 }
 
 impl Index {
@@ -199,6 +206,8 @@ impl Index {
             directories,
             others,
             reader: RefCell::default(),
+            gone: HashSet::new(),
+            rules: RefCell::default(),
         })
     }
 
@@ -224,6 +233,56 @@ impl Index {
         changed.sort();
         unchanged.sort();
         (changed, unchanged)
+    }
+
+    /// Remembers what this snapshot no longer has.
+    pub(super) fn compare_with(&mut self, old: &Self) {
+        let files = old.files.keys().filter(|p| !self.files.contains_key(*p));
+        let folders = old.directories.difference(&self.directories);
+        self.gone = files.chain(folders).cloned().collect();
+    }
+
+    /// Whether a staged `.gitignore` excludes `path` or a folder that holds it.
+    pub(super) fn git_ignores(&self, path: &Path, is_folder: bool) -> bool {
+        if self.gone.contains(path) {
+            return false;
+        }
+        // From the path itself up to the top, which is the empty path.
+        let parts: Vec<_> = path.ancestors().collect();
+        let mut rules = Vec::new();
+        for (depth, pair) in parts.windows(2).rev().enumerate() {
+            let (part, folder) = (pair[0], pair[1]);
+            let file = folder.join(".gitignore");
+            if self.is_file(&file) {
+                let mut kept = self.rules.borrow_mut();
+                let read = kept
+                    .entry(file)
+                    .or_insert_with_key(|file| self.compile(file));
+                rules.extend(read.clone());
+            }
+            let is_folder = is_folder || depth + 2 < parts.len();
+            // The nearest rule wins.
+            let found = rules
+                .iter()
+                .rev()
+                .map(|rules: &Rc<Gitignore>| rules.matched(part, is_folder))
+                .find(|found| !found.is_none());
+            if found.is_some_and(|found| found.is_ignore()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The rules of a staged `.gitignore`, if it can be read.
+    fn compile(&self, file: &Path) -> Option<Rc<Gitignore>> {
+        let text = self.read(file).ok()?;
+        let mut builder = GitignoreBuilder::new(file.parent()?);
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            // A line that is no rule excludes nothing.
+            let _ = builder.add_line(None, line);
+        }
+        builder.build().ok().map(Rc::new)
     }
 
     pub(super) fn place(&self, path: &Path) -> Place {

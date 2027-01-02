@@ -48,7 +48,8 @@ description: "The full list of known limits of provenfix, a link checker for doc
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
-  includes or components are invisible.
+  includes or components are invisible. A missing anchor on a page that shows a
+  component imported from another file is `UNVERIFIED`.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
@@ -138,8 +139,8 @@ description: "The full list of known limits of provenfix, a link checker for doc
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
-- Name resolution failures count as broken, so a run on a machine with broken
-  DNS reports many.
+- Name resolution failures count as broken. Without a working connection, when
+  no name can be looked up, links are still listed as `BROKEN`.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
 - The full test suite runs on Linux. The Windows x86_64 CLI and native Git
