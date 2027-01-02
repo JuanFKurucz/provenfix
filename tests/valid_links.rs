@@ -674,7 +674,9 @@ async fn code_between_component_tags_is_not_read() {
         "{[x](gone.md)}",
         "{show('}', `\nTEXT\n`)}",
         // Attributes over several lines.
-        "<p\n  title=\"\nTEXT\n\"\n>a</p>",
+        "<p\n  title=\"\nTEXT\n\">a</p>",
+        // A `>` at the start of a line may be the mark of a quote.
+        "<p\n  label=\"\nTEXT\n\"\n>a</p>",
         "<p title={`\nTEXT\n`}>a</p>",
         "<p title={f('}', `\nTEXT\n`)}>a</p>",
         // Comments.
