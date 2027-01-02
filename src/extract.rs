@@ -76,6 +76,17 @@ pub fn mdx(source: &str) -> Vec<Link> {
     if has_raw_text(source) {
         confirm(&mut found, links(source, true, false));
     }
+    if let Some(between) = scan.between_tags(source) {
+        let mut more = links(&between.text, true, true);
+        more.retain_mut(|link| {
+            link.editable = false;
+            let at = link.range.clone();
+            // An address with a tag in it is not known.
+            within(&between.read, at.start) && between.text.get(at.clone()) == scan.text.get(at)
+        });
+        found.extend(more);
+        found = finish(found, 0);
+    }
     scan.code.mark(&mut found);
     found
 }
@@ -287,7 +298,7 @@ fn links(source: &str, mdx: bool, skip_raw: bool) -> Vec<Link> {
 
 /// What a site shows as code, or does not show at all, although a Markdown
 /// parser reads it as text. Links and anchors both use this answer.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Code {
     /// The `highlight` blocks of Jekyll and Hugo. A tag in a code sample of
     /// Markdown is an example here.
@@ -453,6 +464,10 @@ pub(crate) struct Scan {
     /// Text that may be a comment in an expression.
     doubt: Vec<Range<usize>>,
     pub(crate) code: Code,
+    /// Only from [`Scan::between_tags`]: the lines of HTML blocks that are surely
+    /// Markdown, and the start of the first one that is not.
+    read: Vec<Range<usize>>,
+    unread: usize,
 }
 
 impl Scan {
@@ -466,7 +481,83 @@ impl Scan {
             ids,
             doubt,
             code,
+            read: Vec::new(),
+            unread: usize::MAX,
         }
+    }
+
+    /// The same text with Markdown in place of its HTML blocks, if it has any. MDX
+    /// reads Markdown between tags, and the Markdown parser does not. From the
+    /// first block that is not certain, only the headings of the blocks are left.
+    pub(crate) fn between_tags(&self, source: &str) -> Option<Self> {
+        let (offset, body) = strip_front(&self.text);
+        let mut out = self.text.clone().into_bytes();
+        let (mut read, mut unread, mut certain) = (Vec::new(), usize::MAX, true);
+        for (event, range) in Parser::new_ext(body, body_options()).into_offset_iter() {
+            let text = &body[range.clone()];
+            if let Event::Start(Tag::Paragraph) = event {
+                // What it opens may go on after an empty line.
+                let count = |part: &str| text.matches(part).count();
+                certain &= count("{") == count("}")
+                    && count("`") % 2 == 0
+                    && count("\"") % 2 == 0
+                    && count("\"}\"") + count("'}'") == 0
+                    && count("<code") == count("</code");
+            }
+            if !matches!(event, Event::Start(Tag::HtmlBlock)) {
+                continue;
+            }
+            let mut at = range.start + offset;
+            let tags = certain.then(|| tags(text, &source.as_bytes()[at..]));
+            let tags = tags.flatten();
+            certain = tags.is_some();
+            for tag in tags.into_iter().flatten() {
+                let tag = &mut out[at + tag.start..at + tag.end];
+                let shown = tag.iter_mut().filter(|b| !b.is_ascii_whitespace());
+                shown.for_each(|b| *b = 0);
+            }
+            for line in text.split_inclusive('\n') {
+                let end = at + line.len();
+                let bytes = &mut out[at..end];
+                let marks = line.trim_start_matches([' ', '\t', '>']);
+                let level = run_length(marks.as_bytes(), b'#');
+                let heading = (1..=6).contains(&level) && marks[level..].starts_with([' ', '\t']);
+                let margin = line.len() - line.trim_start().len();
+                let indented = margin > 3 || line[..margin].contains('\t');
+                if certain && !(heading && indented) {
+                    // A line of tags ends a paragraph. Dots keep the other lines
+                    // as they are, and start no Markdown construct.
+                    let only = bytes.iter().all(|b| *b == 0 || b.is_ascii_whitespace());
+                    let filler = if only { b' ' } else { b'.' };
+                    let blank = bytes.iter_mut().filter(|b| **b == 0);
+                    blank.for_each(|b| *b = filler);
+                    read.push(at..end);
+                } else {
+                    unread = unread.min(at);
+                    if heading {
+                        // The parser takes it for code if it is indented.
+                        bytes[..line.trim_end().len()].rotate_left(margin);
+                    } else {
+                        let shown = bytes.iter_mut().filter(|b| !b.is_ascii_whitespace());
+                        shown.for_each(|b| *b = b' ');
+                    }
+                }
+                at = end;
+            }
+        }
+        (!read.is_empty() || unread < usize::MAX).then(|| Self {
+            text: String::from_utf8(out).expect("whole characters were replaced"),
+            ids: Vec::new(),
+            doubt: self.doubt.clone(),
+            code: self.code.clone(),
+            read,
+            unread,
+        })
+    }
+
+    /// Whether a heading at `at` may be no heading, or have another number.
+    pub(crate) fn is_unread(&self, at: usize) -> bool {
+        at >= self.unread && !within(&self.read, at)
     }
 
     /// Whether the text at `at` may not be on the page.
@@ -476,6 +567,52 @@ impl Scan {
 
     fn in_doubt(&self, at: usize) -> bool {
         within(&self.doubt, at)
+    }
+}
+
+/// The tags of an HTML block, if nothing in it may be code. `source` is the
+/// original text from there on, with the real names of the tags.
+fn tags(text: &str, source: &[u8]) -> Option<Vec<Range<usize>>> {
+    // In a quote, the `>` of the next line does not end a tag.
+    let uncertain = |line: &str| {
+        line.starts_with("import ")
+            || line.starts_with("export ")
+            || line.trim_start().starts_with('>')
+    };
+    if text.contains(['{', '}', '`', '~']) || text.lines().any(uncertain) {
+        return None;
+    }
+    let (mut tags, mut i) = (Vec::new(), 0);
+    while let Some(found) = text[i..].find('<') {
+        let at = i + found;
+        i = at + 1;
+        if !text[i..].starts_with(|c: char| c.is_ascii_alphabetic() || "/>!?".contains(c)) {
+            continue;
+        }
+        let code = ["code", "pre", "script", "style", "textarea", "title"];
+        if tag_name(&source[i..], &code).is_some() {
+            return None;
+        }
+        i = at + tag_end(&text.as_bytes()[at..])?;
+        tags.push(at..i);
+    }
+    Some(tags)
+}
+
+/// The length of the tag at the start of `bytes`, if its form is certain.
+fn tag_end(bytes: &[u8]) -> Option<usize> {
+    let mut i = 1;
+    loop {
+        match *bytes.get(i)? {
+            b'>' => return Some(i + 1),
+            quote @ (b'"' | b'\'') if bytes[..i].trim_ascii_end().ends_with(b"=") => {
+                i += 1 + bytes[i + 1..].iter().position(|&b| b == quote)?;
+            }
+            b if b.is_ascii_whitespace() || b.is_ascii_alphanumeric() => {}
+            b'/' | b'=' | b'-' | b'_' | b':' | b'.' | b'$' => {}
+            _ => return None,
+        }
+        i += 1;
     }
 }
 

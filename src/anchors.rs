@@ -60,11 +60,31 @@ pub struct Anchors {
 impl Anchors {
     /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
-        let mut anchors = Self::collect(&Scan::new(source, true), true, true);
+        let scan = Scan::new(source, true);
+        let mut anchors = Self::collect(&scan, true, true);
         // What was taken for a comment may be text on the page, and it may hide
         // the start of a code sample.
         anchors.confirm(Self::of(source));
+        if let Some(between) = scan.between_tags(source) {
+            anchors.accept(Self::collect(&between, true, true));
+        }
         anchors
+    }
+
+    /// Adds the anchors between tags, which are never proposed.
+    fn accept(&mut self, mut other: Self) {
+        other.rivals.retain(|(anchor, _)| !self.contains(anchor));
+        self.rivals.extend(other.rivals);
+        for (anchor, proof) in other.canonical {
+            if !self.contains(&anchor) {
+                self.hide(anchor, proof.key);
+            }
+        }
+        self.variants.extend(other.variants);
+        self.foreign.extend(other.foreign);
+        self.pandoc.extend(other.pandoc);
+        self.uncertain |= other.uncertain;
+        self.not_ascii |= other.not_ascii;
     }
 
     /// Collects heading slugs, explicit heading ids and HTML `id`/`name` values.
@@ -120,6 +140,8 @@ impl Anchors {
         };
         // What is only in code that the site shows, and is no anchor there.
         let mut code = Self::default();
+        // What may be code between tags.
+        let mut unread = Self::default();
         let mut seen: [HashMap<String, usize>; 2] = Default::default();
         // The numbers of repeated headings where the tags mean nothing.
         let mut together = HashMap::new();
@@ -142,6 +164,8 @@ impl Anchors {
             let [on_page, in_code] = &mut seen;
             let (anchors, seen) = if scan.code.has_block(&(range.start + bom..range.end + bom)) {
                 (&mut code, in_code)
+            } else if scan.is_unread(range.start + bom) {
+                (&mut unread, on_page)
             } else {
                 (&mut page, on_page)
             };
@@ -232,6 +256,10 @@ impl Anchors {
             let more = plain.into_iter().filter(|anchor| !page.contains(anchor));
             let more: Vec<_> = more.map(|anchor| (anchor.clone(), key(&anchor))).collect();
             page.rivals.extend(more);
+        }
+        for anchor in unread.canonical.into_keys().chain(unread.variants) {
+            let key = key(&anchor);
+            page.rivals.insert((anchor, key));
         }
         page.unreadable |= code.unreadable;
         page.rivals.extend(code.rivals);
