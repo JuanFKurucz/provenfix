@@ -22,7 +22,8 @@ Documentation is untrusted input, and so is every server it links to.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
   A port of a host that leaves ten requests in a row without an answer gets no new one,
   unless a request already sent is answered after all. A host that answers 429 ten times
-  in a row is paused, for an hour at most. Requests that are under way then, up to seven,
+  in a row is paused, for an hour at most. A host that has given no other answer is paused
+  as soon as one link has used its retries. Requests that are under way then, up to seven,
   are not stopped. The links that this leaves unchecked are `UNVERIFIED`. When only
   `https` does not answer, `http` links are still checked, and a `NOTE` names those whose
   `https` address was not asked for because of this.
