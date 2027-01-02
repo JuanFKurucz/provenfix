@@ -104,8 +104,71 @@ pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let (changed, unchanged) = current.documents(&previous);
     let tree = Tree::Index(Box::new(current));
     let before = Tree::Index(Box::new(previous));
-    let report = scan(&tree, changed, allow, None, Some((&before, unchanged)))?;
+    let mut report = scan(&tree, changed, allow, None, Some((&before, unchanged)))?;
+    // After `scan`, which reads the evidence of a missing file as it is.
+    name_moves(&mut report, &tree, &before);
     Ok(finish(report))
+}
+
+/// Adds to a link to a missing file where Git shows that its content went.
+fn name_moves(report: &mut Report, tree: &Tree<'_>, before: &Tree<'_>) {
+    let (Tree::Index(now), Tree::Index(old)) = (tree, before) else {
+        return;
+    };
+    let missing = |v: &Verdict| matches!(v, Verdict::Broken(why) if why == NO_FILE);
+    if !report.findings.iter().any(|f| missing(&f.verdict)) {
+        return;
+    }
+    let moves = now.moves(old);
+    // One read for each moved file, however many links lead to it.
+    let mut blank = HashMap::new();
+    for finding in &mut report.findings {
+        // A page that moved too may have meant another file by the same link.
+        if !missing(&finding.verdict) || !old.is_file(&finding.file) {
+            continue;
+        }
+        let path = finding.url.split(['#', '?']).next().unwrap_or_default();
+        let Ok(path) = percent_decode_str(path).decode_utf8() else {
+            continue;
+        };
+        let folder = finding.file.parent().unwrap_or(Path::new(""));
+        let Some(target) = join_inside(Path::new(""), folder, &path) else {
+            continue;
+        };
+        let Some((&was, &(new, oid))) = moves.get_key_value(target.as_path()) else {
+            continue;
+        };
+        // Many files are empty or hold only space, so a match says nothing.
+        // A file that is not text, or is too large to read, is neither.
+        let blank = blank
+            .entry(new)
+            .or_insert_with(|| now.read(new).is_ok_and(|text| text.trim().is_empty()));
+        if *blank {
+            continue;
+        }
+        let Some(relative) = relative_path(folder, new) else {
+            continue;
+        };
+        finding.verdict = Verdict::Broken(format!(
+            "{NO_FILE}; the same content is now at {relative} (Git blob {} of {} in the last \
+             commit)",
+            oid.get(..12).unwrap_or(oid),
+            was.to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        ));
+    }
+}
+
+/// `file` as seen from `folder`, both below the top of the repository.
+fn relative_path(folder: &Path, file: &Path) -> Option<String> {
+    let from: Vec<_> = folder.components().collect();
+    let to: Vec<_> = file.components().collect();
+    let same = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut parts = vec![".."; from.len() - same];
+    for part in &to[same..] {
+        parts.push(part.as_os_str().to_str()?);
+    }
+    Some(parts.join("/"))
 }
 
 /// Explain coverage for a staged report using one additional read-only Git query.
