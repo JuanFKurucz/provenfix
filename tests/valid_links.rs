@@ -1347,3 +1347,47 @@ async fn a_link_that_shows_the_old_address_keeps_its_destination() {
         );
     }
 }
+
+#[tokio::test]
+async fn only_numbers_after_l_name_lines_of_a_file() {
+    let page = "## L2 cache\n\n[a](#L2)\n[b](#L2-L8)\n[c](#L2-cache)\n[d](#L2-missing)\n\
+                [e](#L2missing)\n[f](#L1-not-an-anchor)\n";
+    // `#L2-cache` differs from the heading in case only, so it is not edited.
+    let expected = [
+        "UNCERTAIN 5 #L2-cache",
+        "BROKEN 6 #L2-missing",
+        "BROKEN 7 #L2missing",
+        "BROKEN 8 #L1-not-an-anchor",
+    ];
+    assert_unedited("a.md", page, &expected).await;
+}
+
+#[tokio::test]
+async fn an_anchor_keeps_its_emoji_selector_and_combining_accent() {
+    let page = "## \u{26a0}\u{fe0f} Warning\n\n## Cafe\u{301} menu\n\n## Set up\n\n\
+                [a](#%EF%B8%8F-warning)\n[b](#cafe%CC%81-menu)\n[c](#Set_up)\n";
+    let report = scan(&[("a.md", page)]).await;
+    assert_eq!(report.findings.len(), 1, "{}", report.render());
+    let changes = fix::changes(&report);
+    assert_eq!(changes[0].after, page.replace("#Set_up", "#set-up"));
+}
+
+/// A heading does not prove that an image loads, and nobody follows a definition
+/// that no link uses.
+#[tokio::test]
+async fn an_anchor_repairs_links_but_no_image_or_unused_definition() {
+    let page = "# Getting Started\n\n![image](#Getting_Started)\n\n[go](#Getting_Started)\n\n\
+                [guide][used]\n\n[used]: #Getting_Started\n\n[unused]: #Getting_Started\n";
+    let (found, _) = outcome("a.md", page).await;
+    let expected = [
+        "BROKEN 3 #Getting_Started",
+        "FIX 5 #Getting_Started",
+        "FIX 9 #Getting_Started",
+    ];
+    assert_eq!(found, expected);
+    let report = scan(&[("a.md", page)]).await;
+    let repaired = page
+        .replace("[go](#Getting_Started)", "[go](#getting-started)")
+        .replace("[used]: #Getting_Started", "[used]: #getting-started");
+    assert_eq!(fix::changes(&report)[0].after, repaired);
+}

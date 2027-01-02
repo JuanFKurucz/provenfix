@@ -66,6 +66,9 @@ async fn permanent_redirects() {
     reply(&s, "/standard/2030", ok()).await;
     reply(&s, "/guide/x", moved(301, "/en/")).await;
     reply(&s, "/en/", ok()).await;
+    reply(&s, "/store/item", moved(301, "/store/detail")).await;
+    let untitled = ResponseTemplate::new(200).set_body_string("<title></title>");
+    reply(&s, "/store/detail", untitled).await;
     reply(&s, "/temp", moved(302, "/new.html")).await;
     reply(&s, "/mixed", moved(301, "/temp")).await;
     reply(&s, "/to-root", moved(301, "/")).await;
@@ -102,6 +105,7 @@ async fn permanent_redirects() {
         "/old",
         "/standard/1619",
         "/guide/x",
+        "/store/item",
     ] {
         let verdict = check_one(options(), &format!("{base}{refused}")).await;
         assert!(
