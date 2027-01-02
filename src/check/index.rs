@@ -235,6 +235,29 @@ impl Index {
         (changed, unchanged)
     }
 
+    /// Files of `old` that are gone and whose content is now in exactly one new
+    /// file, with the new path and the blob id. Content that any other file has
+    /// in either snapshot proves nothing.
+    pub(super) fn moves<'a>(&'a self, old: &'a Self) -> HashMap<&'a Path, (&'a Path, &'a str)> {
+        let by_blob = |index: &'a Self| {
+            let mut blobs: HashMap<&str, Vec<&Path>> = HashMap::new();
+            for (path, (oid, _)) in &index.files {
+                blobs.entry(oid).or_default().push(path);
+            }
+            blobs
+        };
+        let now = by_blob(self);
+        by_blob(old)
+            .into_iter()
+            .filter_map(|(oid, was)| match (&was[..], now.get(oid)?.as_slice()) {
+                (&[was], &[new]) if !self.is_file(was) && !old.is_file(new) => {
+                    Some((was, (new, oid)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Remembers what this snapshot no longer has.
     pub(super) fn compare_with(&mut self, old: &Self) {
         let files = old.files.keys().filter(|p| !self.files.contains_key(*p));

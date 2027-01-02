@@ -676,3 +676,91 @@ fn an_uncertain_repair_of_an_unchanged_page_is_listed() {
     assert!(text.contains("(1 uncertain repairs)"), "{text}");
     repo.check(3, &["--strict"]);
 }
+
+#[test]
+fn incoming_names_the_new_path_of_a_file_moved_without_a_change() {
+    let repo = Repo::new();
+    repo.write("docs/start.md", "[guide](guide.md#intro)\n");
+    repo.write("index.md", "[guide](docs/guide.md)\n");
+    repo.write("api/deep/page.md", "[guide](../../docs/guide.md)\n");
+    repo.write("edited.md", "[guide](docs/guide.md)\n");
+    repo.write("docs/guide.md", "# Intro\n");
+    repo.commit();
+    let blob = String::from_utf8(repo.git(&["rev-parse", "HEAD:docs/guide.md"])).unwrap();
+    let blob = &blob[..12];
+    fs::create_dir(repo.0.path().join("docs/new`er")).unwrap();
+    repo.git(&["mv", "docs/guide.md", "docs/new`er/moved.md"]);
+    repo.write("edited.md", "[guide](docs/guide.md)\n\nMore.\n");
+    repo.git(&["add", "edited.md"]);
+    let before = repo.git(&["write-tree"]);
+    let text = repo.check(1, &[]);
+    for (page, url, new) in [
+        ("docs/start.md", "guide.md#intro", "new'er/moved.md"),
+        ("index.md", "docs/guide.md", "docs/new'er/moved.md"),
+        (
+            "api/deep/page.md",
+            "../../docs/guide.md",
+            "../../docs/new'er/moved.md",
+        ),
+        ("edited.md", "docs/guide.md", "docs/new'er/moved.md"),
+    ] {
+        let finding = format!(
+            "BROKEN {page}:1\n  {url}\n  file not found; the same content is now at {new} \
+             (Git blob {blob} of docs/guide.md in the last commit)\n"
+        );
+        assert!(text.contains(&finding), "{text}");
+    }
+    assert!(text.contains("0 fixable, 4 broken"), "{text}");
+    assert_eq!(before, repo.git(&["write-tree"]));
+}
+
+#[test]
+fn incoming_names_no_new_path_without_proof() {
+    // The old content, then what is staged in place of docs/guide.md.
+    type Stage = fn(&Repo);
+    let moved: Stage = |repo| {
+        repo.git(&["mv", "docs/guide.md", "docs/moved.md"]);
+    };
+    let cases: [(&str, &str, Stage); 7] = [
+        ("two new files", "# Intro\n", |repo| {
+            repo.git(&["mv", "docs/guide.md", "docs/moved.md"]);
+            repo.write("docs/copy.md", "# Intro\n");
+            repo.git(&["add", "docs/copy.md"]);
+        }),
+        ("changed content", "# Intro\n", |repo| {
+            repo.git(&["mv", "docs/guide.md", "docs/moved.md"]);
+            repo.write("docs/moved.md", "# Intro\nMore.\n");
+            repo.git(&["add", "docs/moved.md"]);
+        }),
+        ("empty", "", moved),
+        ("only space", "\n", moved),
+        ("content that another file has", "# Same\n", moved),
+        ("symlink", "# Intro\n", |repo| {
+            stage_other(repo, "120000");
+        }),
+        ("submodule", "# Intro\n", |repo| {
+            stage_other(repo, "160000");
+        }),
+    ];
+    for (case, content, stage) in cases {
+        let repo = Repo::new();
+        repo.write("docs/start.md", "[guide](guide.md)\n");
+        repo.write("docs/guide.md", content);
+        repo.write("same.md", "# Same\n");
+        repo.commit();
+        stage(&repo);
+        let text = repo.check(1, &[]);
+        assert!(
+            text.contains("BROKEN docs/start.md:1\n  guide.md\n  file not found\n"),
+            "{case}: {text}"
+        );
+    }
+}
+
+/// Moves docs/guide.md to an index entry that is not a regular file.
+fn stage_other(repo: &Repo, mode: &str) {
+    let blob = String::from_utf8(repo.git(&["rev-parse", "HEAD:docs/guide.md"])).unwrap();
+    let entry = format!("{mode},{},docs/moved.md", blob.trim());
+    repo.git(&["rm", "-q", "docs/guide.md"]);
+    repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
+}

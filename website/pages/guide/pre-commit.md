@@ -28,7 +28,7 @@ The hook reads the staged files, not the ones in your folder. A correction that 
 
 ## Links that your change breaks
 
-If you delete a file or change a heading, a page that you did not touch may link to it. With `--incoming`, provenfix also reads the Markdown pages that did not change, and reports the links that worked in the last commit and do not work now. Links that were already broken are left out. It takes longer in a large repository.
+If you delete a file or change a heading, a page that you did not touch may link to it. With `--incoming`, provenfix also reads the Markdown pages that did not change, and reports the links that worked in the last commit and do not work now. Links that were already broken are left out. If you moved a file without changing it, and no other file has the same content, a broken link to it also shows the new path. It takes longer in a large repository.
 
 ## You already have a hook
 
