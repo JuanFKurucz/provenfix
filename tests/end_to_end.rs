@@ -737,6 +737,27 @@ async fn redirects_into_private_space_are_blocked() {
 }
 
 #[tokio::test]
+async fn a_missing_github_name_gets_a_hint_and_stays_broken() {
+    let (web, api) = (MockServer::start().await, MockServer::start().await);
+    let options = Options {
+        github_web: Url::parse(&web.uri()).unwrap(),
+        github_api: Url::parse(&api.uri()).unwrap(),
+        ..options()
+    };
+    for (path, hint) in [("old-name", true), ("old-name/", true), ("a/b/c", false)] {
+        let verdict = check_one(options.clone(), &format!("{}/{path}", web.uri())).await;
+        let Verdict::Broken(why) = &verdict else {
+            panic!("{verdict:?}");
+        };
+        assert_eq!(why.contains("the name may have changed"), hint, "{why}");
+    }
+    // Another site says nothing about GitHub names.
+    let other = MockServer::start().await;
+    let verdict = check_one(options, &format!("{}/old-name", other.uri())).await;
+    assert!(matches!(&verdict, Verdict::Broken(why) if !why.contains("GitHub")));
+}
+
+#[tokio::test]
 async fn github_rename_requires_the_path_as_requested() {
     let (web, api) = (MockServer::start().await, MockServer::start().await);
     let renamed = ResponseTemplate::new(200)
@@ -958,7 +979,10 @@ async fn tls_page(body: &'static str) -> Chain {
     let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
     let cert = key.cert.der().clone();
     let private = rustls::pki_types::PrivatePkcs8KeyDer::from(key.signing_key.serialize_der());
-    let config = rustls::ServerConfig::builder()
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], private.into())
         .unwrap();
@@ -1057,6 +1081,90 @@ async fn local_links_and_minimal_edits() {
     // `#INSTALL` differs in upper case only, and some sites keep that.
     let expected = readme.replace("#Getting_Started", "#getting-started");
     assert_eq!(after, expected);
+}
+
+#[tokio::test]
+async fn only_the_project_guide_gets_a_patch() {
+    let protected = [
+        "LICENSE.md",
+        "COPYING.md",
+        "Unlicense.markdown",
+        "NOTICES.md",
+        "docs/Third-Party-Notices.mdx",
+        "third_party_licenses.md",
+        "ThirdPartyNotices.md",
+        "license-guide.md",
+        "vendor/guide.md",
+        "node_modules/guide.md",
+        "docs/third_party/lib/guide.md",
+        "third-party/guide.md",
+        "docs/LiCeNcE-en.markdown",
+        "docs/notice.fr.md",
+        "docs/COPYING_extra.md",
+        "docs/Vendor/guide.md",
+    ];
+    let mut files = protected.map(|name| (name, OWN)).to_vec();
+    files.push(("docs/notices-guide.md", OWN));
+    let dir = tree(&files);
+    let report = run(dir.path(), options()).await.unwrap();
+    let text = report.render();
+    assert_eq!(report.files, files.len());
+    assert!(text.contains("1 fixable, 16 broken"), "{text}");
+    for file in protected {
+        assert!(text.contains(&format!("BROKEN {file}:2")), "{text}");
+    }
+    assert_eq!(text.matches("should be #one-two").count(), protected.len());
+    assert!(text.contains("protected license or notice file"), "{text}");
+    assert!(text.contains("protected third-party folder"), "{text}");
+    let changes = fix::changes(&report);
+    assert_eq!(changes.len(), 1);
+    assert!(fix::diff(&changes).contains("+++ b/docs/notices-guide.md"));
+    fix::write(dir.path(), &changes).unwrap();
+    for file in protected {
+        assert_eq!(
+            fs::read(dir.path().join(file)).unwrap(),
+            OWN.as_bytes(),
+            "{file}"
+        );
+    }
+    let after = fs::read_to_string(dir.path().join("docs/notices-guide.md")).unwrap();
+    assert_eq!(after, OWN.replace("#One_Two", "#one-two"));
+}
+
+#[tokio::test]
+async fn a_web_repair_in_a_protected_document_is_a_note() {
+    let server = MockServer::start().await;
+    reply(&server, "/guide", moved(301, "/guide/")).await;
+    reply(&server, "/guide/", ok()).await;
+    let url = format!("{}/guide", server.uri());
+    let page = format!(".. _guide: {url}\n");
+    let dir = tree(&[("NOTICE.rst", &page)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let text = report.render();
+    assert!(text.contains("NOTE NOTICE.rst:1"), "{text}");
+    assert!(text.contains(&format!("should be {url}/")), "{text}");
+    assert!(text.contains("301") && text.contains("protected"), "{text}");
+    assert!(!report.has_problems());
+    assert!(fix::changes(&report).is_empty());
+}
+
+#[tokio::test]
+async fn protection_uses_whole_names_below_the_scan_root() {
+    let dir = tree(&[
+        ("vendor/repo/LICENSE.md", HEADING),
+        ("vendor/repo/licenses.md", "[x](LICENSE.md#One_Two)\n"),
+        ("vendor/repo/vendor-tools/NOTICE-.md", OWN),
+        ("vendor/repo/NOTICE/guide.md", OWN),
+        ("vendor/repo/lib/vendor/guide.md", OWN),
+    ]);
+    let root = dir.path().join("vendor/repo");
+    let report = run(&root, options()).await.unwrap();
+    let text = report.render();
+    assert!(text.contains("BROKEN lib/vendor/guide.md"), "{text}");
+    assert!(text.contains("3 fixable, 1 broken"), "{text}");
+    fix::write(&root, &fix::changes(&report)).unwrap();
+    let after = fs::read_to_string(root.join("licenses.md")).unwrap();
+    assert_eq!(after, "[x](LICENSE.md#one-two)\n");
 }
 
 #[tokio::test]
@@ -1229,6 +1337,26 @@ async fn writing_refuses_a_file_that_changed() {
 
 const HEADING: &str = "# One Two\n";
 const OWN: &str = "# One Two\n[x](#One_Two)\n";
+
+#[tokio::test]
+async fn a_caller_cannot_redirect_a_write_to_a_protected_file() {
+    let dir = tree(&[("a.md", OWN), ("b.md", OWN)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    fs::create_dir(dir.path().join("vendor")).unwrap();
+    for file in ["LICENSE.md", "vendor/guide.md"] {
+        fs::write(dir.path().join(file), OWN).unwrap();
+        let mut changes = fix::changes(&report);
+        changes[1].file = std::path::Path::new(file);
+        let why = fix::write(dir.path(), &changes).unwrap_err().to_string();
+        assert!(
+            why.contains("protected") && why.contains("nothing written"),
+            "{why}"
+        );
+        for name in ["a.md", "b.md", file] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), OWN);
+        }
+    }
+}
 
 #[tokio::test]
 async fn one_changed_file_stops_every_write() {

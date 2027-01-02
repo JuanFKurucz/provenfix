@@ -2,7 +2,7 @@
 //! byte order marks and everything else stay as they were.
 
 use crate::check::{Cache, still_proven};
-use crate::files::follows_no_link;
+use crate::files::{follows_no_link, protection};
 use crate::report::clean;
 use crate::{Error, Report, Verdict};
 use similar::TextDiff;
@@ -114,7 +114,7 @@ fn diff_path(prefix: &str, path: &Path) -> String {
 }
 
 /// Writes the changes below `root`. Refuses, before writing anything, if a
-/// local link would not get the same repair now, because its target changed, or
+/// document is protected, if a local link would no longer get the same repair, or
 /// if a file is no longer the regular file that was scanned or cannot be
 /// written. Each document is replaced as a whole. One that changes or fails at
 /// the last moment stays as it is, and the error names the files.
@@ -123,6 +123,16 @@ pub fn write(root: &Path, changes: &[Change<'_>]) -> Result<(), Error> {
     let mut cache = Cache::default();
     for change in changes {
         let path = root.join(change.file);
+        let relative = path
+            .strip_prefix(&root)
+            .map_err(|_| changed(change.file, ""))?;
+        if let Some(why) = protection(relative) {
+            return Err(clean(&format!(
+                "{}: {why}; nothing written",
+                change.file.display()
+            ))
+            .into());
+        }
         for (url, new) in &change.fixes {
             if !still_proven(&root, &path, url, new, &mut cache) {
                 return Err(changed(change.file, &format!(": the target of {url}")));
@@ -158,7 +168,10 @@ fn unchanged(root: &Path, change: &Change<'_>) -> bool {
     let path = root.join(change.file);
     follows_no_link(root, &path)
         && path.is_file()
-        && path.canonicalize().is_ok_and(|p| p.starts_with(root))
+        && path.canonicalize().is_ok_and(|p| {
+            p.strip_prefix(root)
+                .is_ok_and(|file| protection(file).is_none())
+        })
         && fs::read(&path).is_ok_and(|now| now == change.before.as_bytes())
 }
 

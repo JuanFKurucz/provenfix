@@ -50,6 +50,8 @@ pub struct Finding {
 pub struct Report {
     /// Documents scanned.
     pub files: usize,
+    /// The working tree contained no matching documents, even skipped ones.
+    pub no_documents: bool,
     /// Links found in them.
     pub links: usize,
     /// Distinct external URLs found, checked unless the run was cut short.
@@ -84,6 +86,15 @@ pub(crate) fn clean(text: &str) -> String {
     text.chars().map(show).collect()
 }
 
+/// A path with `/` between folders. On Unix a backslash is part of the name.
+fn file_label(file: &std::path::Path) -> String {
+    clean(
+        &file
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/"),
+    )
+}
+
 /// A diff for people, with `?` for the signs that a terminal does not show.
 pub fn readable(diff: &str) -> String {
     let show = |c| {
@@ -105,8 +116,11 @@ impl Report {
             .any(|f| matches!(f.verdict, Verdict::Fix { .. } | Verdict::Broken(_)))
     }
 
-    /// Summarizes skipped documents and inconclusive or blocked checks, if any.
+    /// Explains missing documents, skipped files and inconclusive or blocked checks.
     pub fn incomplete(&self) -> Option<String> {
+        if self.no_documents && self.skipped.is_empty() {
+            return Some("no documents found".to_owned());
+        }
         let mut unverified = 0;
         let mut blocked = 0;
         for finding in &self.findings {
@@ -120,6 +134,9 @@ impl Report {
         let mut why = format!("{unverified} unverified, {blocked} blocked, {skipped} skipped");
         if self.cut_short > 0 {
             why.push_str(", the time limit was reached");
+        }
+        if self.no_documents {
+            why.push_str(", no documents found");
         }
         (unverified > 0 || blocked > 0 || skipped > 0 || self.cut_short > 0).then_some(why)
     }
@@ -142,7 +159,7 @@ impl Report {
                     continue;
                 }
                 *count += 1;
-                let file = clean(&finding.file.to_string_lossy().replace('\\', "/"));
+                let file = file_label(&finding.file);
                 let url = clean(&finding.url);
                 // Writing to a String cannot fail.
                 let _ = writeln!(out, "{label} {file}:{}", finding.line);
@@ -155,7 +172,7 @@ impl Report {
             }
         }
         for (file, why) in &self.skipped {
-            let file = clean(&file.to_string_lossy().replace('\\', "/"));
+            let file = file_label(file);
             let _ = writeln!(out, "SKIPPED {file}\n  {}", clean(why));
         }
         if self.cut_short > 0 {

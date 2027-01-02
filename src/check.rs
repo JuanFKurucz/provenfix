@@ -40,6 +40,8 @@ pub async fn run(root: &Path, options: Options) -> Result<Report, Error> {
         Some(&mut remote),
         None,
     )?;
+    // A skipped ignore file is not a document.
+    report.no_documents = report.files == 0 && report.skipped.is_empty();
     report.skipped.extend(files.skipped);
     let urls: BTreeSet<&str> = remote.iter().map(|(_, _, l)| l.url.as_str()).collect();
     report.external = urls.len();
@@ -101,16 +103,8 @@ pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
     let previous = index::Index::head()?;
     let (changed, unchanged) = current.documents(&previous);
     let tree = Tree::Index(Box::new(current));
-    let mut report = scan(&tree, changed, allow, None, None)?;
-    if !unchanged.is_empty() {
-        let before = Tree::Index(Box::new(previous));
-        let extra = scan(&tree, unchanged, allow, None, Some(&before))?;
-        report.files += extra.files;
-        report.links += extra.links;
-        report.skipped.extend(extra.skipped);
-        report.findings.extend(extra.findings);
-        report.originals.extend(extra.originals);
-    }
+    let before = Tree::Index(Box::new(previous));
+    let report = scan(&tree, changed, allow, None, Some((&before, unchanged)))?;
     Ok(finish(report))
 }
 
@@ -286,7 +280,7 @@ fn scan(
     paths: impl IntoIterator<Item = PathBuf>,
     allow: &[String],
     mut remote: Option<&mut Vec<(PathBuf, usize, Link)>>,
-    baseline: Option<&Tree<'_>>,
+    incoming: Option<(&Tree<'_>, Vec<PathBuf>)>,
 ) -> Result<Report, Error> {
     let mut report = Report::default();
     let mut cache = Cache::default();
@@ -294,7 +288,14 @@ fn scan(
     let mut defined = HashSet::new();
     let root = tree.root();
 
-    for path in paths {
+    // Both groups define labels in the index. Only unchanged pages need a
+    // comparison with HEAD, whose targets never contribute labels.
+    let with_incoming = incoming.is_some();
+    let direct = paths.into_iter().map(|path| (path, None));
+    let incoming = incoming
+        .into_iter()
+        .flat_map(|(before, paths)| paths.into_iter().map(move |path| (path, Some(before))));
+    for (path, baseline) in direct.chain(incoming) {
         let relative = path.strip_prefix(root)?.to_path_buf();
         let source = match tree.read(&path) {
             Ok(source) => source,
@@ -318,6 +319,8 @@ fn scan(
         let mut counted = 0;
         let first_finding = report.findings.len();
         let page = OnceCell::new();
+        // A page can have the same link many times.
+        let mut checked = HashMap::new();
         for link in links {
             line += source[counted..link.range.start].matches('\n').count();
             counted = link.range.start;
@@ -340,7 +343,10 @@ fn scan(
                     }
                 }
             } else if is_local(&link.url) {
-                let current = local(tree, &path, &link.url, link.editable, &mut cache);
+                let current = checked
+                    .entry((link.url.clone(), link.editable))
+                    .or_insert_with(|| local(tree, &path, &link.url, link.editable, &mut cache))
+                    .clone();
                 let unreadable = current.is_err();
                 let verdict = current.unwrap_or_else(Verdict::Unverified);
                 let mut verdict = in_place(path.strip_prefix(root)?, verdict, &link);
@@ -382,10 +388,12 @@ fn scan(
             continue;
         }
         let why = format!("but MyST finds the label `({label})=` of a page");
+        // A page may not belong to the site. In incoming mode, a literal
+        // label like (guide.md#intro)= must not hide a lost heading either.
+        // Without that file, the whole text can only be a label.
+        let anchor = finding.url.starts_with('#') || (with_incoming && finding.url.contains('#'));
         match &finding.verdict {
-            // The page may not belong to the site, like most READMEs.
-            Verdict::Broken(_) if finding.url.starts_with('#') => {}
-            Verdict::Broken(evidence) => {
+            Verdict::Broken(evidence) if !anchor || evidence == NO_FILE => {
                 finding.verdict = Verdict::Unverified(format!("{evidence}, {why}"));
             }
             Verdict::Fix { new, evidence } => {
@@ -398,6 +406,9 @@ fn scan(
 
     Ok(report)
 }
+
+/// The evidence of a broken link to a file that does not exist.
+const NO_FILE: &str = "file not found";
 
 /// GitHub shows the text of a template in an issue or a pull request, so its
 /// relative links do not start at its folder.
@@ -438,6 +449,14 @@ fn is_template(file: &Path) -> bool {
 }
 
 fn finish(mut report: Report) -> Report {
+    // Wait until all doubts have been resolved, including labels on other pages.
+    for finding in &mut report.findings {
+        if let Verdict::Fix { new, evidence } = &finding.verdict
+            && let Some(why) = files::protection(&finding.file)
+        {
+            finding.verdict = refused(&finding.url, new, evidence, why);
+        }
+    }
     report
         .findings
         .sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
@@ -449,6 +468,16 @@ fn finish(mut report: Report) -> Report {
         .collect();
     report.originals.retain(|file, _| fixed.contains(file));
     report
+}
+
+fn refused(url: &str, new: &str, evidence: &str, reason: &str) -> Verdict {
+    let why = format!("should be {new} ({evidence}), but {reason}; edit by hand");
+    // An old web address still redirects; a missing anchor is broken.
+    if is_web(url) {
+        Verdict::Notice(why)
+    } else {
+        Verdict::Broken(why)
+    }
 }
 
 /// Adds a finding. `doubt` is why its place may not be text of the document, and
@@ -469,14 +498,7 @@ fn push(
             ))
         }
         Verdict::Fix { new, evidence } if !link.editable => {
-            let why =
-                format!("should be {new} ({evidence}), but cannot be edited safely; edit by hand");
-            // An old web address still redirects; a missing anchor is broken.
-            if is_web(&link.url) {
-                Verdict::Notice(why)
-            } else {
-                Verdict::Broken(why)
-            }
+            refused(&link.url, &new, &evidence, "cannot be edited safely")
         }
         Verdict::Fix { new, evidence } => match doubt {
             Some(why) => Verdict::Uncertain(format!("{new} may be right ({evidence}), but {why}")),
@@ -634,18 +656,22 @@ fn is_local(url: &str) -> bool {
 
 /// Joins without touching the file system; `None` when it climbs above `root`.
 fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
-    let mut out = base.to_path_buf();
+    // Below the root, because Windows reads a whole `\\?\` path again for each part added.
+    let mut out = base.strip_prefix(root).ok()?.to_path_buf();
     for part in Path::new(relative).components() {
         match part {
             Component::Normal(name) => out.push(name),
             Component::CurDir => {}
-            Component::ParentDir if out != root => {
-                out.pop();
-            }
+            Component::ParentDir if out.pop() => {}
             _ => return None,
         }
     }
-    Some(out)
+    // Joining an empty path would add a separator at the end.
+    Some(if out.as_os_str().is_empty() {
+        root.to_owned()
+    } else {
+        root.join(out)
+    })
 }
 
 /// What the settings of the site that holds a page say.
@@ -1060,7 +1086,7 @@ fn local(
             )
         } else {
             page_of_address(tree, file, &path, cache)
-                .unwrap_or_else(|| Verdict::Broken("file not found".into()))
+                .unwrap_or_else(|| Verdict::Broken(NO_FILE.into()))
         });
     };
     let Some(fragment) = fragment else {

@@ -15,6 +15,45 @@ fn run(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn check_warns_when_the_working_tree_has_no_documents() {
+    let dir = TempDir::new().unwrap();
+    for ignored in [false, true] {
+        if ignored {
+            fs::write(dir.path().join(".ignore"), "doc.md\n").unwrap();
+            fs::write(dir.path().join("doc.md"), "# Ignored\n").unwrap();
+        }
+        let plain = run(dir.path(), &["check"]);
+        assert_eq!(plain.status.code(), Some(0));
+        let text = String::from_utf8(plain.stdout).unwrap();
+        assert!(text.contains("WARNING: no documents found"), "{text}");
+
+        let strict = run(dir.path(), &["check", "--strict"]);
+        assert_eq!(strict.status.code(), Some(3));
+        let text = String::from_utf8(strict.stdout).unwrap();
+        assert!(
+            text.contains("INCOMPLETE (--strict): no documents found"),
+            "{text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skipped_ignore_file_does_not_count_as_a_document() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("docs");
+    fs::create_dir(&root).unwrap();
+    fs::write(dir.path().join("rules"), "*.md\n").unwrap();
+    std::os::unix::fs::symlink("../rules", root.join(".ignore")).unwrap();
+
+    let strict = run(&root, &["check", "--strict"]);
+    assert_eq!(strict.status.code(), Some(3));
+    let text = String::from_utf8(strict.stdout).unwrap();
+    assert!(text.contains("SKIPPED .ignore"), "{text}");
+    assert!(text.contains("no documents found"), "{text}");
+}
+
+#[test]
 fn strict_check_reports_each_kind_of_incomplete_scan() {
     for (content, label, counts) in [
         (
@@ -42,6 +81,7 @@ fn strict_check_reports_each_kind_of_incomplete_scan() {
         assert_eq!(strict.status.code(), Some(3));
         let text = String::from_utf8(strict.stdout).unwrap();
         assert!(text.contains(label), "{text}");
+        assert!(!text.contains("no documents found"), "{text}");
         assert!(text.contains(&format!("INCOMPLETE (--strict): {counts}")));
         assert_eq!(fs::read(dir.path().join("doc.md")).unwrap(), content);
     }
@@ -86,6 +126,61 @@ fn an_escaped_anchor_needs_a_manual_correction() {
     assert!(dry.stdout.is_empty());
     assert!(run(dir.path(), &["fix", "--write"]).status.success());
     assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn protected_links_are_reported_without_a_patch_or_a_write() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("licence.md");
+    let original = b"[x](#Set_up)\n\n## Set up\n";
+    fs::write(&path, original).unwrap();
+
+    let check = run(dir.path(), &["check"]);
+    assert_eq!(check.status.code(), Some(1));
+    let text = String::from_utf8(check.stdout).unwrap();
+    assert!(text.contains("BROKEN licence.md:1"), "{text}");
+    assert!(
+        text.contains("should be #set-up") && text.contains("edit by hand"),
+        "{text}"
+    );
+    assert!(text.contains("0 fixable, 1 broken"), "{text}");
+    for args in [&["fix"][..], &["fix", "--dry-run"]] {
+        let preview = run(dir.path(), args);
+        assert!(preview.status.success());
+        assert!(preview.stdout.is_empty());
+        assert_eq!(preview.stderr, text.as_bytes());
+    }
+    let write = run(dir.path(), &["fix", "--write"]);
+    assert!(write.status.success());
+    assert_eq!(write.stdout, text.as_bytes());
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_keep_a_backslash_that_is_part_of_a_name() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    for name in ["docs/a.md", "docs\\a.md"] {
+        fs::write(dir.path().join(name), "# One Two\n\n[x](#One_Two)\n").unwrap();
+    }
+    for name in ["docs/bad.md", "docs\\bad.md"] {
+        fs::write(dir.path().join(name), b"\xff\n").unwrap();
+    }
+    let output = run(dir.path(), &["check"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "FIX docs/a.md:3\n",
+        "FIX docs\\a.md:3\n",
+        "SKIPPED docs/bad.md\n",
+        "SKIPPED docs\\bad.md\n",
+    ] {
+        assert_eq!(text.matches(line).count(), 1, "{line}{text}");
+    }
+    let preview = run(dir.path(), &["fix", "--dry-run"]);
+    let patch = String::from_utf8(preview.stdout).unwrap();
+    assert!(patch.contains("+++ b/docs/a.md\n"), "{patch}");
+    assert!(patch.contains(r#"+++ "b/docs\\a.md""#), "{patch}");
 }
 
 #[cfg(unix)]
@@ -145,6 +240,45 @@ fn preview_patch_preserves_literal_filenames() {
         assert_eq!(fs::read(preview.path().join(name)).unwrap(), expected);
     }
     assert_eq!(fs::read(nested).unwrap(), original);
+}
+
+/// The steps of website/pages/guide/first-check.md.
+#[test]
+fn a_saved_patch_applies_from_the_checked_folder() {
+    let original = "# One Two\n\n[x](#One_Two)\n";
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let git = |folder: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "core.autocrlf=false"])
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {error}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let docs = root.join("docs");
+    fs::create_dir(&docs).unwrap();
+    fs::write(root.join("guide.md"), original).unwrap();
+    fs::write(docs.join("guide.md"), original).unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs"]);
+
+    let preview = run(root, &["fix", "docs"]);
+    assert_eq!(preview.status.code(), Some(0));
+    fs::write(root.join("links.diff"), preview.stdout).unwrap();
+    assert_eq!(git(root, &["diff"]), "");
+
+    git(&docs, &["apply", "../links.diff"]);
+    let repaired = fs::read(docs.join("guide.md")).unwrap();
+    assert_eq!(repaired, b"# One Two\n\n[x](#one-two)\n");
+    assert_eq!(fs::read_to_string(root.join("guide.md")).unwrap(), original);
+    assert_eq!(git(root, &["diff", "--name-only"]), "docs/guide.md\n");
 }
 
 /// What was found and why must not get lost when a document cannot be written.

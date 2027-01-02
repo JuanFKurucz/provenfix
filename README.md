@@ -68,6 +68,17 @@ provenfix fix --write [ROOT]        # apply the fixes, print the report
 those of the folders above, up to the top of the repository.
 Local targets outside the tree are never opened as files or changed.
 
+Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
+them. It ignores case and the last extension. The name can also end in `-`,
+`.` or `_` followed by more text, as in `LICENSE-MIT.md`. `UNLICENSE`,
+`NOTICES` and names such as `THIRD-PARTY-NOTICES`, `ThirdPartyNotices`
+or `third_party_licenses` are protected too, but only without more text.
+
+The same rule applies to files under `vendor`, `third_party`, `third-party` or
+`node_modules`, in any case. Only folders below `ROOT` count. The report shows the suggested
+replacement and the reason for leaving the link alone. It does not count the
+link as fixable.
+
 `--allow PREFIX`, repeatable, leaves every link starting with `PREFIX` alone.
 The prefix is compared with the link as written:
 
@@ -94,6 +105,9 @@ If `GITHUB_TOKEN` is set it is used for the GitHub API. Without it GitHub allows
 For CI, `check --strict` also prints an `INCOMPLETE` line with counts of
 unverified links, blocked requests and skipped documents when any occur.
 It exits 3 in that case unless broken or fixable links take priority (exit 1).
+If `check` finds no documents in the working tree, it warns and exits 0.
+With `--strict` it exits 3.
+
 `fix` writes nothing unless you add `--write`. `--dry-run` asks for that default
 by name, and the two cannot go together.
 If a document or the target of a local link changes while `fix --write` runs, or a
@@ -185,8 +199,10 @@ an unstaged fix cannot hide a broken commit.
 
 - By default only added, modified or renamed regular documents are checked.
   Add `--incoming` to catch a deleted file or changed heading that breaks a
-  link in an unchanged page. Run `provenfix check` for a complete
-  working-tree scan and external URLs.
+  link in an unchanged page. With `--incoming`, changed and unchanged pages
+  share MyST labels. Only labels in the index count. A label cannot excuse
+  a broken link to a heading in a file that exists.
+  Run `provenfix check` for a complete working-tree scan and external URLs.
 - The offline check skips web URLs, including all links supported in reST.
   Links to symlinks and into submodules are `UNVERIFIED`. With no staged
   documents it succeeds silently by default. Use `--allow` or `--strict` as needed.
@@ -272,6 +288,7 @@ next rule.
 
 Both are fetched. Either both end at the same `https` address with 200, or both
 answer 200 directly with identical, non-empty bodies. Only the scheme changes.
+A permanent redirect to another site is never such proof.
 
 ### GitHub renames
 
@@ -284,6 +301,9 @@ branch:
 
 The rewritten link must then answer 200 directly. A branch that is merely
 missing proves nothing. The rest of the link, including `#L10`, is kept.
+
+A link to a GitHub user that answers 404 stays `BROKEN`, with a hint: the old name
+does not prove who has the new one.
 
 ### Heading anchors
 
