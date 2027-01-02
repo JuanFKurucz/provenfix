@@ -651,15 +651,13 @@ mod tests {
             ..Options::default()
         })
         .unwrap();
-        for _ in 0..3 {
-            assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
-        }
-        // The tenth answer pauses the host for links only.
+        assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
+        // A link that used its retries pauses the host for links only.
         for _ in 0..2 {
             let failure = net.follow(Method::GET, &base).await.unwrap_err();
             assert_eq!(failure, Failure::RateLimited);
         }
-        assert_eq!(server.received_requests().await.unwrap().len(), 10);
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
         assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
     }
 

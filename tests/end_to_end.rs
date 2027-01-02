@@ -425,9 +425,30 @@ async fn a_host_that_keeps_limiting_is_paused() {
     // One address that refuses says nothing about the others, and another
     // answer starts the count again: 12 refusals here, never ten in a row.
     for _ in 0..4 {
-        assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
         assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+        assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
     }
+    assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+
+    // A host that gave no other answer is paused once a link has used its retries.
+    let s = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&s)
+        .await;
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
+    for _ in 0..2 {
+        let failure = net.probe(&url("/b")).await.unwrap_err();
+        assert_eq!(failure, Failure::RateLimited);
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert_eq!(asked, 3, "one request and two retries");
+    // Another host is still checked.
+    let (_healthy, page) = other_host().await;
+    let page = Url::parse(&page).unwrap();
+    assert_eq!(net.probe(&page).await.unwrap().status(), 200);
 
     // Many links wait at the same time, and the retries come after them.
     let s = MockServer::start().await;
@@ -448,6 +469,44 @@ async fn a_host_that_keeps_limiting_is_paused() {
     assert!(asked <= 17, "{asked} requests");
 }
 
+/// A page on a host with another name than the one of the other mock servers.
+async fn other_host() -> (MockServer, String) {
+    let server = MockServer::start().await;
+    reply(&server, "/page", ok()).await;
+    let page = format!("http://localhost:{}/page", server.address().port());
+    (server, page)
+}
+
+#[tokio::test]
+async fn a_host_that_limits_for_a_moment_is_still_checked() {
+    // Each link alone, and then all links at the same time.
+    for refusals in [1, 2, 5] {
+        let s = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(refusals)
+            .mount(&s)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ok())
+            .mount(&s)
+            .await;
+        if refusals < 3 {
+            let net = Net::new(options()).unwrap();
+            for page in ["a", "b"] {
+                let url = Url::parse(&format!("{}/{page}", s.uri())).unwrap();
+                assert_eq!(net.probe(&url).await.unwrap().status(), 200);
+            }
+        } else {
+            let links: String = (0..50).map(|n| format!("[x]({}/{n})\n", s.uri())).collect();
+            let dir = tree(&[("a.md", &links)]);
+            let report = run(dir.path(), options()).await.unwrap();
+            assert_eq!(report.external, 50);
+            assert!(report.findings.is_empty(), "{}", report.render());
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_host_that_does_not_answer_is_left_alone() {
     let s = MockServer::start().await;
@@ -459,12 +518,16 @@ async fn a_host_that_does_not_answer_is_left_alone() {
     let links: String = (0..50)
         .map(|n| format!("[x]({}/late/{n})\n", s.uri()))
         .collect();
-    let dir = tree(&[("a.md", &links)]);
+    let (healthy, page) = other_host().await;
+    let dir = tree(&[("a.md", &format!("{links}[x]({page})\n"))]);
     let options = || Options {
         timeout: Duration::from_millis(200),
         ..options()
     };
     let report = run(dir.path(), options()).await.unwrap();
+    // The link to the other host is checked and has no finding.
+    assert!(!healthy.received_requests().await.unwrap().is_empty());
+    assert_eq!(report.external, 51);
     assert_eq!(report.findings.len(), 50);
     for finding in &report.findings {
         assert!(matches!(finding.verdict, Verdict::Unverified(_)));
