@@ -471,6 +471,7 @@ redirect. **Read the pull request before merging it.**
   is gone. Local links are checked as usual.
 - An address that starts with `//` is listed as `UNVERIFIED` and not requested.
   Hooks do not check web links, so they do not list it. In reST it is not read.
+  Names reserved for examples, such as `//example.com`, are left out.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
 - A generated page with no mark to identify it may be edited.
