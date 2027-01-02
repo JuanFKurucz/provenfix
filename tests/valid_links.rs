@@ -620,22 +620,19 @@ async fn markdown_between_component_tags_is_read() {
         assert_eq!(found, ["b.mdx#setup-2"], "{page}");
     }
     for (source, line) in [
-        (
-            "<div\n  title=\"a\"\n  open={x > 1}\n>\n[x](gone.md)\n</div>",
-            5,
-        ),
+        ("<div\n  title=\"a\"\n  open>\n[x](gone.md)\n</div>", 4),
         ("<div>See [x](gone.md)</div>", 1),
         ("<div>\ntext <b>bold</b>\n- a [x](gone.md)\n</div>", 3),
         (
             "<div>\n| A | B |\n|---|---|\n| a<br/> | [x](gone.md) |\n</div>",
             4,
         ),
-        ("<div>\n```js\nif (a <b) {\n```\n[x](gone.md)\n</div>", 5),
-        ("<div>\nPress `{` [x](gone.md)\n</div>", 2),
-        ("<div>\n{/* note */}\n{props.name} [x](gone.md)\n</div>", 3),
-        ("<div>\n<pre>a</pre>\n[x](gone.md)\n</div>", 3),
+        // What is outside the blocks is certain.
+        (
+            "import { A } from \"a\"\n\n{/* a */}\n\nUse `{}`.\n\n```js\nf(`{\n```\n\n<div>\n[x](gone.md)\n</div>",
+            12,
+        ),
         ("<Tabs>\n  <Tab>\n  [x](gone.md)\n  </Tab>\n</Tabs>", 3),
-        ("> <div>\n> [x](gone.md)\n> </div>", 2),
         ("- <div>\n  [x](gone.md)\n  </div>", 2),
         ("<div>\n[x][r]\n\n</div>\n\n<div>\n[r]: gone.md\n</div>", 7),
     ] {
@@ -696,16 +693,71 @@ async fn code_between_component_tags_is_not_read() {
             let page = |text: &str| format!("{open}\n{}\n{close}\n", sample.replace("TEXT", text));
             let source = page("[x](gone.md)");
             assert_unedited("a.mdx", &source, &[]).await;
-            // A heading there is no anchor.
+            // A heading there may be one, unless it is in a comment or a string.
             if sample.contains("\nTEXT\n") {
                 let source = page("## Setup");
-                let report = scan(&[("a.md", "[x](b.mdx#setup)\n"), ("b.mdx", &source)]).await;
-                assert!(report.has_problems(), "{source}{}", report.render());
+                let known = sample.starts_with("{/*") || sample.contains("title=\"");
+                let label = if known { "BROKEN" } else { "UNVERIFIED" };
+                let line = source.lines().count() + 2;
+                let source = format!("{source}\n[x](#setup)\n");
+                assert_unedited("a.mdx", &source, &[&format!("{label} {line} #setup")]).await;
             }
         }
     }
     let quoted = "> <div\n> title=\"[x](gone.md)\"\n> >\n> a\n> </div>\n";
     assert_unedited("a.mdx", quoted, &[]).await;
+    // What a paragraph opens can go on after an empty line.
+    for (open, close) in [
+        ("{show(`", "`)}"),
+        ("{show('}', x,", ")}"),
+        ("{open && (", ")}"),
+        ("export const a = {\n  b: 1,", "}"),
+        ("export const a = `", "`"),
+        ("<Code text=\"", "\" />"),
+        ("<code lang={\"a b\"}>", "</code>"),
+    ] {
+        let source = format!("{open}\n\n<div>\n[x](gone.md)\n</div>\n\n{close}\n");
+        assert_unedited("a.mdx", &source, &[]).await;
+    }
+}
+
+/// After the first block that is not certain, no other one is read.
+#[tokio::test]
+async fn headings_in_blocks_that_are_not_read_are_unverified() {
+    let after = "\n\n<div>\n[x](gone.md)\n</div>";
+    for (page, expected) in [
+        (
+            "<div>\n{a.b}\n## Setup\n</div>",
+            ["UNVERIFIED #setup", "BROKEN #setup-1", "BROKEN #setup-2"],
+        ),
+        (
+            "<div>\n```js\na\n```\n## Setup\n</div>\n\n## Setup",
+            ["", "UNVERIFIED #setup-1", "BROKEN #setup-2"],
+        ),
+        (
+            "> <div>\n> ## Setup\n> </div>",
+            ["UNVERIFIED #setup", "BROKEN #setup-1", "BROKEN #setup-2"],
+        ),
+        // Four spaces make it code in some versions of MDX.
+        (
+            "<Tabs>\n  <Tab>\n    ## Setup\n  </Tab>\n</Tabs>",
+            ["UNVERIFIED #setup", "BROKEN #setup-1", "BROKEN #setup-2"],
+        ),
+    ] {
+        let tail = if page.starts_with("<Tabs>") {
+            ""
+        } else {
+            after
+        };
+        let source = format!("{page}{tail}\n\n[a](#setup) [b](#setup-1) [c](#setup-2)\n");
+        let line = source.lines().count();
+        let expected = expected.iter().filter(|e| !e.is_empty());
+        let expected: Vec<_> = expected
+            .map(|e| e.replace(' ', &format!(" {line} ")))
+            .collect();
+        let expected: Vec<_> = expected.iter().map(String::as_str).collect();
+        assert_unedited("a.mdx", &source, &expected).await;
+    }
 }
 
 #[tokio::test]
