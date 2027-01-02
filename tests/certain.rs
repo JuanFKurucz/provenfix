@@ -502,6 +502,40 @@ async fn moved_web_addresses_are_changed_only_in_plain_text() {
         ),
         (
             "a.rst",
+            "UNCERTAIN",
+            "See `guide <URL>`_ first.\n\nThen see:`guide <BASE/\na>`_ again.\n",
+        ),
+        // The place of the name is seen, but the name cannot be read with certainty.
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `list <t> <URL>`_ first.\n\nThen `list <t> <BASE/\na>`_ again.\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `part: one <URL>`_ first.\n\n.. _`part: one`: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `part: one <URL>`_ first.\n\n.. _part\\: one: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `my guide <URL>`_ first.\n\n.. _my \\guide: BASE/\n   a\n",
+        ),
+        (
+            "a.rst",
+            "UNCERTAIN",
+            "See `my guide <URL>`_ first.\n\n+------+---+\n| `my  | x |\n| guide <BASE/ | |\n| a>`_ |   |\n+------+---+\n",
+        ),
+        ("a.rst", "FIX", "See `part: one <URL>`_ here.\n"),
+        // A link without text has its address as its name.
+        ("a.rst", "FIX", "See `<URL>`_ and `<BASE/b>`_ here.\n"),
+        (
+            "a.rst",
             "FIX",
             "See `guide <URL>`_ here.\n\nSee :ref:`guide <x>`.\n\n.. _other: BASE/\n   a\n",
         ),
