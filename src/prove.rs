@@ -794,6 +794,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_upgrade_says_when_the_page_moved_to_another_path() {
+        let page = "https://127.0.0.1/new";
+        for (head, status) in [(false, 301), (false, 308), (true, 301), (true, 308)] {
+            assert_eq!(
+                redirected(
+                    head,
+                    &[("/http/a", status, page), ("/https/a", status, page)]
+                )
+                .await,
+                Verdict::Fix {
+                    new: "https://127.0.0.1/a".into(),
+                    evidence: format!(
+                        "both schemes end at {page} with 200; \
+                         the page moved to another path, so check that address"
+                    ),
+                }
+            );
+        }
+        // The same page, as the rule for permanent redirects sees it.
+        for page in ["https://127.0.0.1/a", "https://127.0.0.1/a/"] {
+            let mut routes = vec![("/http/a", 302, page)];
+            if page.ends_with('/') {
+                routes.push(("/https/a", 302, page));
+            }
+            assert_eq!(
+                redirected(true, &routes).await,
+                Verdict::Fix {
+                    new: "https://127.0.0.1/a".into(),
+                    evidence: format!("both schemes end at {page} with 200"),
+                }
+            );
+        }
+        assert_eq!(
+            redirected(true, &[]).await,
+            Verdict::Fix {
+                new: "https://127.0.0.1/a".into(),
+                evidence: "http and https both return 200 with identical bodies (4 bytes)".into(),
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn a_comparison_without_a_request_is_not_an_answer() {
         let server = MockServer::start().await;
         Mock::given(any())
