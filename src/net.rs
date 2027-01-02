@@ -4,6 +4,7 @@
 //! literal IP hosts are checked here and host names are checked by the DNS
 //! resolver that supplies the addresses actually connected to.
 
+use crate::prove::MAX_URL;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode, redirect};
@@ -553,6 +554,7 @@ impl Net {
             let to = response
                 .headers()
                 .get(LOCATION)
+                .filter(|v| v.len() <= MAX_URL)
                 .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
                 .and_then(|v| url.join(v).ok())
                 .ok_or(Failure::BadRedirect)?;

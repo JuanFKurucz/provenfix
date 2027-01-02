@@ -7,7 +7,7 @@ use reqwest::Method;
 use std::sync::PoisonError;
 use url::Url;
 
-const MAX_URL: usize = 2048;
+pub(crate) const MAX_URL: usize = 2048;
 
 /// Path or host words that mark a redirect to a sign-in or error page.
 const DEAD_ENDS: [&str; 14] = [

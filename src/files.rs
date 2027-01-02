@@ -2,6 +2,7 @@
 //! through a symbolic link that leads out of the folder.
 
 use crate::Error;
+use crate::check::MAX_DOCUMENT;
 use crate::report::clean;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::collections::HashMap;
@@ -327,19 +328,13 @@ impl Walk<'_> {
                 Place::At(real) => path = real,
                 Place::Missing | Place::Unknown(_) => return Gitignore::empty(),
                 Place::Outside => {
-                    let above = self.root.ancestors().position(|top| top == folder);
-                    let (shown, why) = match folder.strip_prefix(self.root) {
-                        Ok(inside) => (
-                            inside.join(name),
-                            "a symbolic link that leads out of the scanned folder",
-                        ),
-                        Err(_) => (
-                            Path::new(&"../".repeat(above.unwrap_or(0))).join(name),
-                            "a symbolic link above the scanned folder",
-                        ),
+                    let why = if folder.starts_with(self.root) {
+                        "a symbolic link that leads out of the scanned folder"
+                    } else {
+                        "a symbolic link above the scanned folder"
                     };
                     let why = format!("{why} is not followed, so its rules were not used");
-                    self.files.skipped.push((shown, why));
+                    self.skip_rules(folder, name, why);
                     return Gitignore::empty();
                 }
             }
@@ -347,10 +342,27 @@ impl Walk<'_> {
         if !path.is_file() {
             return Gitignore::empty();
         }
+        if path.metadata().is_ok_and(|data| data.len() > MAX_DOCUMENT) {
+            let why = "larger than 2 MiB, so its rules were not used".to_owned();
+            self.skip_rules(folder, name, why);
+            return Gitignore::empty();
+        }
         let mut builder = GitignoreBuilder::new(folder);
         // The error holds the text of the line, so it is never shown.
         let _ = builder.add(path);
         builder.build().unwrap_or_else(|_| Gitignore::empty())
+    }
+
+    /// Lists an ignore file whose rules are not used.
+    fn skip_rules(&mut self, folder: &Path, name: &str, why: String) {
+        let shown = match folder.strip_prefix(self.root) {
+            Ok(inside) => inside.join(name),
+            Err(_) => {
+                let above = self.root.ancestors().position(|top| top == folder);
+                Path::new(&"../".repeat(above.unwrap_or(0))).join(name)
+            }
+        };
+        self.files.skipped.push((shown, why));
     }
 
     /// The nearest rule wins, and `.ignore` wins over `.gitignore`.

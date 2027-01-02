@@ -19,7 +19,7 @@ use url::Url;
 
 mod index;
 
-const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
 /// from ignore files of an enclosing repository and the settings of a site

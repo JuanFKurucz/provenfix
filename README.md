@@ -65,7 +65,8 @@ provenfix fix --write [ROOT]        # apply the fixes, print the report
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
 `.mdx` and `.rst` are scanned; `.gitignore` and `.ignore` files are respected, also
-those of the folders above, up to the top of the repository.
+those of the folders above, up to the top of the repository. The rules of an
+ignore file over 2 MiB are not used.
 Local targets outside the tree are never opened as files or changed.
 
 Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
@@ -576,8 +577,8 @@ redirect. **Read the pull request before merging it.**
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
-- Name resolution failures count as broken, so a run on a machine with broken
-  DNS reports many.
+- Name resolution failures count as broken. Without a working connection, when
+  no name can be looked up, links are still listed as `BROKEN`.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
 - The full test suite runs on Linux. The Windows x86_64 CLI and native Git
