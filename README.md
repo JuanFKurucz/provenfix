@@ -65,14 +65,17 @@ provenfix fix --write [ROOT]        # apply the fixes, print the report
 
 `ROOT` is a directory and defaults to `.`. Files ending in `.md`, `.markdown`,
 `.mdx` and `.rst` are scanned; `.gitignore` and `.ignore` files are respected, also
-those of the folders above, up to the top of the repository.
+those of the folders above, up to the top of the repository. The rules of an
+ignore file over 2 MiB are not used.
 Local targets outside the tree are never opened as files or changed.
 
 Provenfix checks `LICENSE`, `LICENCE`, `COPYING` and `NOTICE` files but never edits
-them. It ignores case and the last extension. The name can also end in `-`,
-`.` or `_` followed by more text, as in `LICENSE-MIT.md`. `UNLICENSE`,
-`NOTICES` and names such as `THIRD-PARTY-NOTICES`, `ThirdPartyNotices`
-or `third_party_licenses` are protected too, but only without more text.
+them. Only files with one of the extensions above are read: `LICENSE.md` is
+checked, a bare `LICENSE` is not. The names ignore case and the last extension,
+and can also end in `-`, `.` or `_` followed by more text, as in
+`LICENSE-MIT.md`. `UNLICENSE`, `NOTICES` and names such as
+`THIRD-PARTY-NOTICES`, `ThirdPartyNotices` or `third_party_licenses` are
+protected too, but only without more text.
 
 The same rule applies to files under `vendor`, `third_party`, `third-party` or
 `node_modules`, in any case. Only folders below `ROOT` count. The report shows the suggested
@@ -133,8 +136,8 @@ characters that cannot be shown, so pipe the diff or save it to apply it.
 | Label | Meaning |
 | --- | --- |
 | `FIX` | A replacement is proven. The line below it is the evidence. |
-| `BROKEN` | 404 or 410, no connection, missing file or missing anchor, and no replacement that can be applied safely. |
-| `UNVERIFIED` | Inconclusive: other error status, timeout, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
+| `BROKEN` | 404 or 410, a host name that is not found, missing file or missing anchor, and no replacement that can be applied safely. |
+| `UNVERIFIED` | Inconclusive: other error status, timeout, a failed connection or TLS, rate limit, a redirect loop or a redirect without a usable address, a replacement that did not pass all checks, a missing file that `.gitignore` excludes, or an anchor that may exist: in something that may be a comment, in a page that includes another one, or made by a site generator. Allowed by default. The last line counts them. |
 | `BLOCKED` | The security policy refused to request it. Allowed by default. |
 | `NOTE` | Answers, but deserves a look, for example a permanent redirect that was refused, or a 202 without the page. |
 
@@ -284,11 +287,15 @@ the new address is shown so you can check it and change the link by hand.
 When only the path is in doubt, an `http` link can still get `https` by the
 next rule.
 
+A link to a page that a temporary redirect takes to the front page of the same
+site is a `NOTE` too, and is never rewritten: the page may be gone.
+
 ### `http` to `https`
 
 Both are fetched. Either both end at the same `https` address with 200, or both
 answer 200 directly with identical, non-empty bodies. Only the scheme changes.
-A permanent redirect to another site is never such proof.
+A permanent redirect to another site is never such proof. If both end at another
+path of the same site, the evidence says so and asks you to check that address.
 
 ### GitHub renames
 
@@ -433,7 +440,8 @@ Documentation is untrusted input, and so is every server it links to.
 - Timeouts, size limits, redirect limits and per-host concurrency limits apply.
   A port of a host that leaves ten requests in a row without an answer gets no new one,
   unless a request already sent is answered after all. A host that answers 429 ten times
-  in a row is paused, for an hour at most. Requests that are under way then, up to seven,
+  in a row is paused, for an hour at most. A host that has given no other answer is paused
+  as soon as one link has used its retries. Requests that are under way then, up to seven,
   are not stopped. The links that this leaves unchecked are `UNVERIFIED`. When only
   `https` does not answer, `http` links are still checked, and a `NOTE` names those whose
   `https` address was not asked for because of this.
@@ -463,8 +471,14 @@ redirect. **Read the pull request before merging it.**
   protects a shared Markdown definition or a reST target whose name
   shows the address. Such a link is `UNVERIFIED`, even if the old address
   is gone. Local links are checked as usual.
+- An address that starts with `//` is listed as `UNVERIFIED` and not requested.
+  Hooks do not check web links, so they do not list it. In reST it is not read.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
+- In reST, if any link must keep its address, the links with a name and the same
+  address keep it too, because a name with two addresses breaks other links. So
+  do they if the page gives the name an address in another place, or if it has a
+  link whose name cannot be read with certainty, such as one with a backslash.
 - A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a
@@ -485,16 +499,17 @@ redirect. **Read the pull request before merging it.**
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
-  includes or components are invisible.
+  includes or components are invisible. A missing anchor on a page that shows a
+  component imported from another file is `UNVERIFIED`.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
   `id={anchor}`, no anchor repair is proposed for that page, and its missing
   anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
   such as `name = value` counts as one too. Such an id can
-  be missed, and a working link then changed, for example after a code block that
-  ends with its list item, between two backticks in different blocks, after three
-  backticks in prose, or right after the `>` of a quote. Ids set in other ways,
+  be missed, and a working link to it is then listed as `BROKEN`, for example
+  between two backticks that are in the attributes of one tag, or after three
+  backticks in raw HTML, such as in `<pre>`. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
 - A link between two `highlight` tags of Jekyll or Hugo is probably in a code
   sample, and a Markdown link in the description of an image is shown as text.
@@ -575,8 +590,8 @@ redirect. **Read the pull request before merging it.**
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
-- Name resolution failures count as broken, so a run on a machine with broken
-  DNS reports many.
+- Name resolution failures count as broken. Without a working connection, when
+  no name can be looked up, links are still listed as `BROKEN`.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
 - The full test suite runs on Linux. The Windows x86_64 CLI and native Git

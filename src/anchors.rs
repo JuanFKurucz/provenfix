@@ -2,7 +2,8 @@
 
 use crate::certain::Page;
 use crate::extract::{
-    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, strip_front,
+    RawText, Scan, body_options, decode_references, has_raw_text, html_attributes, samples,
+    statements, strip_front, within,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::cell::OnceCell;
@@ -33,6 +34,9 @@ pub struct Anchors {
     /// their keys. They prove nothing, but one that is similar to a repair makes
     /// it uncertain.
     rivals: BTreeSet<(String, String)>,
+    /// For each key, the anchors that match it: those in `canonical`, then those
+    /// in `rivals`. Filled at the first repair, when both are complete.
+    by_key: OnceCell<HashMap<String, [Vec<String>; 2]>>,
     /// Words that may be ids in a form that is not read, such as `id={"x"}`.
     declared: HashSet<String>,
     /// Those that follow the name of an `id`, or have another form of an id.
@@ -41,6 +45,8 @@ pub struct Anchors {
     unreadable: bool,
     /// The document includes another one, which may have the anchor.
     pub(crate) partial: bool,
+    /// The page shows a component of another file, which may bring headings.
+    pub(crate) components: bool,
     /// The site is built by a generator with its own anchor rules.
     pub(crate) other_generator: bool,
     /// The settings of the site change its anchors.
@@ -60,10 +66,12 @@ pub struct Anchors {
 impl Anchors {
     /// Collects the anchors of an MDX document, ignoring comments in braces.
     pub fn of_mdx(source: &str) -> Self {
-        let mut anchors = Self::collect(&Scan::new(source, true), true, true);
+        let scan = Scan::new(source, true);
+        let mut anchors = Self::collect(&scan, true, true);
         // What was taken for a comment may be text on the page, and it may hide
         // the start of a code sample.
         anchors.confirm(Self::of(source));
+        anchors.components = shows_imports(source, &scan.text);
         anchors
     }
 
@@ -74,6 +82,7 @@ impl Anchors {
         if has_raw_text(source) {
             anchors.confirm(Self::collect(&scan, false, false));
         }
+        anchors.components = shows_imports(source, &scan.text);
         anchors
     }
 
@@ -394,6 +403,24 @@ impl Anchors {
         self.foreign.contains(fragment) || (self.other_generator && self.pandoc.contains(fragment))
     }
 
+    /// An anchor is listed under its own key and under that of its heading or id.
+    fn by_key(&self) -> &HashMap<String, [Vec<String>; 2]> {
+        self.by_key.get_or_init(|| {
+            let mut found = HashMap::<_, [Vec<String>; 2]>::new();
+            let canonical = self.canonical.iter().map(|(a, proof)| (0, a, &proof.key));
+            let rivals = self.rivals.iter().map(|(a, of)| (1, a, of));
+            for (list, anchor, of) in canonical.chain(rivals) {
+                let own = key(anchor);
+                // Once for each key, or it would count as two anchors.
+                if own != *of {
+                    found.entry(of.clone()).or_default()[list].push(anchor.clone());
+                }
+                found.entry(own).or_default()[list].push(anchor.clone());
+            }
+            found
+        })
+    }
+
     /// The only anchor whose heading or id has the same letters, digits and
     /// signs as `fragment`. `None` when there are zero or several, also counting
     /// those that only may exist, or when the document has an id that could not
@@ -402,19 +429,19 @@ impl Anchors {
         if self.doubt(fragment).is_some() && !self.only_letters_differ(fragment) {
             return None;
         }
-        if self.partial || self.declared.contains(fragment) {
+        if self.partial || self.components || self.declared.contains(fragment) {
             return None;
         }
         let wanted = key(fragment);
         if !wanted.contains(char::is_alphanumeric) {
             return None;
         }
-        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
-        let mut matches = self.canonical.iter().filter(|(a, p)| same(a, &p.key));
-        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+        let [matches, rivals] = self.by_key().get(&wanted)?;
+        let [only] = matches.as_slice() else {
             return None;
         };
-        let rival = self.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        let (only, proof) = self.canonical.get_key_value(only)?;
+        let rival = rivals.iter().any(|a| a != only);
         // The anchor may have lost a sign that the heading has, as in C# or 1.2.
         let lost = proof.key != wanted;
         (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
@@ -472,6 +499,63 @@ fn includes(text: &str) -> bool {
                 let word = line.trim_start_matches(|c: char| "{}:`<!-%#@ ".contains(c));
                 word.starts_with("include")
             })
+    })
+}
+
+/// Modules whose components only lay out what the page itself holds.
+const LAYOUT: [&str; 11] = [
+    "@astrojs/starlight/components",
+    "@docusaurus/Link",
+    "@docusaurus/Translate",
+    "@theme/Admonition",
+    "@theme/CodeBlock",
+    "@theme/Details",
+    "@theme/IdealImage",
+    "@theme/TabItem",
+    "@theme/Tabs",
+    "@theme/ThemedImage",
+    "nextra/components",
+];
+
+/// Files that hold no text with headings.
+const ASSETS: [&str; 10] = [
+    "avif", "css", "gif", "jpeg", "jpg", "less", "png", "scss", "svg", "webp",
+];
+
+/// Whether the page shows a component that it imports from another file, which
+/// may bring headings. `text` is the source with its comments blanked, at the
+/// same positions.
+fn shows_imports(source: &str, text: &str) -> bool {
+    let mut code = String::from("\n");
+    code.extend(statements(text).into_iter().map(|range| &text[range]));
+    let word = |c: char| c.is_alphanumeric() || "_$".contains(c);
+    let mut names = HashSet::new();
+    for statement in code.split("\nimport ").skip(1) {
+        let Some((clause, rest)) = statement.split_once(['"', '\'']) else {
+            continue;
+        };
+        let module = rest.split(['"', '\'']).next().unwrap_or_default();
+        let asset = module
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| ASSETS.contains(&extension));
+        if !asset && !LAYOUT.contains(&module) {
+            let words = clause.split(|c| !word(c));
+            names.extend(words.filter(|word| word.starts_with(char::is_uppercase)));
+        }
+    }
+    if names.is_empty() {
+        return false;
+    }
+    // A component in a code sample is not shown.
+    let samples = samples(text);
+    // A comment has no `<` in `text`. The name is read from `source`, because
+    // `text` does not keep the names of all components.
+    text.match_indices('<').any(|(at, _)| {
+        let tag = &source[at + 1..];
+        let (name, rest) = tag.split_at(tag.find(|c| !word(c)).unwrap_or(tag.len()));
+        names.contains(name)
+            && rest.starts_with(|c: char| c.is_whitespace() || "/>.".contains(c))
+            && !within(&samples, at)
     })
 }
 
@@ -645,6 +729,8 @@ fn removed(c: char) -> bool {
 /// letters and digits without case, where numbers split, a minus before a
 /// number, and `+` and `#`, as in C++ and C#.
 fn key(s: &str) -> String {
+    #[cfg(test)]
+    tests::KEYS.set(tests::KEYS.get() + 1);
     let mut key = String::new();
     let mut split = false;
     let mut chars = s.chars().flat_map(char::to_lowercase).peekable();
@@ -667,4 +753,105 @@ fn key(s: &str) -> String {
         previous = c;
     }
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many keys this test has worked out.
+        pub(super) static KEYS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The rule of [`Anchors::candidate`] in its plain form, which works out the
+    /// key of every anchor again for each link.
+    fn plain<'a>(anchors: &'a Anchors, fragment: &str) -> Option<&'a str> {
+        if anchors.doubt(fragment).is_some() && !anchors.only_letters_differ(fragment) {
+            return None;
+        }
+        if anchors.partial || anchors.declared.contains(fragment) {
+            return None;
+        }
+        let wanted = key(fragment);
+        if !wanted.contains(char::is_alphanumeric) {
+            return None;
+        }
+        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
+        let mut matches = anchors.canonical.iter().filter(|(a, p)| same(a, &p.key));
+        let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
+            return None;
+        };
+        let rival = anchors.rivals.iter().any(|(a, k)| a != only && same(a, k));
+        let lost = proof.key != wanted;
+        (!rival && !lost && (proof.plain || !anchors.other_generator)).then_some(only)
+    }
+
+    #[test]
+    fn the_keys_of_a_page_are_worked_out_once() {
+        let page: String = (0..200).map(|n| format!("# Part {n} end\n\n")).collect();
+        let anchors = Anchors::of(&page);
+        assert_eq!(anchors.candidate("Part_0_end"), Some("part-0-end"));
+        KEYS.set(0);
+        for n in 1..200 {
+            let expected = format!("part-{n}-end");
+            let found = anchors.candidate(&format!("Part_{n}_end"));
+            assert_eq!(found, Some(expected.as_str()));
+        }
+        assert_eq!(KEYS.get(), 199, "one key for each link");
+    }
+
+    #[test]
+    fn a_rival_or_a_lost_sign_stops_a_repair() {
+        for (page, link, expected) in [
+            ("# Foo Bar\n\n<h2>Other</h2>\n", "Foo_Bar", Some("foo-bar")),
+            ("# Foo Bar\n\n<h2>FooBar</h2>\n", "Foo_Bar", None),
+            ("# Foo Bar\n\n# FooBar\n", "Foo_Bar", None),
+            ("# Foo C\n", "Foo_C", Some("foo-c")),
+            ("# Foo C#\n", "Foo_C", None),
+            ("# Foo C#\n", "Foo_C#", Some("foo-c")),
+        ] {
+            let anchors = Anchors::of(page);
+            assert_eq!(anchors.candidate(link), expected, "{page}");
+            assert_eq!(plain(&anchors, link), expected, "{page}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 4000,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_candidate_is_the_one_of_the_plain_rule(
+            parts in prop::collection::vec(select(vec![
+                "# Foo Bar", "# Foo-Bar", "# FooBar", "# Foo Bar+", "# Foo  Bar!",
+                "# Foo C", "# Foo C#", "# Foo 1.2", "# Foo 12", "# Foo -1", "# Foo 1",
+                "# \u{c9}lan Bar", "# Foo Bar {#foo-c}", "# Foo <b>Bar</b>", "# Foo Bar 1",
+                "<a id=\"foo_bar\"></a>", "<a name=\"Foo.Bar\"></a>", "<a id=\"foo-c\"></a>",
+                "<h2>Foo bar</h2>", "<h2>Foo C#</h2>", "<!--\n\n# FooBar\n\n-->",
+                "```\n# Foo Bar\n```", "```html\n<a id=\"fooc\"></a>\n```", "{/*", "*/}",
+            ]), 0..6),
+            links in prop::collection::vec(select(vec![
+                "Foo_Bar", "FooBar", "foo.bar", "FOO-BAR-1", "foo_bar+", "foobar1", "Foo_C",
+                "Foo_C#", "fooc", "Foo_12", "Foo_1_2", "foo_1.2", "Foo_-1", "Foo_1",
+                "\u{c9}lan_Bar", "foo", "_", "",
+            ]), 1..6),
+            other_generator: bool,
+        ) {
+            let page = parts.join("\n\n");
+            for mut anchors in [Anchors::of(&page), Anchors::of_mdx(&page)] {
+                anchors.other_generator = other_generator;
+                for link in &links {
+                    let found = anchors.candidate(link);
+                    prop_assert_eq!(found, plain(&anchors, link), "{} {}", &page, link);
+                }
+            }
+        }
+    }
 }

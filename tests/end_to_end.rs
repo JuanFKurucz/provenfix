@@ -66,6 +66,9 @@ async fn permanent_redirects() {
     reply(&s, "/standard/2030", ok()).await;
     reply(&s, "/guide/x", moved(301, "/en/")).await;
     reply(&s, "/en/", ok()).await;
+    reply(&s, "/store/item", moved(301, "/store/detail")).await;
+    let untitled = ResponseTemplate::new(200).set_body_string("<title></title>");
+    reply(&s, "/store/detail", untitled).await;
     reply(&s, "/temp", moved(302, "/new.html")).await;
     reply(&s, "/mixed", moved(301, "/temp")).await;
     reply(&s, "/to-root", moved(301, "/")).await;
@@ -102,6 +105,7 @@ async fn permanent_redirects() {
         "/old",
         "/standard/1619",
         "/guide/x",
+        "/store/item",
     ] {
         let verdict = check_one(options(), &format!("{base}{refused}")).await;
         assert!(
@@ -113,6 +117,67 @@ async fn permanent_redirects() {
     assert!(matches!(dead, Verdict::Broken(_)), "{dead:?}");
     let inject = check_one(options(), &format!("{base}/inject")).await;
     assert!(!matches!(inject, Verdict::Fix { .. }), "{inject:?}");
+}
+
+#[tokio::test]
+async fn a_temporary_redirect_to_the_front_page_is_a_note() {
+    let (site, other) = (MockServer::start().await, MockServer::start().await);
+    let base = site.uri();
+    reply(&site, "/", ok()).await;
+    reply(&site, "/deep", ok()).await;
+    reply(&other, "/", ok()).await;
+    for status in [302, 303, 307] {
+        reply(&site, &format!("/{status}"), moved(status, "/")).await;
+    }
+    reply(&site, "/mixed", moved(301, "/302")).await;
+    for (path, trace) in [
+        ("/302", format!("{base}/302 -> 302 {base}/ -> 200")),
+        ("/303", format!("{base}/303 -> 303 {base}/ -> 200")),
+        ("/307", format!("{base}/307 -> 307 {base}/ -> 200")),
+        (
+            "/mixed",
+            format!("{base}/mixed -> 301 {base}/302 -> 302 {base}/ -> 200"),
+        ),
+    ] {
+        let dir = tree(&[("a.md", &format!("[x]({base}{path})\n"))]);
+        let report = run(dir.path(), options()).await.unwrap();
+        let text = report.render();
+        assert!(text.contains("NOTE a.md:1"), "{path}: {text}");
+        assert!(text.contains("front page"), "{text}");
+        assert!(text.contains(&trace), "{text}");
+        assert!(fix::changes(&report).is_empty());
+        // Neither `check` nor `check --strict` fails.
+        assert!(!report.has_problems());
+        assert_eq!(report.incomplete(), None);
+    }
+
+    reply(&site, "/to-deep", moved(302, "/deep")).await;
+    reply(&site, "/index.html", moved(302, "/")).await;
+    reply(&site, "/away", moved(302, &other.uri())).await;
+    // Only HEAD is sent to the front page, so a reader sees the right page.
+    Mock::given(method("HEAD"))
+        .and(path("/head"))
+        .respond_with(moved(302, "/"))
+        .mount(&site)
+        .await;
+    reply(&site, "/head", ok()).await;
+    for path in ["", "/", "/to-deep", "/index.html", "/away", "/head"] {
+        let verdict = check_one(options(), &format!("{base}{path}")).await;
+        assert_eq!(verdict, Verdict::Ok, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_front_page_of_another_site_is_not_asked_again() {
+    let (site, other) = (MockServer::start().await, MockServer::start().await);
+    reply(&site, "/away", moved(302, &other.uri())).await;
+    Mock::given(method("HEAD"))
+        .respond_with(ok())
+        .mount(&other)
+        .await;
+    reply(&other, "/", ResponseTemplate::new(403)).await;
+    let verdict = check_one(options(), &format!("{}/away", site.uri())).await;
+    assert_eq!(verdict, Verdict::Ok);
 }
 
 #[tokio::test]
@@ -403,9 +468,30 @@ async fn a_host_that_keeps_limiting_is_paused() {
     // One address that refuses says nothing about the others, and another
     // answer starts the count again: 12 refusals here, never ten in a row.
     for _ in 0..4 {
-        assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
         assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+        assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
     }
+    assert_eq!(net.probe(&url("/gone")).await.unwrap().status(), 404);
+
+    // A host that gave no other answer is paused once a link has used its retries.
+    let s = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&s)
+        .await;
+    let net = Net::new(options()).unwrap();
+    let url = |p: &str| Url::parse(&format!("{}{p}", s.uri())).unwrap();
+    assert_eq!(net.probe(&url("/a")).await.unwrap().status(), 429);
+    for _ in 0..2 {
+        let failure = net.probe(&url("/b")).await.unwrap_err();
+        assert_eq!(failure, Failure::RateLimited);
+    }
+    let asked = s.received_requests().await.unwrap().len();
+    assert_eq!(asked, 3, "one request and two retries");
+    // Another host is still checked.
+    let (_healthy, page) = other_host().await;
+    let page = Url::parse(&page).unwrap();
+    assert_eq!(net.probe(&page).await.unwrap().status(), 200);
 
     // Many links wait at the same time, and the retries come after them.
     let s = MockServer::start().await;
@@ -424,6 +510,44 @@ async fn a_host_that_keeps_limiting_is_paused() {
     let asked = s.received_requests().await.unwrap().len();
     // Ten without a useful answer, and seven more that were already on their way.
     assert!(asked <= 17, "{asked} requests");
+}
+
+/// A page on a host with another name than the one of the other mock servers.
+async fn other_host() -> (MockServer, String) {
+    let server = MockServer::start().await;
+    reply(&server, "/page", ok()).await;
+    let page = format!("http://localhost:{}/page", server.address().port());
+    (server, page)
+}
+
+#[tokio::test]
+async fn a_host_that_limits_for_a_moment_is_still_checked() {
+    // Each link alone, and then all links at the same time.
+    for refusals in [1, 2, 5] {
+        let s = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(refusals)
+            .mount(&s)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ok())
+            .mount(&s)
+            .await;
+        if refusals < 3 {
+            let net = Net::new(options()).unwrap();
+            for page in ["a", "b"] {
+                let url = Url::parse(&format!("{}/{page}", s.uri())).unwrap();
+                assert_eq!(net.probe(&url).await.unwrap().status(), 200);
+            }
+        } else {
+            let links: String = (0..50).map(|n| format!("[x]({}/{n})\n", s.uri())).collect();
+            let dir = tree(&[("a.md", &links)]);
+            let report = run(dir.path(), options()).await.unwrap();
+            assert_eq!(report.external, 50);
+            assert!(report.findings.is_empty(), "{}", report.render());
+        }
+    }
 }
 
 #[tokio::test]
@@ -477,6 +601,10 @@ async fn a_host_that_does_not_answer_is_left_alone() {
         // That answer says nothing about the port that is silent.
         assert_eq!(net.probe(&quiet).await.unwrap_err(), Failure::Silent);
     }
+    // Another host is still checked.
+    let (_healthy, page) = other_host().await;
+    let page = Url::parse(&page).unwrap();
+    assert_eq!(net.probe(&page).await.unwrap().status(), 200);
 }
 
 #[tokio::test]
@@ -538,8 +666,11 @@ async fn a_redirect_without_a_usable_target_is_unverified() {
     let s = MockServer::start().await;
     reply(&s, "/none", ResponseTemplate::new(301)).await;
     reply(&s, "/bad", moved(301, "http://[")).await;
+    // Longer than any address that can be written into a document.
+    let long = format!("{}/{}", s.uri(), "a".repeat(2048));
+    reply(&s, "/long", moved(301, &long)).await;
     let net = Net::new(options()).unwrap();
-    for path in ["/none", "/bad"] {
+    for path in ["/none", "/bad", "/long"] {
         let link = format!("{}{path}", s.uri());
         let failure = net.probe(&Url::parse(&link).unwrap()).await.unwrap_err();
         assert_eq!(failure, Failure::BadRedirect, "{path}");
@@ -1820,6 +1951,25 @@ async fn allowed_prefixes_are_left_alone() {
     assert!(s.received_requests().await.unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn an_address_without_a_scheme_is_listed_and_not_requested() {
+    let s = MockServer::start().await;
+    let address = s.uri().replace("http:", "");
+    let md = format!("[x]({address}/gone) and [y](//example.com/page)\n");
+    let dir = tree(&[("a.md", &md), ("b.mdx", &md)]);
+    let report = run(dir.path(), options()).await.unwrap();
+    assert_eq!(report.findings.len(), 2, "{}", report.render());
+    for finding in &report.findings {
+        assert_eq!(finding.url, format!("{address}/gone"));
+        assert!(
+            matches!(&finding.verdict, Verdict::Unverified(why) if why.contains("no scheme")),
+            "{}",
+            report.render()
+        );
+    }
+    assert!(s.received_requests().await.unwrap().is_empty());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn symlinks_do_not_escape_the_root() {
@@ -2064,7 +2214,11 @@ async fn long_lines_of_signs_are_read_in_linear_time() {
     let signs = format!("{{{}\n\n[x](#gone)\n", ":#".repeat(500_000));
     let tags = "{% highlight a %}[x](b.md){% endhighlight %} ".repeat(20_000);
     let folders = format!("[x]({}b)\n", "a/".repeat(500_000));
-    for text in [signs, tags, folders] {
+    // Many imported names, and many tags that are only in code.
+    let names: String = (0..100_000).map(|i| format!("N{i}, ")).collect();
+    let samples = "`<N1 />` ".repeat(50_000);
+    let imports = format!("import {{{names}}} from './x';\n\n{samples}\n\n[x](#gone)\n");
+    for text in [signs, tags, folders, imports] {
         let dir = tree(&[("a.md", &text)]);
         let start = std::time::Instant::now();
         run(dir.path(), options()).await.unwrap();
@@ -2826,4 +2980,27 @@ async fn a_label_of_the_site_does_not_excuse_a_readme() {
         matches!(&second.verdict, Verdict::Broken(why) if why.starts_with("#getting-started may be right")),
         "{second:?}"
     );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_drive_name_inside_a_link_leaves_the_root() {
+    let why = "the link leaves the scanned root, so it was not checked";
+    assert_eq!(
+        check_one(options(), "a/c:/name").await,
+        Verdict::Unverified(why.into())
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_drive_name_is_a_normal_folder_name() {
+    let dir = tree(&[
+        ("a.md", "[x](a/c:/name.md) [y](a/c:/gone.md)\n"),
+        ("a/c:/name.md", "# Name\n"),
+    ]);
+    let report = run(dir.path(), options()).await.unwrap();
+    let urls: Vec<_> = report.findings.iter().map(|f| f.url.as_str()).collect();
+    assert_eq!(urls, ["a/c:/gone.md"], "{}", report.render());
+    assert!(!report.render().contains("leaves the scanned root"));
 }

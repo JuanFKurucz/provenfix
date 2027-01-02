@@ -4,13 +4,14 @@
 //! literal IP hosts are checked here and host names are checked by the DNS
 //! resolver that supplies the addresses actually connected to.
 
+use crate::prove::{MAX_URL, same_host};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::{Method, Response, StatusCode, redirect};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
@@ -24,7 +25,8 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Pause for a host whose quota is spent: longer than any run should take.
 const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
 /// Requests in a row, retries included, that a host may leave without an answer
-/// or answer with 429 before it is left alone.
+/// or answer with 429 before it is left alone. A host that has only answered 429
+/// is left alone sooner, when one link has used its retries.
 const MAX_REFUSALS: u32 = 10;
 const GLOBAL_CONCURRENCY: usize = 32;
 const HOST_CONCURRENCY: usize = 8;
@@ -115,22 +117,30 @@ fn permitted(ip: IpAddr, allow_loopback: bool) -> bool {
     is_public(ip) || (allow_loopback && ip.is_loopback())
 }
 
-/// Host names the resolver refused. The HTTP client hides resolver errors, so
-/// this is how a refusal is told apart from an ordinary lookup failure.
+/// Host names the resolver refused, or did not find. The HTTP client hides
+/// resolver errors, so this is how these are told apart from other failures.
 type Refused = Arc<Mutex<HashSet<String>>>;
 
 struct GuardedResolver {
     allow_loopback: bool,
     refused: Refused,
+    not_found: Refused,
 }
 
 impl Resolve for GuardedResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let allow = self.allow_loopback;
         let refused = self.refused.clone();
+        let not_found = self.not_found.clone();
         Box::pin(async move {
-            let found: Vec<SocketAddr> =
-                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            let looked_up = tokio::net::lookup_host((name.as_str(), 0)).await;
+            let found: Vec<SocketAddr> = looked_up.into_iter().flatten().collect();
+            if found.is_empty() {
+                lock(&not_found).insert(name.as_str().to_owned());
+                return Err("no address for this name".into());
+            }
+            // A later attempt may find a name that an earlier one did not.
+            lock(&not_found).remove(name.as_str());
             // One private answer taints the name.
             if found.iter().any(|a| !permitted(a.ip(), allow)) {
                 lock(&refused).insert(name.as_str().to_owned());
@@ -150,7 +160,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum Failure {
     /// The security policy refused the URL or the address behind it.
     Blocked(&'static str),
-    /// Name resolution, connection or TLS failed.
+    /// The name of the host has no address.
+    NoSuchHost,
+    /// The host has an address, but the connection or TLS failed.
     Unreachable,
     /// No answer in time, or the exchange broke off.
     Timeout,
@@ -171,7 +183,8 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Blocked(why) => why,
-            Self::Unreachable => "cannot connect (DNS, TCP or TLS failure)",
+            Self::NoSuchHost => "cannot find the host (DNS lookup failed)",
+            Self::Unreachable => "cannot connect (TCP or TLS failure)",
             Self::Timeout => "timed out or connection broke off",
             Self::BadRedirect => "redirect loop or invalid redirect",
             Self::RateLimited => "not requested: the host is rate limiting",
@@ -275,6 +288,8 @@ struct HostGate {
     /// Answers with status 429 since the last other answer, without and with
     /// the token.
     limited: [AtomicU32; 2],
+    /// Whether any answer had another status than 429, without and with the token.
+    useful: [AtomicBool; 2],
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
@@ -285,6 +300,7 @@ pub struct Net {
     global: Semaphore,
     hosts: Mutex<HashMap<String, Arc<HostGate>>>,
     refused: Refused,
+    not_found: Refused,
     /// One answer per GitHub API path, so each repository is asked about once.
     pub(crate) api_cache: Mutex<HashMap<String, Arc<OnceCell<ApiAnswer>>>>,
 }
@@ -298,6 +314,7 @@ impl Net {
     /// a proxy would resolve names itself and bypass the address guard.
     pub fn new(options: Options) -> Result<Self, crate::Error> {
         let refused = Refused::default();
+        let not_found = Refused::default();
         let client = reqwest::Client::builder()
             .user_agent(concat!("provenfix/", env!("CARGO_PKG_VERSION")))
             .redirect(redirect::Policy::none())
@@ -308,6 +325,7 @@ impl Net {
             .dns_resolver(Arc::new(GuardedResolver {
                 allow_loopback: options.allow_loopback_for_tests,
                 refused: refused.clone(),
+                not_found: not_found.clone(),
             }))
             .build()?;
         Ok(Self {
@@ -317,6 +335,7 @@ impl Net {
             global: Semaphore::new(GLOBAL_CONCURRENCY),
             hosts: Mutex::new(HashMap::new()),
             refused,
+            not_found,
             api_cache: Mutex::default(),
         })
     }
@@ -362,6 +381,7 @@ impl Net {
                     paused_until: Default::default(),
                     unanswered: Default::default(),
                     limited: Default::default(),
+                    useful: Default::default(),
                 })
             })
             .clone()
@@ -394,12 +414,26 @@ impl Net {
         };
         let port = url.port_or_known_default();
         let limited = &gate.limited[usize::from(token.is_some())];
+        let useful = &gate.useful[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
+        // Answers with 429 to this request and its retries.
+        let mut refusals = 0;
+        let left_alone = || {
+            if lock(paused_until).is_some_and(|until| Instant::now() < until) {
+                return Err(Failure::RateLimited);
+            }
+            if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
+                return Err(Failure::Silent);
+            }
+            Ok(())
+        };
         let mut attempt = 0;
         loop {
             let outcome = {
                 // Host first, so a slow host does not hold global slots.
                 let _host = gate.slots.acquire().await;
+                // A refused request takes no turn.
+                left_alone()?;
                 let start = {
                     let mut next = lock(&gate.next);
                     let start = (*next).max(Instant::now());
@@ -409,13 +443,8 @@ impl Net {
                 // Many links to one host can queue beyond the end of the run.
                 tokio::time::sleep_until(start.min(self.deadline)).await;
                 let _global = self.global.acquire().await;
-                // After the last wait, in which other answers can arrive.
-                if lock(paused_until).is_some_and(|until| Instant::now() < until) {
-                    return Err(Failure::RateLimited);
-                }
-                if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
-                    return Err(Failure::Silent);
-                }
+                // Again after the last wait, in which other answers can arrive.
+                left_alone()?;
                 if self.is_over() {
                     // The only place that refuses a request for its time.
                     let _ = CUT.try_with(|cut| cut.set(true));
@@ -429,15 +458,34 @@ impl Net {
                 if let Some(value) = &token {
                     request = request.header(AUTHORIZATION, value);
                 }
-                let outcome = request.send().await.map_err(|e| classify(&e));
+                let outcome = request.send().await.map_err(|e| match classify(&e) {
+                    Failure::Unreachable
+                        if url
+                            .host_str()
+                            .is_some_and(|h| lock(&self.not_found).contains(h)) =>
+                    {
+                        Failure::NoSuchHost
+                    }
+                    failure => failure,
+                });
                 // Counted before the next request gets its turn.
                 match &outcome {
                     Ok(response) => {
                         lock(&gate.unanswered).remove(&port);
                         if response.status() != StatusCode::TOO_MANY_REQUESTS {
                             limited.store(0, Ordering::Relaxed);
-                        } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
-                            *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                            useful.store(true, Ordering::Relaxed);
+                        } else {
+                            refusals += 1;
+                            let in_a_row = limited.fetch_add(1, Ordering::Relaxed) + 1;
+                            // A short limit ends during the retries of a link, which
+                            // wait longer each time. If the host gave another answer
+                            // before, the limit may be for this address only.
+                            let only_refuses =
+                                refusals > RETRIES && !useful.load(Ordering::Relaxed);
+                            if in_a_row >= MAX_REFUSALS || only_refuses {
+                                *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                            }
                         }
                         if let Some(pause) = pause_asked(response) {
                             *lock(paused_until) = Some(Instant::now() + pause);
@@ -464,7 +512,9 @@ impl Net {
                 Ok(r) if matches!(r.status().as_u16(), 429 | 502..=504) => {
                     Some(retry_after(r).unwrap_or_default())
                 }
-                Err(Failure::Timeout | Failure::Unreachable) => Some(Duration::ZERO),
+                Err(Failure::Timeout | Failure::NoSuchHost | Failure::Unreachable) => {
+                    Some(Duration::ZERO)
+                }
                 _ => None,
             };
             match wait {
@@ -527,6 +577,7 @@ impl Net {
             let to = response
                 .headers()
                 .get(LOCATION)
+                .filter(|v| v.len() <= MAX_URL)
                 .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
                 .and_then(|v| url.join(v).ok())
                 .ok_or(Failure::BadRedirect)?;
@@ -540,13 +591,17 @@ impl Net {
     }
 
     /// `HEAD` first. All but a 200 is confirmed with `GET`, and so is a permanent
-    /// redirect.
+    /// redirect, or any redirect from a page to the front page of its site.
     /// A host that did not answer, or is rate limiting, is not asked a second
     /// way.
     pub async fn probe(&self, url: &Url) -> Result<Chain, Failure> {
+        let to_front = |chain: &Chain| {
+            url.path() != "/" && chain.url.path() == "/" && same_host(url, &chain.url)
+        };
         match self.follow(Method::HEAD, url).await {
             Ok(chain)
-                if chain.status() == 429 || (chain.status() == 200 && !chain.could_prove()) =>
+                if chain.status() == 429
+                    || (chain.status() == 200 && !chain.could_prove() && !to_front(&chain)) =>
             {
                 Ok(chain)
             }
@@ -645,16 +700,43 @@ mod tests {
             ..Options::default()
         })
         .unwrap();
-        for _ in 0..3 {
-            assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
-        }
-        // The tenth answer pauses the host for links only.
+        assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
+        // A link that used its retries pauses the host for links only.
         for _ in 0..2 {
             let failure = net.follow(Method::GET, &base).await.unwrap_err();
             assert_eq!(failure, Failure::RateLimited);
         }
-        assert_eq!(server.received_requests().await.unwrap().len(), 10);
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
         assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
+    }
+
+    /// Each turn is a minute apart, and a refusal must not take one.
+    #[tokio::test]
+    async fn a_host_that_is_left_alone_is_refused_without_a_wait() {
+        let server = MockServer::start().await;
+        let wait = ResponseTemplate::new(429).insert_header("retry-after", "600");
+        Mock::given(any()).respond_with(wait).mount(&server).await;
+        let url = Url::parse(&server.uri()).unwrap();
+        for expected in [Failure::RateLimited, Failure::Silent] {
+            let net = Net::new(Options {
+                allow_loopback_for_tests: true,
+                host_interval: Duration::from_secs(60),
+                ..Options::default()
+            })
+            .unwrap();
+            assert_eq!(net.probe(&url).await.unwrap().status(), 429);
+            if expected == Failure::Silent {
+                let gate = net.gate(&url);
+                *lock(&gate.paused_until[0]) = None;
+                lock(&gate.unanswered).insert(url.port(), MAX_REFUSALS);
+            }
+            for _ in 0..20 {
+                let refused = tokio::time::timeout(Duration::from_secs(5), net.probe(&url));
+                let refused = refused.await.expect("refused without a wait");
+                assert_eq!(refused.unwrap_err(), expected);
+            }
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     /// The second request waits for its turn while the first one is refused.

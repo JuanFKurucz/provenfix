@@ -24,8 +24,14 @@ description: "The full list of known limits of provenfix, a link checker for doc
   protects a shared Markdown definition or a reST target whose name
   shows the address. Such a link is `UNVERIFIED`, even if the old address
   is gone. Local links are checked as usual.
+- An address that starts with `//` is listed as `UNVERIFIED` and not requested.
+  Hooks do not check web links, so they do not list it. In reST it is not read.
 - A redirect can change a link with other text or a bare address in reST,
   even in a sentence about the old address.
+- In reST, if any link must keep its address, the links with a name and the same
+  address keep it too, because a name with two addresses breaks other links. So
+  do they if the page gives the name an address in another place, or if it has a
+  link whose name cannot be read with certainty, such as one with a backslash.
 - A generated page with no mark to identify it may be edited.
 - A broken link can pass a check without `--strict`. If a replacement is found
   but the page has something that is not known, such as an HTML tag or a
@@ -46,16 +52,17 @@ description: "The full list of known limits of provenfix, a link checker for doc
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
-  includes or components are invisible.
+  includes or components are invisible. A missing anchor on a page that shows a
+  component imported from another file is `UNVERIFIED`.
 - HTML `id`, `name`, `href` and `src` values are read with or without quotes,
   with character references decoded. JSX is not parsed: when anything outside
   code looks like an `id` or `name` attribute and cannot be read, such as
   `id={anchor}`, no anchor repair is proposed for that page, and its missing
   anchors are listed as `UNVERIFIED`. After an HTML tag or a brace, plain text
   such as `name = value` counts as one too. Such an id can
-  be missed, and a working link then changed, for example after a code block that
-  ends with its list item, between two backticks in different blocks, after three
-  backticks in prose, or right after the `>` of a quote. Ids set in other ways,
+  be missed, and a working link to it is then listed as `BROKEN`, for example
+  between two backticks that are in the attributes of one tag, or after three
+  backticks in raw HTML, such as in `<pre>`. Ids set in other ways,
   such as `{...props}` or inside a component, are not seen.
 - A link between two `highlight` tags of Jekyll or Hugo is probably in a code
   sample, and a Markdown link in the description of an image is shown as text.
@@ -136,8 +143,8 @@ description: "The full list of known limits of provenfix, a link checker for doc
 - A server that answers 200 for missing pages is believed.
 - Links into private repositories answer 404 on github.com and are reported as
   broken.
-- Name resolution failures count as broken, so a run on a machine with broken
-  DNS reports many.
+- Name resolution failures count as broken. Without a working connection, when
+  no name can be looked up, links are still listed as `BROKEN`.
 - Documents over 2 MiB or not in UTF-8 are skipped and listed.
 - No proxy support, no GitHub Enterprise Server, no configuration file.
 - The full test suite runs on Linux. The Windows x86_64 CLI and native Git

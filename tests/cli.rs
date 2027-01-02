@@ -67,6 +67,11 @@ fn strict_check_reports_each_kind_of_incomplete_scan() {
             "1 unverified, 0 blocked, 0 skipped",
         ),
         (
+            &b"[no scheme](//docs.rs/page)"[..],
+            "UNVERIFIED",
+            "1 unverified, 0 blocked, 0 skipped",
+        ),
+        (
             &b"[private](https://127.0.0.1/)"[..],
             "BLOCKED",
             "0 unverified, 1 blocked, 0 skipped",
@@ -103,6 +108,28 @@ fn strict_check_preserves_clean_and_broken_exit_codes() {
         text.contains("BROKEN") && text.contains("INCOMPLETE"),
         "{text}"
     );
+}
+
+#[test]
+fn strict_check_reads_an_address_on_two_lines_of_a_quote() {
+    for (open, line) in [("", "> "), ("> ", "> > "), ("<div>\n> ", ">")] {
+        for (half, code) in [("gone", 1), ("real", 0)] {
+            let page = format!("> {open}<a href=\"{half}\n{line}.md\">x</a>\n");
+            for page in [page.clone(), page.replace('\n', "\r\n")] {
+                let dir = TempDir::new().unwrap();
+                fs::write(dir.path().join("a.md"), &page).unwrap();
+                fs::write(dir.path().join("real.md"), "# Real\n").unwrap();
+                let check = run(dir.path(), &["check", "--strict"]);
+                let text = String::from_utf8(check.stdout).unwrap();
+                assert_eq!(check.status.code(), Some(code), "{page}{text}");
+                assert_eq!(text.contains("gone.md"), code == 1, "{page}{text}");
+                // The address is not written like that, so nothing is changed.
+                run(dir.path(), &["fix", "--write"]);
+                let after = fs::read_to_string(dir.path().join("a.md")).unwrap();
+                assert_eq!(after, page);
+            }
+        }
+    }
 }
 
 #[test]
@@ -279,6 +306,18 @@ fn a_saved_patch_applies_from_the_checked_folder() {
     assert_eq!(repaired, b"# One Two\n\n[x](#one-two)\n");
     assert_eq!(fs::read_to_string(root.join("guide.md")).unwrap(), original);
     assert_eq!(git(root, &["diff", "--name-only"]), "docs/guide.md\n");
+
+    // A second copy, written directly, ends with the same bytes.
+    let direct = TempDir::new().unwrap();
+    fs::create_dir(direct.path().join("docs")).unwrap();
+    fs::write(direct.path().join("guide.md"), original).unwrap();
+    fs::write(direct.path().join("docs/guide.md"), original).unwrap();
+    let write = run(direct.path(), &["fix", "--write", "docs"]);
+    assert_eq!(write.status.code(), Some(0));
+    assert_eq!(
+        fs::read(direct.path().join("docs/guide.md")).unwrap(),
+        repaired
+    );
 }
 
 /// What was found and why must not get lost when a document cannot be written.

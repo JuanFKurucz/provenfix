@@ -19,7 +19,7 @@ use url::Url;
 
 mod index;
 
-const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_DOCUMENT: u64 = 2 * 1024 * 1024;
 
 /// Checks every document below `root`. Nothing outside `root` is read, apart
 /// from ignore files of an enclosing repository and the settings of a site
@@ -99,8 +99,9 @@ pub fn check_staged(allow: &[String]) -> Result<Report, Error> {
 /// both reads fail. Neither snapshot consults the working copy, including
 /// for target anchors.
 pub fn check_staged_incoming(allow: &[String]) -> Result<Report, Error> {
-    let current = index::Index::load()?;
+    let mut current = index::Index::load()?;
     let previous = index::Index::head()?;
+    current.compare_with(&previous);
     let (changed, unchanged) = current.documents(&previous);
     let tree = Tree::Index(Box::new(current));
     let before = Tree::Index(Box::new(previous));
@@ -302,6 +303,19 @@ impl Tree<'_> {
         }
     }
 
+    /// Whether a `.gitignore` excludes the path.
+    fn git_ignores(&self, path: &Path, is_folder: bool, kept: &mut files::KeptRules) -> bool {
+        // Every folder costs a look at the rules, so a path that no real tree
+        // has, with a very large number of folders, is not looked at.
+        if path.components().nth(128).is_some() {
+            return false;
+        }
+        match self {
+            Self::Disk(root) => files::git_ignores(root, path, is_folder, kept),
+            Self::Index(index) => index.git_ignores(path, is_folder),
+        }
+    }
+
     /// Whether a part of a name below `folder` is a symbolic link.
     fn is_linked(&self, folder: &Path, path: &Path) -> bool {
         match self {
@@ -404,6 +418,12 @@ fn scan(
                     } else {
                         queue.push((relative.clone(), line, link));
                     }
+                }
+            } else if link.url.starts_with("//") {
+                if remote.is_some() {
+                    let why = "the address has no scheme, such as https:".to_owned();
+                    let verdict = Verdict::Unverified(why);
+                    push(&mut report, &relative, line, link, verdict, None);
                 }
             } else if is_local(&link.url) {
                 let current = checked
@@ -520,6 +540,7 @@ fn finish(mut report: Report) -> Report {
             finding.verdict = refused(&finding.url, new, evidence, why);
         }
     }
+    hold_shared_names(&mut report);
     report
         .findings
         .sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
@@ -531,6 +552,131 @@ fn finish(mut report: Report) -> Report {
         .collect();
     report.originals.retain(|file, _| fixed.contains(file));
     report
+}
+
+/// A name in reST that gets two addresses breaks every link that uses it. So a link
+/// with a name keeps its address when any link with the same address keeps it, or
+/// unless the page gives the name an address in exactly the places to change. The
+/// second rule sees what was never read as a link, such as an address over two lines.
+fn hold_shared_names(report: &mut Report) {
+    let originals = &report.originals;
+    let names: Vec<Option<String>> = report
+        .findings
+        .iter()
+        .map(|finding| {
+            let fix = matches!(finding.verdict, Verdict::Fix { .. });
+            (fix && has_extension(&finding.file, &["rst"]))
+                .then(|| rst_name(originals.get(&finding.file)?, &finding.range))?
+        })
+        .collect();
+    let mut kept = HashSet::new();
+    let mut changed: HashMap<(PathBuf, String), usize> = HashMap::new();
+    let mut given = HashMap::new();
+    for (finding, name) in report.findings.iter().zip(&names) {
+        if !matches!(finding.verdict, Verdict::Fix { .. }) {
+            kept.insert((finding.file.clone(), finding.url.clone()));
+        }
+        if let Some(name) = name {
+            *changed
+                .entry((finding.file.clone(), name.clone()))
+                .or_default() += 1;
+            given
+                .entry(finding.file.clone())
+                .or_insert_with(|| rst_names(&originals[&finding.file]));
+        }
+    }
+    for (finding, name) in report.findings.iter_mut().zip(names) {
+        if let Verdict::Fix { new, evidence } = &finding.verdict
+            && let Some(name) = name
+        {
+            let places = given[&finding.file].as_ref().map(|names| names.get(&name));
+            let changed = changed.get(&(finding.file.clone(), name));
+            let why = if kept.contains(&(finding.file.clone(), finding.url.clone())) {
+                "another link with this address stays as it is"
+            } else if places == Some(changed) {
+                continue;
+            } else if places.flatten() > changed {
+                "another link with this name stays as it is"
+            } else {
+                "the name of a link in this file cannot be read with certainty"
+            };
+            finding.verdict =
+                Verdict::Uncertain(format!("{new} may be right ({evidence}), but {why}"));
+        }
+    }
+}
+
+/// The name that `` `name <address>`_ `` or `.. _name: address` gives to its address
+/// at `range`. `` `text <address>`__ `` gives none.
+fn rst_name(source: &str, range: &std::ops::Range<usize>) -> Option<String> {
+    let (before, after) = (source.get(..range.start)?, source.get(range.end..)?);
+    if after.starts_with(">`_") {
+        let text = before.strip_suffix('<')?.rsplit('`').next()?;
+        return (!after.starts_with(">`__")).then(|| rst_key(text));
+    }
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    // A byte order mark is not white space.
+    let line = line.trim_start_matches('\u{feff}').trim_start();
+    let text = line.strip_prefix(".. _")?.trim_end().strip_suffix(':')?;
+    // `.. __: address` has no name.
+    (text != "_").then(|| rst_key(text))
+}
+
+/// How often a page gives each name an address, in any spelling that can be one.
+/// `None` if one of these names cannot be read with certainty.
+fn rst_names(source: &str) -> Option<HashMap<String, usize>> {
+    // In a simple table the next line can be another row, so its end counts as a side.
+    let border = |line: &str| {
+        line.trim().contains(char::is_whitespace)
+            && line.chars().all(|c| c == '=' || c.is_whitespace())
+    };
+    let end = if source.lines().any(border) {
+        " | "
+    } else {
+        " "
+    };
+    let text = source.replace('\n', end);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut names: HashMap<String, usize> = HashMap::new();
+    let mut add = |name: &str| {
+        // An escape, the mark of an address or of a name, or the side of a table cell.
+        if name.contains(['\\', '<', '`', '|']) {
+            return None;
+        }
+        *names.entry(rst_key(name)).or_default() += 1;
+        Some(())
+    };
+    let parts: Vec<_> = text.split('`').collect();
+    for pair in parts.windows(2) {
+        if pair[0].ends_with('>') && pair[1].starts_with('_') && !pair[1].starts_with("__") {
+            // The name may start in another cell than the one where its address ends.
+            if pair[0].contains('|') {
+                return None;
+            }
+            add(pair[0].rsplit_once('<')?.0)?;
+        }
+    }
+    for part in text.split(".. _").skip(1) {
+        // Between backquotes a name can have a colon.
+        let target = match part.strip_prefix('`') {
+            Some(quoted) => quoted.split_once("`: "),
+            None => part.split_once(": "),
+        };
+        if let Some((name, _)) = target {
+            // A colon after a space does not end a name.
+            if name.ends_with(' ') {
+                return None;
+            }
+            add(name)?;
+        }
+    }
+    Some(names)
+}
+
+/// reST ignores case and the kind of white space in a name. Marks may surround it.
+fn rst_key(text: &str) -> String {
+    let words: Vec<_> = text.trim_matches('`').split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 fn refused(url: &str, new: &str, evidence: &str, reason: &str) -> Verdict {
@@ -628,6 +774,9 @@ pub(crate) fn read(file: impl Read) -> Result<String, String> {
 /// as in `https://a.b/{user}`, or a name reserved for examples (RFC 2606, RFC
 /// 6761). It may not parse, as in `http://localhost:PORT/`.
 fn is_placeholder(url: &str) -> bool {
+    if url.starts_with("//") {
+        return is_placeholder(&format!("https:{url}"));
+    }
     if !is_web(url) {
         return false;
     }
@@ -679,6 +828,8 @@ fn is_placeholder(url: &str) -> bool {
 pub(crate) struct Cache {
     anchors: HashMap<PathBuf, Option<Anchors>>,
     sites: HashMap<PathBuf, Site>,
+    /// The rules on disk; `Index` keeps its own.
+    rules: files::KeptRules,
 }
 
 impl Cache {
@@ -717,7 +868,7 @@ fn is_local(url: &str) -> bool {
     !url.starts_with("//") && !head.contains(':') && !url.contains(['{', '}', '<', '>'])
 }
 
-/// Joins without touching the file system; `None` when it climbs above `root`.
+/// Joins without touching the file system; `None` when it ends up outside `root`.
 fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     // Below the root, because Windows reads a whole `\\?\` path again for each part added.
     let mut out = base.strip_prefix(root).ok()?.to_path_buf();
@@ -735,6 +886,8 @@ fn join_inside(root: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     } else {
         root.join(out)
     })
+    // On Windows a drive name inside the link replaces everything before it.
+    .filter(|joined| joined.starts_with(root))
 }
 
 /// What the settings of the site that holds a page say.
@@ -1113,6 +1266,9 @@ fn local(
         }
     };
 
+    // Joining the path loses a trailing directory marker, even on b.md/.
+    let last = path.rsplit(std::path::is_separator).next();
+    let directory = !path.is_empty() && matches!(last, Some("" | "." | ".."));
     let candidates = page_candidates(&target);
     // An exact file name leaves no doubt.
     let mut found: Vec<PathBuf> = Vec::new();
@@ -1143,6 +1299,10 @@ fn local(
             )
         } else if candidates.iter().any(|path| tree.holds_no_text(path)) {
             Verdict::Unverified("a symbolic link or a submodule that is not checked out".into())
+        } else if tree.git_ignores(&target, directory, &mut cache.rules) {
+            Verdict::Unverified(
+                "file not found, but .gitignore excludes it, so a build may make it".into(),
+            )
         } else if has_extension(&target, &["html"]) {
             Verdict::Unverified(
                 "not in the tree; it may be generated when the site is built".into(),
@@ -1170,9 +1330,6 @@ fn local(
             "#{wanted} may be a route of a page that runs as an application"
         )));
     }
-    // Joining the path loses a trailing directory marker, even on b.md/.
-    let last = path.rsplit(std::path::is_separator).next();
-    let directory = !path.is_empty() && matches!(last, Some("" | "." | ".."));
     let mkdocs = !path.is_empty() && (target != real || directory) && cache.site(tree, file).mkdocs;
     let anchors = cache.anchors.entry(real.clone()).or_insert_with(|| {
         let source = tree.read(&real).ok()?;
@@ -1239,6 +1396,12 @@ fn local(
     if anchors.partial {
         return Ok(Verdict::Unverified(format!(
             "no anchor #{wanted} in {name}, but it includes another document"
+        )));
+    }
+    if anchors.components {
+        return Ok(Verdict::Unverified(format!(
+            "no anchor #{wanted} in {name}, but it uses an imported component, which may show \
+             more headings"
         )));
     }
     // The page that includes such a part may have the anchor.
