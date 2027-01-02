@@ -459,7 +459,15 @@ impl Scan {
     pub(crate) fn new(source: &str, mdx: bool) -> Self {
         let mut ids = Vec::new();
         let mut doubt = Vec::new();
-        let text = scan(source, mdx, &mut ids, &mut doubt);
+        let mut unsure = Vec::new();
+        let text = scan(source, mdx, &mut ids, &mut doubt, &mut unsure);
+        if !unsure.is_empty() {
+            // It is code only if the Markdown parser says so too.
+            let samples = samples(&text);
+            let shown = unsure.into_iter().flatten();
+            let shown = shown.filter(|at| !within(&samples, *at));
+            ids.extend(shown.filter_map(|at| id_value(source.as_bytes(), at)));
+        }
         let code = Code::new(source, &text, mdx);
         Self {
             text,
@@ -482,7 +490,8 @@ impl Scan {
 /// Where the value starts if an `id` or `name` attribute starts at `at`.
 fn id_value(bytes: &[u8], at: usize) -> Option<usize> {
     let before = at.checked_sub(1).map_or(b' ', |i| bytes[i]);
-    if !before.is_ascii_whitespace() && !matches!(before, b'"' | b'\'' | b'}' | b'/') {
+    // A `>` may be the mark of a quote.
+    if !before.is_ascii_whitespace() && !matches!(before, b'"' | b'\'' | b'}' | b'/' | b'>') {
         return None;
     }
     let length = ["id", "name"].iter().find_map(|name| {
@@ -497,7 +506,14 @@ fn id_value(bytes: &[u8], at: usize) -> Option<usize> {
         .then(|| bytes.len() - value.len() + usize::from(quote))
 }
 
-fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usize>>) -> String {
+/// `unsure` gets what was passed over as code, but may be text.
+fn scan(
+    source: &str,
+    mdx: bool,
+    ids: &mut Vec<usize>,
+    doubt: &mut Vec<Range<usize>>,
+    unsure: &mut Vec<Range<usize>>,
+) -> String {
     let bytes = source.as_bytes();
     let mut out = bytes.to_vec();
     // Starts of the backtick runs of each length, to pair code spans.
@@ -513,6 +529,11 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
 
     // Marker, length and blockquote depth of the open code fence.
     let mut fence: Option<(u8, usize, usize)> = None;
+    // Where it starts, and the column of its marks.
+    let (mut opened, mut margin) = (0, 0);
+    // A fence may have another end than the one found here. Then the next marks
+    // may be read the wrong way round, so this holds for the rest of the page.
+    let mut lost = false;
     // Where the current paragraph ends, and with it any code span.
     let mut paragraph_end = 0;
     // Bytes of container markers and indentation before the line's text.
@@ -537,19 +558,30 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 quoting = Quoting::new(i);
             }
             let quoted = line.trim_start_matches([' ', '\t', '>']);
-            let quotes = line[..line.len() - quoted.len()].matches('>').count();
+            let leading = &line[..line.len() - quoted.len()];
+            let quotes = leading.matches('>').count();
             if let Some((marker, length, depth)) = fence
                 && quotes >= depth
             {
                 let run = run_length(quoted.as_bytes(), marker);
-                if run >= length && quoted[run..].trim().is_empty() {
-                    fence = None;
-                }
+                let closes = run >= length && quoted[run..].trim().is_empty();
+                let at = column(leading);
+                // A list ends before a line with less indentation, and its fence too.
+                lost |=
+                    quotes > depth || (at < margin && !is_blank(line)) || (closes && at != margin);
                 i += line.len();
+                if closes {
+                    fence = None;
+                    if lost {
+                        unsure.push(opened..i);
+                    }
+                }
                 quoting = Quoting::new(i);
                 continue;
             }
-            fence = None;
+            if fence.take().is_some() && lost {
+                unsure.push(opened..i);
+            }
             let text = line.trim_start_matches(|c: char| {
                 c.is_ascii_digit() || matches!(c, ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')')
             });
@@ -558,6 +590,9 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
             let run = run_length(text.as_bytes(), marker);
             if run >= 3 && (marker == b'~' || (marker == b'`' && !text[run..].contains('`'))) {
                 fence = Some((marker, run, quotes));
+                (opened, margin) = (i, column(leading));
+                // What comes before the marks may be a number in prose.
+                lost |= prefix != leading.len();
                 i += line.len();
                 continue;
             }
@@ -582,9 +617,15 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 if let Some(&close) = next.filter(|&&at| at < paragraph_end) {
                     // The two may be in different list items or table cells.
                     quoting.unclear |= source[i..close].contains(['\n', '|']);
+                    if quoting.unclear {
+                        unsure.push(i..close);
+                    }
+                    // The start of a fence may be in between.
+                    lost |= source[i..close].contains('\n');
                     i = close + run;
                 } else {
                     quoting.unclear = true;
+                    lost |= run >= 3;
                 }
                 quoting.at = i;
             }
@@ -699,6 +740,9 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
             }
             _ => i += 1,
         }
+    }
+    if fence.is_some() {
+        unsure.push(opened..bytes.len());
     }
     String::from_utf8(out).expect("whole characters were replaced")
 }

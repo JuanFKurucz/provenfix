@@ -629,6 +629,83 @@ async fn ids_the_html_scanner_cannot_read_give_no_edit() {
     }
 }
 
+/// Marks that open no code there must not hide an id from the scan.
+#[tokio::test]
+async fn an_id_after_marks_that_open_no_code_makes_its_page_unverified() {
+    let forms = [
+        ("heading", "## A ` b\nText ID and ` c"),
+        ("list item", "- a ` b\n- ID and ` c"),
+        ("table cells", "| a ` | b |\n|---|---|\n| ID | ` |"),
+        ("fence in an item", "- ```js\n  a\n\nID\n\n```js\nb\n```"),
+        ("unclosed fence in an item", "- a\n\n  ```js\n  b\n- ID"),
+        ("prose", "2026 ``` is a mark\n\nID\n\n```js\nb\n```"),
+        (
+            "fence after an unpaired mark",
+            "a ` b\n```js\nc ` d\n\ne\n```\n\nID\n\n```js\nf\n```",
+        ),
+        ("quote", "> text <Foo\n>id={VALUE} />"),
+        ("tag", "<Foo<T>id={VALUE} />"),
+    ];
+    let mut wrong = Vec::new();
+    for (form, text) in forms {
+        for value in ["\"Getting_Started\"", "ids[\"x\"]"] {
+            let id = text.replace("ID", "<Foo id={VALUE} />");
+            let id = id.replace("VALUE", value);
+            let source = format!("{id}\n\n{HEADING}{LINK}\n[x](#setup)\n");
+            let last = source.lines().count();
+            let expected = [
+                format!("UNVERIFIED {} #Getting_Started", last - 2),
+                format!("UNVERIFIED {last} #setup"),
+            ];
+            for file in ["a.mdx", "a.md"] {
+                let (found, diff) = outcome(file, &source).await;
+                if found != expected || !diff.is_empty() {
+                    wrong.push(format!("{file}, {form}, {value}: {found:?} {diff}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A sample that is surely closed says nothing about the ids of its page.
+#[tokio::test]
+async fn an_id_in_a_closed_sample_leaves_the_page_as_it_is() {
+    for sample in [
+        "```toml\nname = \"x\"\n```",
+        "- ```toml\n  name = \"x\"\n  ```",
+        "1. a\n\n   ```toml\n   name = \"x\"\n   ```",
+        "<Tab>\n    ```toml\n    name = \"x\"\n    ```\n</Tab>",
+        "> ```toml\n> name = \"x\"\n> ```",
+        "a ` b\n\n`name = x`",
+        "a `b\nname = x` c",
+    ] {
+        let source = format!("<b>a</b>\n\n{sample}\n\n[x](#setup)\n");
+        let expected = format!("BROKEN {} #setup", source.lines().count());
+        for file in ["a.mdx", "a.md"] {
+            assert_unedited(file, &source, &[&expected]).await;
+        }
+    }
+    // Known limits: the backticks are in strings or in raw HTML, and the id is real.
+    for text in [
+        "<Foo a=\"`\" id={ids[\"x\"]} b=\"`\" />",
+        "<pre>\n```\n</pre>\n\n<Foo id={ids[\"x\"]} />\n\n```js\nb\n```",
+    ] {
+        let source = format!("{text}\n\n{HEADING}{LINK}\n[x](#setup)\n");
+        let last = source.lines().count();
+        let start = format!("UNCERTAIN {} #Getting_Started", last - 2);
+        let setup = format!("BROKEN {last} #setup");
+        for file in ["a.mdx", "a.md"] {
+            assert_unedited(file, &source, &[&start, &setup]).await;
+        }
+    }
+    // Without a tag in the text the repair stays too.
+    let source = format!("- ```toml\n  name = \"x\"\n  ```\n\n{HEADING}{LINK}");
+    let (found, diff) = outcome("a.mdx", &source).await;
+    assert_eq!(found, ["FIX 7 #Getting_Started"]);
+    assert!(!diff.is_empty());
+}
+
 #[tokio::test]
 async fn a_self_closing_tag_in_mdx_hides_nothing_after_it() {
     for name in ["script", "style", "textarea", "pre"] {
