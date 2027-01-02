@@ -10,7 +10,7 @@ use reqwest::{Method, Response, StatusCode, redirect};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
@@ -24,7 +24,8 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Pause for a host whose quota is spent: longer than any run should take.
 const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
 /// Requests in a row, retries included, that a host may leave without an answer
-/// or answer with 429 before it is left alone.
+/// or answer with 429 before it is left alone. A host that has only answered 429
+/// is left alone sooner, when one link has used its retries.
 const MAX_REFUSALS: u32 = 10;
 const GLOBAL_CONCURRENCY: usize = 32;
 const HOST_CONCURRENCY: usize = 8;
@@ -275,6 +276,8 @@ struct HostGate {
     /// Answers with status 429 since the last other answer, without and with
     /// the token.
     limited: [AtomicU32; 2],
+    /// Whether any answer had another status than 429, without and with the token.
+    useful: [AtomicBool; 2],
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
@@ -362,6 +365,7 @@ impl Net {
                     paused_until: Default::default(),
                     unanswered: Default::default(),
                     limited: Default::default(),
+                    useful: Default::default(),
                 })
             })
             .clone()
@@ -394,7 +398,10 @@ impl Net {
         };
         let port = url.port_or_known_default();
         let limited = &gate.limited[usize::from(token.is_some())];
+        let useful = &gate.useful[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
+        // Answers with 429 to this request and its retries.
+        let mut refusals = 0;
         let left_alone = || {
             if lock(paused_until).is_some_and(|until| Instant::now() < until) {
                 return Err(Failure::RateLimited);
@@ -442,8 +449,18 @@ impl Net {
                         lock(&gate.unanswered).remove(&port);
                         if response.status() != StatusCode::TOO_MANY_REQUESTS {
                             limited.store(0, Ordering::Relaxed);
-                        } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
-                            *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                            useful.store(true, Ordering::Relaxed);
+                        } else {
+                            refusals += 1;
+                            let in_a_row = limited.fetch_add(1, Ordering::Relaxed) + 1;
+                            // A short limit ends during the retries of a link, which
+                            // wait longer each time. If the host gave another answer
+                            // before, the limit may be for this address only.
+                            let only_refuses =
+                                refusals > RETRIES && !useful.load(Ordering::Relaxed);
+                            if in_a_row >= MAX_REFUSALS || only_refuses {
+                                *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                            }
                         }
                         if let Some(pause) = pause_asked(response) {
                             *lock(paused_until) = Some(Instant::now() + pause);
