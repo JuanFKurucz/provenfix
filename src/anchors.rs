@@ -23,6 +23,8 @@ struct Proof {
 pub struct Anchors {
     /// Anchors that may be proposed as a replacement.
     canonical: BTreeMap<String, Proof>,
+    /// The same anchors in the order of the document.
+    order: Vec<String>,
     /// Spellings other renderers generate; accepted, never proposed.
     variants: HashSet<String>,
     /// Spellings that count only if the site is not built like GitHub's.
@@ -257,6 +259,7 @@ impl Anchors {
         if hidden {
             self.hide(id, key);
         } else {
+            self.order.push(id.clone());
             self.canonical.insert(id, Proof { key, plain: true });
         }
     }
@@ -345,6 +348,7 @@ impl Anchors {
                     .split(' ')
                     .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric()));
             let key = key(text);
+            self.order.push(unique.clone());
             self.canonical.insert(unique, Proof { key, plain });
         }
     }
@@ -409,7 +413,7 @@ impl Anchors {
         if !wanted.contains(char::is_alphanumeric) {
             return None;
         }
-        let same = |anchor: &str, of: &str| of == wanted || key(anchor) == wanted;
+        let same = |anchor: &str, of: &str| same_key(anchor, of, &wanted);
         let mut matches = self.canonical.iter().filter(|(a, p)| same(a, &p.key));
         let (Some((only, proof)), None) = (matches.next(), matches.next()) else {
             return None;
@@ -419,6 +423,31 @@ impl Anchors {
         let lost = proof.key != wanted;
         (!rival && !lost && (proof.plain || !self.other_generator)).then_some(only)
     }
+
+    /// The anchors that may be proposed and have the letters, digits and signs
+    /// of `fragment`, in the order of the document. With two or more,
+    /// [`Anchors::candidate`] chooses none of them.
+    pub(crate) fn competing(&self, fragment: &str) -> Vec<&str> {
+        let wanted = key(fragment);
+        let mut found: Vec<&str> = Vec::new();
+        if wanted.contains(char::is_alphanumeric) {
+            for anchor in &self.order {
+                // Another reading of the document may have taken it away.
+                let proof = self.canonical.get(anchor);
+                if proof.is_some_and(|p| same_key(anchor, &p.key, &wanted))
+                    && !found.contains(&anchor.as_str())
+                {
+                    found.push(anchor);
+                }
+            }
+        }
+        found
+    }
+}
+
+/// Whether an anchor, or the heading or id `of` it, has the [`key`] `wanted`.
+fn same_key(anchor: &str, of: &str, wanted: &str) -> bool {
+    of == wanted || key(anchor) == wanted
 }
 
 /// `L10`, `L10C2`, `L10-L20` or `L10C2-L20C4`, which name lines of a file.

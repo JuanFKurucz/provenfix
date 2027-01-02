@@ -153,6 +153,7 @@ FIX guide.md:2
 BROKEN guide.md:3
   #ReSign
   no anchor #ReSign in guide.md
+  #re-sign, #resign have the same letters and digits, so no repair is chosen
 BROKEN guide.md:6
   #Install_Steps
   should be #install-steps (guide.md has no anchor #Install_Steps; #install-steps is the only anchor with the same letters and digits), but cannot be edited safely; edit by hand

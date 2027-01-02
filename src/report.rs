@@ -68,6 +68,9 @@ pub struct Report {
     pub(crate) originals: BTreeMap<PathBuf, String>,
     /// External URLs whose check was inconclusive, counted by host and reason.
     pub(crate) unchecked: BTreeMap<String, BTreeMap<Gap, usize>>,
+    /// A further line for the finding of a file and destination: the headings
+    /// that compete for it.
+    pub(crate) choices: BTreeMap<(PathBuf, String), String>,
 }
 
 /// The report starts by saying how much was not checked if that is at least this
@@ -217,6 +220,10 @@ impl Report {
                     let _ = writeln!(out, "  {url}");
                 }
                 let _ = writeln!(out, "  {}", clean(detail));
+                let key = (finding.file.clone(), finding.url.clone());
+                if let Some(line) = self.choices.get(&key) {
+                    let _ = writeln!(out, "  {}", clean(line));
+                }
             }
         }
         for (file, why) in &self.skipped {

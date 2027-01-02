@@ -410,6 +410,7 @@ fn scan(
         }
     }
 
+    report.choices = cache.choices;
     Ok(report)
 }
 
@@ -622,6 +623,8 @@ fn is_placeholder(url: &str) -> bool {
 pub(crate) struct Cache {
     anchors: HashMap<PathBuf, Option<Anchors>>,
     sites: HashMap<PathBuf, Site>,
+    /// See [`Report::choices`].
+    choices: BTreeMap<(PathBuf, String), String>,
 }
 
 impl Cache {
@@ -1248,9 +1251,37 @@ fn local(
                 ),
             }
         }
-        _ => match anchors.doubt(&wanted) {
-            Some(why) => Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}")),
-            None => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
-        },
+        _ => {
+            if let Some(line) = choices(anchors, &wanted) {
+                let file = file.strip_prefix(root).unwrap_or(file);
+                cache
+                    .choices
+                    .insert((file.to_owned(), url.to_owned()), line);
+            }
+            match anchors.doubt(&wanted) {
+                Some(why) => {
+                    Verdict::Unverified(format!("no anchor #{wanted} in {name}, but {why}"))
+                }
+                None => Verdict::Broken(format!("no anchor #{wanted} in {name}")),
+            }
+        }
     })
+}
+
+/// Names the headings between which no repair can choose, if there are several.
+fn choices(anchors: &Anchors, wanted: &str) -> Option<String> {
+    const NAMED: usize = 3;
+    let found = anchors.competing(wanted);
+    if found.len() < 2 {
+        return None;
+    }
+    let named: Vec<_> = found.iter().take(NAMED).map(|a| format!("#{a}")).collect();
+    let more = match found.len() - named.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    Some(format!(
+        "{}{more} have the same letters and digits, so no repair is chosen",
+        named.join(", ")
+    ))
 }

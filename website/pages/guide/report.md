@@ -14,6 +14,7 @@ FIX guide.md:2
 BROKEN guide.md:3
   #ReSign
   no anchor #ReSign in guide.md
+  #re-sign, #resign have the same letters and digits, so no repair is chosen
 UNVERIFIED guide.md:4
   api.html
   not in the tree; it may be generated when the site is built
