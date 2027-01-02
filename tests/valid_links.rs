@@ -645,6 +645,7 @@ async fn an_id_after_marks_that_open_no_code_makes_its_page_unverified() {
         ),
         ("quote", "> text <Foo\n>id={VALUE} />"),
         ("tag", "<Foo<T>id={VALUE} />"),
+        ("raw HTML", "<pre>\n```\n</pre>\n\nID\n\n```js\nb\n```"),
     ];
     let mut wrong = Vec::new();
     for (form, text) in forms {
