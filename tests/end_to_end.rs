@@ -2831,23 +2831,30 @@ async fn a_label_of_the_site_does_not_excuse_a_readme() {
 #[tokio::test]
 async fn an_ambiguous_heading_link_names_the_competing_headings() {
     // Not in the order of the alphabet, which is `re-sign`, `resign`.
-    for (page, why) in [
+    for (page, said) in [
         (
             "# Resign\n# Re sign\n[x](#ReSign)\n",
-            "no anchor #ReSign in a.md: #resign, #re-sign have the same letters and digits, \
-             so no repair is chosen",
+            "  #ReSign\n  no anchor #ReSign in a.md\n  \
+             #resign, #re-sign have the same letters and digits, so no repair is chosen\n1 files",
         ),
         (
             "# Resign\n# Re sign\n# R esign\n# Res ign\n# Resi gn\n[x](#ReSign)\n",
-            "no anchor #ReSign in a.md: #resign, #re-sign, #r-esign and 2 more have the same \
-             letters and digits, so no repair is chosen",
+            "  #ReSign\n  no anchor #ReSign in a.md\n  \
+             #resign, #re-sign, #r-esign and 2 more have the same letters and digits, \
+             so no repair is chosen\n1 files",
         ),
-        ("# Resign\n[x](#gone)\n", "no anchor #gone in a.md"),
+        // No heading competes for it.
+        (
+            "# Resign\n[x](#gone)\n",
+            "  #gone\n  no anchor #gone in a.md\n1 files",
+        ),
     ] {
         let dir = tree(&[("a.md", page)]);
         let report = run(dir.path(), options()).await.unwrap();
-        assert_eq!(report.findings.len(), 1, "{}", report.render());
-        assert_eq!(report.findings[0].verdict, Verdict::Broken(why.into()));
+        let text = report.render();
+        assert_eq!(report.findings.len(), 1, "{text}");
+        assert!(matches!(report.findings[0].verdict, Verdict::Broken(_)));
+        assert!(text.contains(said), "{text}");
         assert!(fix::changes(&report).is_empty(), "{page}");
     }
 }
