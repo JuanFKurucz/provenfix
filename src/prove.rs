@@ -844,7 +844,7 @@ mod tests {
                     new: "https://127.0.0.1/a".into(),
                     evidence: format!(
                         "both schemes end at {page} with 200; \
-                         the page moved to another path, so check that address"
+                         both end at another path, so check that address"
                     ),
                 }
             );

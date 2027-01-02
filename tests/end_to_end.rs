@@ -164,6 +164,19 @@ async fn a_temporary_redirect_to_the_front_page_is_a_note() {
 }
 
 #[tokio::test]
+async fn the_front_page_of_another_site_is_not_asked_again() {
+    let (site, other) = (MockServer::start().await, MockServer::start().await);
+    reply(&site, "/away", moved(302, &other.uri())).await;
+    Mock::given(method("HEAD"))
+        .respond_with(ok())
+        .mount(&other)
+        .await;
+    reply(&other, "/", ResponseTemplate::new(403)).await;
+    let verdict = check_one(options(), &format!("{}/away", site.uri())).await;
+    assert_eq!(verdict, Verdict::Ok);
+}
+
+#[tokio::test]
 async fn a_permanent_redirect_off_site_leaves_the_link_alone() {
     let site = MockServer::start().await;
     let other = MockServer::start().await;
