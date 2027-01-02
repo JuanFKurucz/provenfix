@@ -8,8 +8,8 @@ It can still make a wrong edit, so read the diff before you apply it.
 
 Guides and real examples: <https://juanfkurucz.com/provenfix/>
 
-There is also a GitHub Action that keeps one pull request with the fixes open. It
-has not been run on GitHub yet
+There is also a GitHub Action that keeps one pull request with the fixes open. So
+far it has run on GitHub only in our own test repository
 ([#1](https://github.com/JuanFKurucz/provenfix/issues/1)).
 
 The project was called linkmender. If you used it under that name, update the
@@ -321,10 +321,10 @@ so `C++` is not `C`, and `1.2` is not `12`. A renamed heading is not guessed.
 
 ## GitHub Action
 
-The Action has not been run on GitHub yet
-([#1](https://github.com/JuanFKurucz/provenfix/issues/1)). Its script is tested
-only on a local repository, with a stand-in for `gh`. What follows is how it is
-meant to work.
+So far the Action has run on GitHub only in our own test repository
+([#1](https://github.com/JuanFKurucz/provenfix/issues/1)): a preview, a run that
+opened a pull request, and a run with nothing new. The other cases are tested on
+a local repository, with a stand-in for `gh`.
 
 The Action only previews unless you set `dry-run: "false"`. Open the run summary
 to inspect the evidence and patch before granting write access.
@@ -488,6 +488,8 @@ redirect. **Read the pull request before merging it.**
   included by another one in a way that provenfix does not know, a sample that
   only words around it mark as one, and a site with its own rules for anchors
   whose settings are not in a known file.
+- On Windows, a link whose file name has the wrong upper or lower case may pass as
+  good, although it is broken on GitHub and on Linux. Nothing is edited.
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by

@@ -43,6 +43,8 @@ description: "The full list of known limits of provenfix, a link checker for doc
   included by another one in a way that provenfix does not know, a sample that
   only words around it mark as one, and a site with its own rules for anchors
   whose settings are not in a known file.
+- On Windows, a link whose file name has the wrong upper or lower case may pass as
+  good, although it is broken on GitHub and on Linux. Nothing is edited.
 - Anchors are verified only in Markdown files inside the tree. Anchors on web
   pages are not checked. Anchor rules follow GitHub's, plus explicit `{#id}` and
   HTML `id`/`name`; other generators may differ, and anchors produced by
