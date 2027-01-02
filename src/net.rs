@@ -11,7 +11,7 @@ use reqwest::{Method, Response, StatusCode, redirect};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
@@ -25,7 +25,8 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Pause for a host whose quota is spent: longer than any run should take.
 const QUOTA_PAUSE: Duration = Duration::from_secs(3600);
 /// Requests in a row, retries included, that a host may leave without an answer
-/// or answer with 429 before it is left alone.
+/// or answer with 429 before it is left alone. A host that has only answered 429
+/// is left alone sooner, when one link has used its retries.
 const MAX_REFUSALS: u32 = 10;
 const GLOBAL_CONCURRENCY: usize = 32;
 const HOST_CONCURRENCY: usize = 8;
@@ -276,6 +277,8 @@ struct HostGate {
     /// Answers with status 429 since the last other answer, without and with
     /// the token.
     limited: [AtomicU32; 2],
+    /// Whether any answer had another status than 429, without and with the token.
+    useful: [AtomicBool; 2],
 }
 
 /// Guarded HTTP client with retries and per-host rate limits.
@@ -363,6 +366,7 @@ impl Net {
                     paused_until: Default::default(),
                     unanswered: Default::default(),
                     limited: Default::default(),
+                    useful: Default::default(),
                 })
             })
             .clone()
@@ -395,12 +399,26 @@ impl Net {
         };
         let port = url.port_or_known_default();
         let limited = &gate.limited[usize::from(token.is_some())];
+        let useful = &gate.useful[usize::from(token.is_some())];
         let paused_until = &gate.paused_until[usize::from(token.is_some())];
+        // Answers with 429 to this request and its retries.
+        let mut refusals = 0;
+        let left_alone = || {
+            if lock(paused_until).is_some_and(|until| Instant::now() < until) {
+                return Err(Failure::RateLimited);
+            }
+            if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
+                return Err(Failure::Silent);
+            }
+            Ok(())
+        };
         let mut attempt = 0;
         loop {
             let outcome = {
                 // Host first, so a slow host does not hold global slots.
                 let _host = gate.slots.acquire().await;
+                // A refused request takes no turn.
+                left_alone()?;
                 let start = {
                     let mut next = lock(&gate.next);
                     let start = (*next).max(Instant::now());
@@ -410,13 +428,8 @@ impl Net {
                 // Many links to one host can queue beyond the end of the run.
                 tokio::time::sleep_until(start.min(self.deadline)).await;
                 let _global = self.global.acquire().await;
-                // After the last wait, in which other answers can arrive.
-                if lock(paused_until).is_some_and(|until| Instant::now() < until) {
-                    return Err(Failure::RateLimited);
-                }
-                if lock(&gate.unanswered).get(&port) >= Some(&MAX_REFUSALS) {
-                    return Err(Failure::Silent);
-                }
+                // Again after the last wait, in which other answers can arrive.
+                left_alone()?;
                 if self.is_over() {
                     // The only place that refuses a request for its time.
                     let _ = CUT.try_with(|cut| cut.set(true));
@@ -437,8 +450,18 @@ impl Net {
                         lock(&gate.unanswered).remove(&port);
                         if response.status() != StatusCode::TOO_MANY_REQUESTS {
                             limited.store(0, Ordering::Relaxed);
-                        } else if limited.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_REFUSALS {
-                            *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                            useful.store(true, Ordering::Relaxed);
+                        } else {
+                            refusals += 1;
+                            let in_a_row = limited.fetch_add(1, Ordering::Relaxed) + 1;
+                            // A short limit ends during the retries of a link, which
+                            // wait longer each time. If the host gave another answer
+                            // before, the limit may be for this address only.
+                            let only_refuses =
+                                refusals > RETRIES && !useful.load(Ordering::Relaxed);
+                            if in_a_row >= MAX_REFUSALS || only_refuses {
+                                *lock(paused_until) = Some(Instant::now() + QUOTA_PAUSE);
+                            }
                         }
                         if let Some(pause) = pause_asked(response) {
                             *lock(paused_until) = Some(Instant::now() + pause);
@@ -650,16 +673,43 @@ mod tests {
             ..Options::default()
         })
         .unwrap();
-        for _ in 0..3 {
-            assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
-        }
-        // The tenth answer pauses the host for links only.
+        assert_eq!(net.follow(Method::GET, &base).await.unwrap().status(), 429);
+        // A link that used its retries pauses the host for links only.
         for _ in 0..2 {
             let failure = net.follow(Method::GET, &base).await.unwrap_err();
             assert_eq!(failure, Failure::RateLimited);
         }
-        assert_eq!(server.received_requests().await.unwrap().len(), 10);
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
         assert_eq!(net.look_up(&base).await.unwrap().status(), 429);
+    }
+
+    /// Each turn is a minute apart, and a refusal must not take one.
+    #[tokio::test]
+    async fn a_host_that_is_left_alone_is_refused_without_a_wait() {
+        let server = MockServer::start().await;
+        let wait = ResponseTemplate::new(429).insert_header("retry-after", "600");
+        Mock::given(any()).respond_with(wait).mount(&server).await;
+        let url = Url::parse(&server.uri()).unwrap();
+        for expected in [Failure::RateLimited, Failure::Silent] {
+            let net = Net::new(Options {
+                allow_loopback_for_tests: true,
+                host_interval: Duration::from_secs(60),
+                ..Options::default()
+            })
+            .unwrap();
+            assert_eq!(net.probe(&url).await.unwrap().status(), 429);
+            if expected == Failure::Silent {
+                let gate = net.gate(&url);
+                *lock(&gate.paused_until[0]) = None;
+                lock(&gate.unanswered).insert(url.port(), MAX_REFUSALS);
+            }
+            for _ in 0..20 {
+                let refused = tokio::time::timeout(Duration::from_secs(5), net.probe(&url));
+                let refused = refused.await.expect("refused without a wait");
+                assert_eq!(refused.unwrap_err(), expected);
+            }
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     /// The second request waits for its turn while the first one is refused.
