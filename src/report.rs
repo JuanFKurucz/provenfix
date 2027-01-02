@@ -155,7 +155,7 @@ impl Report {
         (unverified > 0 || blocked > 0 || skipped > 0 || self.cut_short > 0).then_some(why)
     }
 
-    /// The report as plain text, fixes first.
+    /// The report as plain text, with notices ahead of inconclusive checks.
     pub fn render(&self) -> String {
         let mut out = String::new();
         let mut counts = [0usize; 5];
@@ -164,9 +164,9 @@ impl Report {
                 let (kind, label, detail) = match &finding.verdict {
                     Verdict::Fix { evidence, .. } => (0, "FIX", evidence),
                     Verdict::Broken(why) => (1, "BROKEN", why),
-                    Verdict::Unverified(why) | Verdict::Uncertain(why) => (2, "UNVERIFIED", why),
-                    Verdict::Blocked(why) => (3, "BLOCKED", why),
-                    Verdict::Notice(why) => (4, "NOTE", why),
+                    Verdict::Notice(why) => (2, "NOTE", why),
+                    Verdict::Unverified(why) | Verdict::Uncertain(why) => (3, "UNVERIFIED", why),
+                    Verdict::Blocked(why) => (4, "BLOCKED", why),
                     Verdict::Ok => continue,
                 };
                 if kind != rank {
@@ -196,7 +196,7 @@ impl Report {
                 self.cut_short, self.external
             );
         }
-        let [fixes, broken, unverified, blocked, notes] = counts;
+        let [fixes, broken, notes, unverified, blocked] = counts;
         let uncertain = |f: &&Finding| matches!(f.verdict, Verdict::Uncertain(_));
         let uncertain = self.findings.iter().filter(uncertain).count();
         let _ = writeln!(
@@ -216,6 +216,59 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_come_before_inconclusive_checks_without_changing_totals() {
+        let verdicts = [
+            Verdict::Blocked("policy".into()),
+            Verdict::Unverified("timeout".into()),
+            Verdict::Uncertain("ambiguous".into()),
+            Verdict::Notice("moved".into()),
+            Verdict::Broken("missing".into()),
+            Verdict::Fix {
+                new: "guide.md".into(),
+                evidence: "renamed".into(),
+            },
+        ];
+        let mut report = Report {
+            files: 1,
+            links: verdicts.len(),
+            ..Report::default()
+        };
+        for (index, verdict) in verdicts.into_iter().enumerate() {
+            report.findings.push(Finding {
+                file: "example.md".into(),
+                line: index + 1,
+                range: 0..4,
+                url: "link".into(),
+                verdict,
+            });
+        }
+        let rendered = report.render();
+        let headers: Vec<_> = rendered
+            .lines()
+            .filter(|line| line.contains(" example.md:"))
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                "FIX example.md:6",
+                "BROKEN example.md:5",
+                "NOTE example.md:4",
+                "UNVERIFIED example.md:2",
+                "UNVERIFIED example.md:3",
+                "BLOCKED example.md:1",
+            ]
+        );
+        assert_eq!(
+            rendered.lines().last(),
+            Some(
+                "1 files, 6 links, 0 distinct external URLs: 1 fixable, 1 broken, \
+                 2 unverified (1 uncertain repairs), 1 blocked, 1 notes, 0 files skipped; \
+                 unverified links fail only with check --strict"
+            )
+        );
+    }
 
     #[test]
     fn a_diff_for_people_shows_every_sign() {
