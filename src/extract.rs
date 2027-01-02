@@ -670,14 +670,15 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
                 let destination = (before.ends_with("](") || before.ends_with("]:"))
                     && source[before.len()..i].matches('\n').count() < 2;
                 i += 1 + usize::from(bytes.get(i + 1) == Some(&b'/'));
-                // In MDX a capital makes the name a component.
+                // In MDX a capital makes the name a component, and `/>` closes
+                // every element.
                 if !destination
-                    && bytes.get(i).is_some_and(u8::is_ascii_uppercase)
                     && tag_name(
                         &bytes[i..],
                         &["script", "style", "textarea", "title", "pre"],
                     )
                     .is_some()
+                    && (bytes[i].is_ascii_uppercase() || closes_itself(&bytes[i..]))
                 {
                     out[i] = b'X';
                 }
@@ -700,6 +701,23 @@ fn scan(source: &str, mdx: bool, ids: &mut Vec<usize>, doubt: &mut Vec<Range<usi
         }
     }
     String::from_utf8(out).expect("whole characters were replaced")
+}
+
+/// Whether the tag whose name starts `bytes` ends with `/>`.
+fn closes_itself(bytes: &[u8]) -> bool {
+    let (mut quote, mut previous) = (None, b' ');
+    // shortcut: a longer tag counts as open, raise it if one turns up.
+    for &byte in bytes.iter().take(1000) {
+        match byte {
+            _ if quote == Some(byte) => quote = None,
+            _ if quote.is_some() => {}
+            b'"' | b'\'' | b'`' => quote = Some(byte),
+            b'>' => return previous == b'/',
+            _ => {}
+        }
+        previous = byte;
+    }
+    false
 }
 
 /// Hugo skips empty lines before front matter. A no-break space is text.
@@ -1597,7 +1615,15 @@ pub(crate) fn html_attributes(
                 ambiguous = true;
                 continue;
             }
-            let (url, unclear) = decode_references(value);
+            // A browser drops the line breaks of an address. The markers of a quote
+            // are no part of it either, and they are blank in `bytes`.
+            let wrapped = quotes > 0 && value.contains('\n') && names.contains(&"href");
+            let (url, unclear) = if wrapped {
+                let text = String::from_utf8_lossy(&bytes[start..end]);
+                decode_references(&text.lines().map(str::trim_start).collect::<String>())
+            } else {
+                decode_references(value)
+            };
             ambiguous |= unclear;
             out.push(Link {
                 bare: false,
