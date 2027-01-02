@@ -242,6 +242,11 @@ impl Tree<'_> {
 
     /// Whether a `.gitignore` excludes the path.
     fn git_ignores(&self, path: &Path, is_folder: bool) -> bool {
+        // Every folder costs a look at the rules, so a path that no real tree
+        // has, with a very large number of folders, is not looked at.
+        if path.components().nth(128).is_some() {
+            return false;
+        }
         match self {
             Self::Disk(root) => files::git_ignores(root, path, is_folder),
             Self::Index(index) => index.git_ignores(path, is_folder),
