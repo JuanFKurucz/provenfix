@@ -67,6 +67,11 @@ fn strict_check_reports_each_kind_of_incomplete_scan() {
             "1 unverified, 0 blocked, 0 skipped",
         ),
         (
+            &b"[no scheme](//docs.rs/page)"[..],
+            "UNVERIFIED",
+            "1 unverified, 0 blocked, 0 skipped",
+        ),
+        (
             &b"[private](https://127.0.0.1/)"[..],
             "BLOCKED",
             "0 unverified, 1 blocked, 0 skipped",
