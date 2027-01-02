@@ -59,7 +59,8 @@ changing a heading. It checks staged documents normally. When a tracked
 file disappears or a Markdown document is added or changed, it also scans unchanged
 Markdown pages. For those pages it reports local links that worked at
 `HEAD` and now break or need repair. Pre-existing broken links in unchanged
-pages stay out of the way. A first commit has no previous snapshot.
+pages stay out of the way. If the earlier target cannot be read, a link that
+does not resolve now is `UNVERIFIED`. A first commit has no previous snapshot.
 Scanning both trees costs more in large repositories.
 
 For a repository with no pre-commit hook, run
@@ -90,7 +91,7 @@ checks. Incoming checks must run even on a deletion-only commit.
   affect interpretation. Decorative images may have intentionally empty
   alt text. Duplicate reference detection covers single-line, top-level
   definitions. JSON examples require a closed fence marked `json` and a
-  block of at most 64 KiB. Mark examples with comments as `jsonc`.
+  block of at most 64 KiB. A larger one gives the warning `JSON003`. Mark examples with comments as `jsonc`.
 - Comments and a comma before `}` or `]` are allowed in common settings, such
   as tsconfig, `turbo.json` and those in `.vscode`. The rest of these files is
   checked like any JSON. JSON Lines reports up to 20 findings per rule per
